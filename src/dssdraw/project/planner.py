@@ -77,6 +77,18 @@ class RawText:
     text: bytes
 
 
+@dataclass(frozen=True)
+class ConsoleStmt:
+    """A model-changing command typed in the console, journaled into the
+    master file before its first tail command (so it is saved and undoable)."""
+
+    text: str
+
+
+TAIL_COMMANDS = {"calcvoltagebases", "buscoords", "latlongcoords", "giscoords", "solve", "makebuslist",
+                 "setkvbase"}
+
+
 class PlanError(ValueError):
     pass
 
@@ -213,7 +225,32 @@ class EditPlanner:
             return self._set_option(intent)
         if isinstance(intent, RawText):
             return Plan([TextEdit(norm(intent.path), intent.start, intent.end, intent.text)])
+        if isinstance(intent, ConsoleStmt):
+            return self._console(intent)
         raise PlanError(f"unknown intent {intent!r}")
+
+    def _console(self, it: ConsoleStmt) -> Plan:
+        master = self.doc.files[0]
+        self._writable(master)
+        data = it.text.strip().encode(self._enc(master))
+        opts = [o.name.lower() for o in self.schema.options]
+        vb = resolve_name(opts, "voltagebases")
+        for i, st in enumerate(self.doc.statements):
+            if st.file != 0 or st.action.value not in ("exec", "skip"):
+                continue
+            cmd = st.command.lower()
+            tail = cmd in TAIL_COMMANDS or (cmd == "set" and any(
+                t.name and resolve_name(opts, t.name) == vb for t in self.doc.tokens(st)[1:]))
+            if tail:
+                pl = master.lines[st.line - 1]
+                return Plan([TextEdit(str(master.path), pl.start, pl.start, data + self._eol(master, pl))],
+                            [f"recorded in {self.doc.location(st)} (before {st.command})"])
+        end = len(master.data)
+        last = master.lines[-1] if master.lines else None
+        eol = self._eol(master, last) if last else b"\r\n"
+        prefix = eol if last is not None and not last.eol else b""
+        return Plan([TextEdit(str(master.path), end, end, prefix + data + eol)],
+                    [f"recorded at the end of {Path(master.path).name}"])
 
     def _class(self, cls: str):
         ci = self.schema.cls(cls)

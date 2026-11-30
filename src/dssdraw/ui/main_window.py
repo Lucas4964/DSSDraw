@@ -1,4 +1,4 @@
-"""Main window: canvas in the centre, docks around it, one toolbar."""
+"""Main window: diagram and script in the centre, docks around them, one toolbar."""
 
 from __future__ import annotations
 
@@ -7,14 +7,17 @@ from pathlib import Path
 import numpy as np
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QAction, QKeySequence
-from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QMainWindow, QProgressBar,
-                             QTabWidget, QToolBar, QToolTip)
+from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QMainWindow, QMessageBox,
+                             QProgressBar, QTabWidget, QToolBar, QToolTip)
 
+from ..project.planner import RawText, SetProperty
 from ..results import mapping
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from .controller import LoadedProject, ProjectController
-from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel, PropertyPanel, ResultsPanel
+from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel, ResultsPanel
+from .property_panel import PropertyPanel
+from .script_editor import ScriptEditor
 
 COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING = 0, 1, 2
 
@@ -22,16 +25,20 @@ COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING = 0, 1, 2
 class MainWindow(QMainWindow):
     def __init__(self, controller: ProjectController | None = None):
         super().__init__()
-        self.setWindowTitle("dssdraw - OpenDSS")
         self.resize(1500, 900)
         self.ctl = controller or ProjectController(self)
         self.project: LoadedProject | None = None
         self.vmin = self.vmax = None
         self.loading_branch = None
+        self.dirty = False
 
         self.scene = CircuitScene(self)
         self.canvas = CanvasView(self.scene, self)
-        self.setCentralWidget(self.canvas)
+        self.script = ScriptEditor()
+        self.center = QTabWidget()
+        self.center.addTab(self.canvas, self.tr("Diagram"))
+        self.center.addTab(self.script, self.tr("Script"))
+        self.setCentralWidget(self.center)
 
         self.library = LibraryPanel()
         self.explorer = ExplorerPanel()
@@ -61,6 +68,9 @@ class MainWindow(QMainWindow):
         c = self.ctl
         c.schema_ready.connect(self._on_schema)
         c.project_loaded.connect(self._on_project)
+        c.model_changed.connect(self._on_model_changed)
+        c.dirty_changed.connect(self._on_dirty)
+        c.tx_done.connect(self._on_tx)
         c.solved.connect(self._on_solved)
         c.message.connect(self.messages.add)
         c.busy.connect(self._on_busy)
@@ -68,6 +78,10 @@ class MainWindow(QMainWindow):
         self.canvas.hovered.connect(self._on_hover)
         self.explorer.object_selected.connect(self._select_object)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
+        self.props.edit_requested.connect(self._edit_property)
+        self.script.commit_requested.connect(self._commit_script)
+        self.script.pending_changed.connect(self._on_script_pending)
+        self._update_title()
 
     # ----------------------------------------------------------- building
     def _dock(self, title: str, widget, area) -> QDockWidget:
@@ -84,10 +98,20 @@ class MainWindow(QMainWindow):
         self.addToolBar(tb)
         self.act_open = QAction(self.tr("Open..."), self, shortcut=QKeySequence.StandardKey.Open,
                                 triggered=self.open_dialog)
+        self.act_save = QAction(self.tr("Save"), self, shortcut=QKeySequence.StandardKey.Save,
+                                triggered=self.save)
+        self.act_undo = QAction(self.tr("Undo"), self, shortcut=QKeySequence.StandardKey.Undo, triggered=self.ctl.undo)
+        self.act_redo = QAction(self.tr("Redo"), self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.ctl.redo)
         self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.ctl.solve)
         self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
-        for a in (self.act_open, self.act_solve, self.act_fit):
-            tb.addAction(a)
+        for a in (self.act_undo, self.act_redo):
+            a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self.canvas.addAction(a)
+            self.props.addAction(a)
+            self.explorer.addAction(a)
+        for a in (self.act_open, self.act_save, None, self.act_undo, self.act_redo, None, self.act_solve,
+                  self.act_fit):
+            tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addWidget(QLabel(self.tr(" Color: ")))
         self.color_mode = QComboBox()
@@ -95,16 +119,30 @@ class MainWindow(QMainWindow):
                                   self.tr("Loading (results)")])
         self.color_mode.currentIndexChanged.connect(self._apply_coloring)
         tb.addWidget(self.color_mode)
-        self.act_solve.setEnabled(False)
+        for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve):
+            a.setEnabled(False)
 
     # ------------------------------------------------------------- actions
     def open_dialog(self) -> None:
+        if not self._confirm_discard():
+            return
         last = QSettings("dssdraw", "dssdraw").value("last_dir", "")
         path, _ = QFileDialog.getOpenFileName(self, self.tr("Open OpenDSS master file"), last,
                                               self.tr("OpenDSS scripts (*.dss *.DSS);;All files (*)"))
         if path:
             QSettings("dssdraw", "dssdraw").setValue("last_dir", str(Path(path).parent))
             self.ctl.open(path)
+
+    def save(self) -> None:
+        self.script.commit()
+        self.ctl.save()
+
+    def _edit_property(self, cls: str, name: str, prop: str, value: str, winding) -> None:
+        label = f"{cls}.{name}.{prop}" + (f" [w{winding}]" if winding else "") + f" = {value}"
+        self.ctl.apply(SetProperty(cls, name, prop, value, winding=winding), label)
+
+    def _commit_script(self, path: str, start: int, end: int, data: bytes) -> None:
+        self.ctl.apply(RawText(path, start, end, data), f"Script edit ({Path(path).name})")
 
     # ------------------------------------------------------------- signals
     def _on_busy(self, on: bool, text: str) -> None:
@@ -116,6 +154,7 @@ class MainWindow(QMainWindow):
 
     def _on_schema(self, schema) -> None:
         self.library.set_schema(schema)
+        self.script.set_catalog(self.ctl.catalog)
         self.status_engine.setText(schema.engine_version.split(";")[0])
 
     def _on_project(self, p: LoadedProject) -> None:
@@ -124,11 +163,56 @@ class MainWindow(QMainWindow):
         self.scene.load(p.model)
         self.canvas.fit()
         self.explorer.set_objects(p.objects)
+        self.props.set_objects(p.objects)
         self.props.clear_object()
-        self.act_solve.setEnabled(True)
+        self.script.set_document(p.doc)
+        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo):
+            a.setEnabled(True)
         self.color_mode.setCurrentIndex(COLOR_LEVELS)
-        self.setWindowTitle(f"dssdraw - {p.master}")
         self._apply_coloring()
+        self._update_title()
+
+    def _on_model_changed(self, p: LoadedProject) -> None:
+        """After a transaction/undo/redo: refresh everything, keep the view."""
+        self.project = p
+        self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
+        transform = self.canvas.transform()
+        center = self.canvas.mapToScene(self.canvas.viewport().rect().center())
+        self.scene.load(p.model)
+        self.canvas.setTransform(transform)
+        self.canvas.centerOn(center)
+        self.explorer.set_objects(p.objects)
+        self.props.set_objects(p.objects)
+        self.script.set_document(p.doc)
+        if self.color_mode.currentIndex() != COLOR_LEVELS:
+            self.color_mode.setCurrentIndex(COLOR_LEVELS)
+        self._apply_coloring()
+        if self.props.current is not None:
+            cls, name = self.props.current
+            if name.lower() in (n.lower() for n in p.objects.get(cls, [])):
+                self._select_object(cls, name)
+            else:
+                self.props.clear_object()
+                self.scene.select_element(None)
+
+    def _on_dirty(self, dirty: bool) -> None:
+        self.dirty = dirty
+        self._update_title()
+
+    def _on_tx(self, r) -> None:
+        if not r.ok:
+            self.statusBar().showMessage(f"{r.label}: " + "; ".join(r.diagnostics)[:300], 8000)
+            if self.props.current is not None:          # show the value the engine kept
+                self._select_object(*self.props.current)
+
+    def _on_script_pending(self, pending: bool) -> None:
+        why = self.tr("The script has uncommitted edits (Ctrl+Enter, or wait a second)")
+        self.props.set_read_only(pending, why)
+        self.act_solve.setEnabled(not pending and self.project is not None)
+
+    def _update_title(self) -> None:
+        name = str(self.project.master) if self.project else self.tr("no circuit")
+        self.setWindowTitle(f"dssdraw - {name}{' *' if self.dirty else ''}")
 
     def _on_solved(self, res: dict) -> None:
         m = self.project.model
@@ -144,9 +228,8 @@ class MainWindow(QMainWindow):
         mode = self.color_mode.currentIndex()
         if self.project is None:
             return
-        if mode == COLOR_VOLTAGE and self.vmin is not None:
-            bands = mapping.voltage_band(self.vmin, self.vmax, self.ctl.results["limits"])
-            self.scene.overlay_voltage(bands)
+        if mode == COLOR_VOLTAGE and self.vmin is not None and self.ctl.results:
+            self.scene.overlay_voltage(mapping.voltage_band(self.vmin, self.vmax, self.ctl.results["limits"]))
         elif mode == COLOR_LOADING and self.loading_branch is not None:
             self.scene.overlay_loading(mapping.loading_band(self.loading_branch))
         else:
@@ -179,13 +262,18 @@ class MainWindow(QMainWindow):
         p = self.project
         if p is None:
             return
-        ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
-        defined = self.ctl.defined_properties(cls, name)
-        operating = self.ctl.operating_properties(cls, name)
-        locs = [p.doc.location(p.doc.statements[i]) for i in p.prov.statements_of(cls, name)]
-        self.props.show_object(ci, cls, name, defined, operating, locs)
         elem = p.model.elem_index.get(f"{cls}.{name}".lower())
         self.scene.select_element(elem)
+        ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
+        locs = [p.doc.location(p.doc.statements[i]) for i in p.prov.statements_of(cls, name)]
+        rev = p.revision
+
+        def show(defined, operating):
+            if self.project is None or self.project.revision != rev:
+                return                                         # a newer change will refresh
+            self.props.show_object(ci, cls, name, defined, operating, locs)
+
+        self.ctl.request_properties(cls, name, show)
 
     def _on_hover(self, kind: str, index: int, pos) -> None:
         p = self.project
@@ -202,6 +290,25 @@ class MainWindow(QMainWindow):
                 text += f"\nLoading {self.loading_branch[index]:.1f} % of NormAmps"
         QToolTip.showText(pos, text, self.canvas)
 
+    # --------------------------------------------------------------- close
+    def _confirm_discard(self) -> bool:
+        self.script.commit()
+        if not self.dirty:
+            return True
+        r = QMessageBox.question(
+            self, self.tr("Unsaved changes"), self.tr("The circuit has unsaved changes. Save them?"),
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard |
+            QMessageBox.StandardButton.Cancel)
+        if r == QMessageBox.StandardButton.Save:
+            fut = self.ctl.save()
+            if fut is not None:
+                fut.result(timeout=60)
+            return True
+        return r == QMessageBox.StandardButton.Discard
+
     def closeEvent(self, event) -> None:
+        if not self._confirm_discard():
+            event.ignore()
+            return
         self.ctl.shutdown()
         super().closeEvent(event)

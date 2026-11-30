@@ -21,7 +21,6 @@ _RE_INT = re.compile(r"^[+-]?\d+$")
 _RE_FLOAT = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 _RE_BRACES = re.compile(r"\{([^{}]*\|[^{}]*)\}")
 _RE_ONE_OF = re.compile(r"(?:Must be one of|One of)\s*:?\s*\{?([A-Za-z0-9_ ,|*+/-]+)", re.I)
-_RE_UNIT = re.compile(r"(?<![A-Za-z])(kV|kW|kvar|kVA|kWh|MVA|MW|Hz)(?![A-Za-z])")
 _YES_NO = {"yes", "no", "true", "false", "y", "n", "t", "f"}
 
 
@@ -81,8 +80,15 @@ def _infer_from_text(p: PropertyInfo) -> None:
     elif p.name.lower() == "buses":
         p.kind = K_BUSES
     p.kind_source = "inferred"
-    if not p.unit and (u := _RE_UNIT.search(h[:200])):
-        p.unit, p.unit_source = u.group(1), "inferred"
+    # Units are only inferred from the property *name* (kWrated -> kW,
+    # kvarMax -> kvar): the help text mentions other quantities too (Load.pf
+    # talks about kW and kvar).  Typed hints and curated data take precedence.
+    if not p.unit and p.kind in (K_FLOAT, K_INT, K_ARRAY_NUM):
+        low = p.name.lower()
+        for unit in ("kvar", "kWh", "kVA", "MVA", "kV", "kW", "Hz"):      # longest first
+            if low.startswith(unit.lower()) or low.endswith(unit.lower()):
+                p.unit, p.unit_source = unit, "inferred"
+                break
 
 
 def _apply_hint(p: PropertyInfo, hint: dict, classes: dict[str, str]) -> None:

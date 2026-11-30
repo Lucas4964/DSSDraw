@@ -1,0 +1,100 @@
+"""M5: editing from the UI - property panel, script editor and console stay
+consistent with the document and the engine; undo restores everything."""
+
+from __future__ import annotations
+
+import pytest
+from PyQt6.QtWidgets import QComboBox
+
+from dssdraw.ui.main_window import MainWindow
+
+T = 120_000
+
+
+@pytest.fixture
+def window(qtbot):
+    win = MainWindow()
+    qtbot.addWidget(win)
+    with qtbot.waitSignal(win.ctl.schema_ready, timeout=T):
+        win.ctl.start()
+    yield win
+    win.dirty = False                          # never block teardown on the save prompt
+    win.script._pending = False
+    win.close()
+
+
+def _row(win, prop):
+    t = win.props.table
+    return next(r for r in range(t.rowCount()) if t.item(r, 0).text().split()[0].lower() == prop.lower())
+
+
+def _value(win, prop):
+    return win.props.table.item(_row(win, prop), 1).text()
+
+
+def _select(qtbot, win, cls, name):
+    win._select_object(cls, name)
+    qtbot.waitUntil(lambda: win.props.current == (cls, name) and win.props.table.rowCount() > 0, timeout=T)
+
+
+def test_edit_from_panel_script_and_console(qtbot, window, case_copy):
+    win = window
+    master = case_copy("ieee13")
+    original = master.read_bytes()
+    with qtbot.waitSignal(win.ctl.project_loaded, timeout=T):
+        win.ctl.open(master)
+    session = win.project.session
+
+    # 1. property panel -> transaction -> engine value, script text, dirty title
+    _select(qtbot, win, "Line", "650632")
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.props.commit_edit(_row(win, "length"), "2500")
+    qtbot.waitUntil(lambda: _value(win, "length") == "2500", timeout=T)
+    assert "Length=2500" in win.script.edit.toPlainText()
+    assert win.windowTitle().endswith("*")
+
+    # 2. typed editors come from the schema (enum -> combo with the engine's values)
+    delegate = win.props.table.itemDelegateForColumn(1)
+    editor = delegate.createEditor(win.props.table, None, win.props.table.model().index(_row(win, "units"), 1))
+    assert isinstance(editor, QComboBox) and editor.findText("ft") >= 0
+
+    # 3. an edit the engine rejects is rolled back; the panel shows the kept value
+    with qtbot.waitSignal(win.ctl.tx_done, timeout=T) as blocker:
+        win.props.commit_edit(_row(win, "phases"), "x")
+    assert not blocker.args[0].ok and blocker.args[0].rolled_back
+    qtbot.waitUntil(lambda: _value(win, "phases") == "3", timeout=T)
+
+    # 4. script editor: typing + commit -> RawText transaction -> panel updates
+    text = win.script.edit.toPlainText().replace("Length=2500", "Length=3000")
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.script.edit.setPlainText(text)
+        win.script.commit()
+    qtbot.waitUntil(lambda: _value(win, "length") == "3000", timeout=T)
+    assert not win.props.read_only
+
+    # 5. console: model-changing commands are journaled into the script
+    out = []
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.ctl.console("New Load.cx bus1=671.1 phases=1 kV=2.4 kW=5", out.append)
+    qtbot.waitUntil(lambda: bool(out), timeout=T)
+    assert "cx" in [n.lower() for n in win.project.objects["Load"]]
+    assert "New Load.cx" in win.script.edit.toPlainText()
+    assert out[0].error_code == 0 and "recorded" in out[0].result
+
+    # 6. per-winding edit (transformer winding 2)
+    _select(qtbot, win, "Transformer", "XFM1")
+    win.props.winding.setValue(2)
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.props.commit_edit(_row(win, "%R"), "0.7")
+    qtbot.waitUntil(lambda: win.props.winding.value() == 2 and _value(win, "%R") == "0.7", timeout=T)
+
+    # 7. the Model engine equals a fresh replay of the edited document
+    assert win.ctl.session_exec.submit(session.check_consistency).result(timeout=60) == []
+
+    # 8. undo everything -> the original bytes, a clean title
+    for _ in range(4):
+        with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+            win.ctl.undo()
+    assert win.ctl.session_exec.submit(lambda: next(iter(session.buffers.values()))).result() == original
+    assert not win.windowTitle().endswith("*")
+    assert "Length=2000" in win.script.edit.toPlainText()

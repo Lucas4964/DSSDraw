@@ -1,31 +1,47 @@
 """ProjectController: orchestrates engines, document and model for the UI.
 
-All engine work runs on a background thread pool; results come back to the
-GUI thread through Qt signals.  Two engines (plan, principle 2):
+Threads:
 
-* **Model engine (M)** - replays the document with the *model* profile (no
-  solutions): the defined model.  Property values shown as "Defined".
-* **Study engine (S)** - built from the same files for each study; it is the
-  one that solves.  Property values shown as "Operating".
+* **session thread** (one worker): every operation on the
+  :class:`~dssdraw.project.session.ProjectSession` - open, transactions,
+  undo/redo, save and Model-engine reads - runs here, in order, so the UI
+  never talks to an engine that is being swapped by a rebuild;
+* **study thread**: solving on the Study engine, which may take long.
+
+Engines (plan, principle 2):
+
+* **Model engine (M)** - owned by the session, rebuilt from the document on
+  every transaction; never solves.  Values shown as "Defined".
+* **Study engine (S)** - rebuilt from the same document (in-memory edits
+  included) for studies and console queries.  Values shown as "Operating".
 """
 
 from __future__ import annotations
 
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..engine import EngineProcess, Profile
+from ..engine.commands import CommandCatalog
+from ..engine.ddll import CommandResult
 from ..engine.pool import EnginePool
 from ..model.circuit import CircuitModel
 from ..project.document import Document
-from ..project.provenance import ProvenanceIndex, build_provenance
+from ..project.planner import ConsoleStmt, PlanError
+from ..project.provenance import ProvenanceIndex
+from ..project.session import ProjectSession, TxResult
+from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PD, Schema
 from ..schema.registry import load_schema
+
+# Console commands that change the circuit but are session settings rather
+# than circuit content: they run on the Study engine only.
+_CONSOLE_SESSION_ONLY = {"set", "select"}
 
 
 @dataclass
@@ -35,7 +51,12 @@ class LoadedProject:
     prov: ProvenanceIndex
     model: CircuitModel
     objects: dict[str, list[str]]
-    engine: EngineProcess = field(repr=False, default=None)
+    session: ProjectSession
+    revision: int = 0
+
+    @property
+    def engine(self) -> EngineProcess:
+        return self.session.engine
 
 
 class FutureBridge(QObject):
@@ -53,30 +74,42 @@ class FutureBridge(QObject):
 
 class ProjectController(QObject):
     schema_ready = pyqtSignal(object)
-    project_loaded = pyqtSignal(object)
+    project_loaded = pyqtSignal(object)      # a new project was opened
+    model_changed = pyqtSignal(object)       # the document/model changed (transaction, undo, redo)
+    tx_done = pyqtSignal(object)             # TxResult of every transaction attempt
+    dirty_changed = pyqtSignal(bool)
     solved = pyqtSignal(object)
-    message = pyqtSignal(str, str)           # level ('info'|'warning'|'error'), text
+    message = pyqtSignal(str, str)           # level ('info'|'warning'|'error'|'debug'), text
     busy = pyqtSignal(bool, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.bridge = FutureBridge(self)
-        self.pool_exec = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dssdraw-job")
+        self.session_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-session")
+        self.study_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-study")
         self.engines: EnginePool | None = None
         self.schema: Schema | None = None
         self.project: LoadedProject | None = None
         self.study: EngineProcess | None = None
+        self.study_revision = -1
         self.results: dict | None = None
+        self._catalog: CommandCatalog | None = None
 
     # ------------------------------------------------------------ helpers
-    def _run(self, label: str, job, on_ok) -> Future:
-        self.busy.emit(True, label)
-        fut = self.pool_exec.submit(job)
+    def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False) -> Future:
+        if not quiet:
+            self.busy.emit(True, label)
+        fut = executor.submit(job)
 
         def done(f: Future) -> None:
-            self.busy.emit(False, "")
+            if not quiet:
+                self.busy.emit(False, "")
             try:
                 value = f.result()
+            except PlanError as e:
+                self.message.emit("error", f"{label}: {e}")
+                self.tx_done.emit(TxResult(False, label, diagnostics=[str(e)]))
+                return
             except Exception as e:  # noqa: BLE001 - surfaced to the user
                 self.message.emit("error", f"{label}: {e}")
                 self.message.emit("debug", traceback.format_exc())
@@ -91,6 +124,16 @@ class ProjectController(QObject):
             self.engines = EnginePool(spares=1)
         return self.engines
 
+    @property
+    def session(self) -> ProjectSession | None:
+        return self.project.session if self.project else None
+
+    @property
+    def catalog(self) -> CommandCatalog:
+        if self._catalog is None:
+            self._catalog = CommandCatalog([c.name for c in self.schema.commands])
+        return self._catalog
+
     # -------------------------------------------------------------- schema
     def start(self) -> Future:
         def job():
@@ -103,58 +146,156 @@ class ProjectController(QObject):
             self.message.emit("info", f"Engine: {schema.engine_version.split(';')[0]} - "
                                       f"{len(schema.classes)} classes, "
                                       f"{sum(len(c.properties) for c in schema.classes.values())} properties")
-            broken = [c.name for c in schema.classes.values() if c.probe_error and not c.properties]
-            for name in broken:
-                self.message.emit("warning", f"{name}: {schema.classes[name].probe_error}")
+            for c in schema.classes.values():
+                if c.probe_error and not c.properties:
+                    self.message.emit("warning", f"{c.name}: {c.probe_error}")
 
-        return self._run(self.tr("Starting OpenDSS engine"), job, ok)
+        return self._run(self.study_exec, self.tr("Starting OpenDSS engine"), job, ok)
 
-    # ---------------------------------------------------------------- open
+    # ------------------------------------------------------- project state
+    def _snapshot(self, s: ProjectSession) -> LoadedProject:
+        """Runs on the session thread: everything the UI needs after a change."""
+        topo = s.engine.call("topology")
+        return LoadedProject(s.master, s.doc, s.prov, CircuitModel.from_topology(topo), s.objects, s, s.revision)
+
     def open(self, master: str | Path) -> Future:
         master = Path(master).resolve()
 
         def job() -> LoadedProject:
             schema = self.schema or load_schema()
-            engine = self._pool().acquire("model")
-            report = engine.call("replay", str(master), Profile.MODEL, array_guard(schema))
-            topo = engine.call("topology")
-            objects = engine.call("class_names")
-            doc = Document.from_report(report)
-            prov = build_provenance(doc, list(schema.classes) + ["Solution"])
-            return LoadedProject(master, doc, prov, CircuitModel.from_topology(topo), objects, engine)
+            old = self.session
+            s = ProjectSession(master, schema, self._pool())
+            s.open()
+            if old is not None:
+                old.close()
+            return self._snapshot(s)
 
         def ok(p: LoadedProject) -> None:
-            old, self.project = self.project, p
-            if old is not None and old.engine is not None:
-                old.engine.close()
+            self.project = p
             self._drop_study()
             rep = p.doc.report
             self.message.emit("info", f"Opened {p.master.name}: {len(rep.files)} files, {len(rep.statements)} "
                                       f"statements, {p.model.n_buses} buses, {len(p.model.elem_names)} elements "
                                       f"({rep.elapsed:.2f} s replay)")
-            for st in rep.errors:
-                self.message.emit("warning", f"{p.doc.location(st)}: {st.message.strip().splitlines()[0][:200]}")
-            if rep.aborted:
-                self.message.emit("error", f"Script aborted (as OpenDSS would): {rep.abort_reason}")
-            for r in p.prov.opaque:
-                self.message.emit("warning", f"{p.doc.location(p.doc.statements[r.index])}: {r.note}")
+            self._report_diagnostics(p)
             self.project_loaded.emit(p)
+            self.dirty_changed.emit(False)
 
-        return self._run(self.tr("Opening %s") % master.name, job, ok)
+        return self._run(self.session_exec, self.tr("Opening %s") % master.name, job, ok)
+
+    def _report_diagnostics(self, p: LoadedProject) -> None:
+        rep = p.doc.report
+        for st in rep.errors:
+            self.message.emit("warning", f"{p.doc.location(st)}: {st.message.strip().splitlines()[0][:200]}")
+        if rep.aborted:
+            self.message.emit("error", f"Script aborted (as OpenDSS would): {rep.abort_reason}")
+        for r in p.prov.opaque:
+            self.message.emit("warning", f"{p.doc.location(p.doc.statements[r.index])}: {r.note}")
+
+    def _report_new_diagnostics(self, old: LoadedProject | None, new: LoadedProject) -> None:
+        """Errors that appeared with this revision (by file, line text and message)."""
+        def keyed(p: LoadedProject | None) -> set[tuple]:
+            if p is None:
+                return set()
+            return {(str(p.doc.files[s.file].path), p.doc.line_bytes(s), s.message) for s in p.doc.report.errors}
+
+        before = keyed(old)
+        for s in new.doc.report.errors:
+            if (str(new.doc.files[s.file].path), new.doc.line_bytes(s), s.message) not in before:
+                self.message.emit("warning", f"{new.doc.location(s)}: {s.message.strip().splitlines()[0][:200]}")
+        rep = new.doc.report
+        was_aborted = old.doc.report.aborted if old else False
+        if rep.aborted and (not was_aborted or rep.abort_reason != old.doc.report.abort_reason):
+            self.message.emit("error", f"Script aborted (as OpenDSS would): {rep.abort_reason}")
+        elif was_aborted and not rep.aborted:
+            self.message.emit("info", "The script runs to the end again.")
+
+    # --------------------------------------------------------- transactions
+    def apply(self, intents, label: str = "") -> Future | None:
+        s = self.session
+        if s is None:
+            return None
+
+        def job():
+            r = s.apply(intents, label)
+            return r, (self._snapshot(s) if r.ok else None)
+
+        return self._run(self.session_exec, label or self.tr("Editing"), job, self._after_tx)
+
+    def _after_tx(self, value) -> None:
+        r, snap = value
+        for n in r.notes:
+            self.message.emit("info", f"{r.label}: {n}")
+        for d in r.diagnostics:
+            self.message.emit("warning" if r.ok else "error", f"{r.label}: {d}")
+        if snap is not None:
+            self._changed(snap)
+        self.tx_done.emit(r)
+
+    def _changed(self, snap: LoadedProject) -> None:
+        old = self.project
+        self._report_new_diagnostics(old, snap)
+        self.project = snap
+        self.results = None                  # results belong to the previous revision
+        self.model_changed.emit(snap)
+        self.dirty_changed.emit(snap.session.is_dirty)
+
+    def _history(self, forward: bool) -> Future | None:
+        s = self.session
+        if s is None:
+            return None
+
+        def job():
+            done = s.redo() if forward else s.undo()
+            return self._snapshot(s) if done else None
+
+        def ok(snap):
+            if snap is None:
+                self.message.emit("info", self.tr("Nothing to redo") if forward else self.tr("Nothing to undo"))
+                return
+            self._changed(snap)
+
+        return self._run(self.session_exec, self.tr("Redo") if forward else self.tr("Undo"), job, ok)
+
+    def undo(self) -> Future | None:
+        return self._history(False)
+
+    def redo(self) -> Future | None:
+        return self._history(True)
+
+    def save(self) -> Future | None:
+        s = self.session
+        if s is None:
+            return None
+
+        def ok(written: list[str]) -> None:
+            self.message.emit("info", self.tr("Saved: ") + (", ".join(Path(w).name for w in written) or "-"))
+            self.dirty_changed.emit(False)
+
+        return self._run(self.session_exec, self.tr("Saving"), s.save, ok)
 
     # --------------------------------------------------------------- study
     def _drop_study(self) -> None:
         if self.study is not None:
             self.study.close()
-        self.study, self.results = None, None
+        self.study, self.results, self.study_revision = None, None, -1
 
-    def _ensure_study(self) -> EngineProcess:
-        if self.study is None or not self.study.alive:
+    def _ensure_study(self, overlay: dict[str, bytes], revision: int) -> EngineProcess:
+        """Runs on the study thread."""
+        if self.study is None or not self.study.alive or self.study_revision != revision:
+            if self.study is not None:
+                self.study.close()
             s = self._pool().acquire("study")
-            code, msg = s.call("compile_native", str(self.project.master))
-            if code:
-                self.message.emit("warning", f"Compile: {msg.strip().splitlines()[0][:200]}")
-            self.study = s
+            if overlay:          # unsaved edits: replay the in-memory document
+                rep = s.call("replay", str(self.project.master), Profile.FAITHFUL,
+                             array_guard(self.schema), overlay)
+                if rep.aborted:
+                    self.message.emit("warning", f"Study build aborted: {rep.abort_reason}")
+            else:
+                code, msg = s.call("compile_native", str(self.project.master))
+                if code:
+                    self.message.emit("warning", f"Compile: {msg.strip().splitlines()[0][:200]}")
+            self.study, self.study_revision = s, revision
         return self.study
 
     def pd_prefixes(self) -> tuple[str, ...]:
@@ -162,15 +303,21 @@ class ProjectController(QObject):
             return ("Line.", "Transformer.")
         return tuple(f"{c.name}." for c in self.schema.classes.values() if c.category == PD)
 
+    def _overlay_and_revision(self) -> tuple[dict[str, bytes], int]:
+        s = self.session
+        return self.session_exec.submit(lambda: (s.overlay(), s.revision)).result()
+
     def solve(self) -> Future | None:
         if self.project is None:
             return None
 
         def job() -> dict:
-            s = self._ensure_study()
-            r = s.call("command", "solve")
-            res = s.call("solution_results", self.pd_prefixes())
+            overlay, rev = self._overlay_and_revision()
+            st = self._ensure_study(overlay, rev)
+            r = st.call("command", "solve")
+            res = st.call("solution_results", self.pd_prefixes())
             res["solve_error"] = (r.error_code, r.error_text)
+            res["revision"] = rev
             return res
 
         def ok(res: dict) -> None:
@@ -183,33 +330,80 @@ class ProjectController(QObject):
                               f"({res['mode']}, {res['iterations']} iterations)")
             self.solved.emit(res)
 
-        return self._run(self.tr("Solving"), job, ok)
+        return self._run(self.study_exec, self.tr("Solving"), job, ok)
+
+    # -------------------------------------------------------------- console
+    def console_category(self, line: str) -> str:
+        from ..dsl.lexer import tokenize
+
+        toks = tokenize(line.encode("cp1252", "replace"))
+        if not toks:
+            return ""
+        if toks[0].name:
+            return "model"                       # Class.obj.prop=value / prop=value
+        cmd = self.catalog.resolve(toks[0].value)
+        if cmd is None:
+            return "unknown"
+        if cmd.lower() in _CONSOLE_SESSION_ONLY:
+            return "session"
+        return curated.command_categories().get(cmd.lower(), "unknown")
 
     def console(self, line: str, on_output) -> Future | None:
+        """Model-changing commands are journaled into the script (undoable);
+        everything else runs on the Study engine."""
         if self.project is None:
             self.message.emit("warning", "Open a circuit first.")
             return None
+        cat = self.console_category(line)
+        if cat in ("model", "model_solved"):
+            s = self.session
+
+            def job():
+                r = s.apply(ConsoleStmt(line), f"Console: {line[:40]}")
+                return r, (self._snapshot(s) if r.ok else None)
+
+            def ok(value):
+                r, snap = value
+                self._after_tx(value)
+                text = "; ".join(r.notes) if r.ok else "; ".join(r.diagnostics)
+                on_output(CommandResult(text, 0 if r.ok else 1, "" if r.ok else text))
+
+            return self._run(self.session_exec, self.tr("Running command"), job, ok)
+        if cat == "external":
+            on_output(CommandResult("", 1, "This command has effects outside the engine and is not run "
+                                           "from dssdraw."))
+            return None
 
         def job():
-            return self._ensure_study().call("command", line)
+            overlay, rev = self._overlay_and_revision()
+            return self._ensure_study(overlay, rev).call("command", line)
 
-        return self._run(self.tr("Running command"), job, on_output)
+        return self._run(self.study_exec, self.tr("Running command"), job, on_output)
 
     # ------------------------------------------------------------ queries
-    def defined_properties(self, cls: str, name: str) -> dict | None:
-        if self.project is None:
+    def request_properties(self, cls: str, name: str, on_result) -> Future | None:
+        """Defined (Model engine) and operating (Study engine, if solved) values."""
+        s = self.session
+        if s is None:
             return None
-        return self.project.engine.call("object_properties", cls, name, timeout=30)
+        study = self.study if self.results is not None else None
 
-    def operating_properties(self, cls: str, name: str) -> dict | None:
-        if self.study is None or self.results is None:
-            return None
-        return self.study.call("object_properties", cls, name, timeout=30)
+        def job():
+            defined = s.engine.call("object_properties", cls, name, timeout=30)
+            operating = study.call("object_properties", cls, name, timeout=30) if study is not None else None
+            return defined, operating
+
+        return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
 
     def shutdown(self) -> None:
-        if self.project is not None and self.project.engine is not None:
-            self.project.engine.close()
+        s = self.session
+        if s is not None:
+            try:
+                self.session_exec.submit(s.close).result(timeout=30)
+            except Exception:  # noqa: BLE001
+                pass
         self._drop_study()
         if self.engines is not None:
             self.engines.close()
-        self.pool_exec.shutdown(wait=False, cancel_futures=True)
+        self.session_exec.shutdown(wait=False, cancel_futures=True)
+        self.study_exec.shutdown(wait=False, cancel_futures=True)

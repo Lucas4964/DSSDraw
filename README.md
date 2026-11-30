@@ -17,7 +17,8 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | **M2 Dynamic schema** | Done |
 | **M3 Read-only vertical slice** | Done |
 | **M4 Transactions / undo** | Done |
-| M5 Editing UI | Next |
+| **M5 Editing UI** | Done |
+| M6 Graphical editing | Next |
 
 - **M0 (engine base)**
   - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
@@ -43,6 +44,11 @@ The app opens the master, draws the circuit, and inspects every engine property 
   - Every transaction rebuilds the engine from the in-memory document (overlay), rolls back on engine errors and verifies the resulting value.
   - Undo/redo replay exact bytes.
   - Tested on random edits: the saved files reproduce the Model engine state and run identically in a native Compile, and undoing everything restores bytes and state.
+- **M5 (editing UI)**
+  - **Property panel:** editable generic panel with editors chosen by type (enum, Yes/No, references to objects, text for buses, arrays and numbers) and a winding selector for per-winding properties. Edits rejected by the engine are rolled back.
+  - **Script tab:** syntax highlighting and per-line engine diagnostics. Edits commit as transactions after 1 s idle, on focus-out or with Ctrl+Enter. Untouched lines keep their exact bytes and line endings.
+  - **Console:** commands that change the circuit are journaled into the master before the first tail command (undoable). Queries run on the study engine.
+  - **Actions:** Undo/Redo/Save with dirty title and close prompt. Only new errors and abort changes are reported.
 
 ## Tests
 ```

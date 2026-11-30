@@ -16,7 +16,8 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | **M1 DSL / import** | Done |
 | **M2 Dynamic schema** | Done |
 | **M3 Read-only vertical slice** | Done |
-| M4 Transactions / undo | Next |
+| **M4 Transactions / undo** | Done |
+| M5 Editing UI | Next |
 
 - **M0 (engine base)**
   - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
@@ -35,6 +36,13 @@ The app opens the master, draws the circuit, and inspects every engine property 
 - **M3 (read-only vertical slice)**
   - PyQt6 UI with library, explorer, generic property panel (Defined vs Operating values), canvas, console, messages and results.
   - Measured on the 8500-node feeder: opens in 1.7 s, renders a frame in 2.3 ms, picks in 0.1 ms.
+
+- **M4 (transactions)**
+  - Intents (SetProperty, Create, Delete, SetOption, RawText) become reversible byte edits of the .dss files: the last writer token is edited in place, new properties are appended, and overrides are inserted after BatchEdit/Disable.
+  - Planning also covers per-winding properties, insert-before order rules, continuation lines, read-only external files, and `@var`/RPN protection.
+  - Every transaction rebuilds the engine from the in-memory document (overlay), rolls back on engine errors and verifies the resulting value.
+  - Undo/redo replay exact bytes.
+  - Tested on random edits: the saved files reproduce the Model engine state and run identically in a native Compile, and undoing everything restores bytes and state.
 
 ## Tests
 ```

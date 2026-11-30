@@ -26,10 +26,15 @@ class Document:
     files: list[SourceFile]
 
     @classmethod
-    def from_report(cls, report: ReplayReport) -> "Document":
+    def from_report(cls, report: ReplayReport, overlay: dict[str, bytes] | None = None) -> "Document":
+        """Build from a replay report; ``overlay`` holds unsaved file contents."""
+        import os
+
+        ov = {os.path.normcase(os.path.abspath(k)): v for k, v in (overlay or {}).items()}
         files = []
         for info in report.files:
-            sf = SourceFile.read(info.path)
+            data = ov.get(os.path.normcase(info.path))
+            sf = SourceFile.from_bytes(info.path, data) if data is not None else SourceFile.read(info.path)
             if sf.sha256 != info.sha256:
                 raise StaleDocument(f"{info.path} changed on disk during loading")
             files.append(sf)

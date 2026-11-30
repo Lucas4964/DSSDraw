@@ -1,0 +1,125 @@
+"""Property-level provenance: which token wrote each property of each object.
+
+Built from the statement provenance (targets cross-checked with the engine)
+plus the schema (property names/order) using the engine's parameter mapping
+rules (:mod:`dssdraw.dsl.params`).  Per-winding properties of transformers
+carry the winding selected by ``wdg=`` at that point.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from ..dsl.params import edit_params, map_params
+from ..engine.protocol import Action
+from ..schema import curated
+from ..schema.model import K_REF, K_REFS, Schema
+from .document import Document
+from .provenance import ASSIGN, BATCH, DEFINE, EDIT, MORE, STATE, ProvenanceIndex
+
+TOKEN, BATCHED, COMMAND, LIKE = "token", "batch", "command", "like"
+UNKNOWN_WINDING = -1
+
+
+@dataclass(frozen=True)
+class Writer:
+    stmt: int            # index in Document.statements
+    tok: int             # token index in the statement's line (-1: whole command)
+    kind: str = TOKEN    # TOKEN (editable in place) | BATCHED | COMMAND | LIKE
+
+
+@dataclass
+class PropertyWriters:
+    by_key: dict[tuple[str, str, int], list[Writer]] = field(default_factory=dict)
+    likes: dict[str, list[tuple[int, int, str]]] = field(default_factory=dict)   # obj -> (stmt, tok, source)
+    refs: list[tuple[int, int, str, str, str]] = field(default_factory=list)     # (stmt, tok, obj, prop, value)
+    windings: dict[str, int] = field(default_factory=dict)                       # obj -> selector at the end
+
+    def add(self, obj: str, prop: str, winding: int, w: Writer) -> None:
+        self.by_key.setdefault((obj, prop, winding), []).append(w)
+
+    def writers(self, obj: str, prop: str, winding: int = 0) -> list[Writer]:
+        return self.by_key.get((obj.lower(), prop.lower(), winding), [])
+
+    def last(self, obj: str, prop: str, winding: int = 0) -> Writer | None:
+        """Last effective writer; a later ``Like=`` on the object supersedes it."""
+        ws = self.writers(obj, prop, winding)
+        last = ws[-1] if ws else None
+        for stmt, tok, _src in self.likes.get(obj.lower(), []):
+            if last is None or stmt > last.stmt:
+                last = Writer(stmt, tok, LIKE)
+        return last
+
+
+def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
+                  objects: dict[str, list[str]] | None = None) -> PropertyWriters:
+    pw_all = curated.per_winding()
+    out = PropertyWriters()
+    names_by_class = {c.lower(): [n.lower() for n in ns] for c, ns in (objects or {}).items()}
+    winding: dict[str, int] = {}
+    for i, st in enumerate(doc.statements):
+        if st.action != Action.EXEC:
+            continue
+        res = prov.resolutions[i]
+        if res.role not in (DEFINE, EDIT, MORE, ASSIGN, BATCH, STATE):
+            continue
+        if res.role == STATE:
+            if res.target:
+                cmd = st.command.lower()
+                prop = "enabled" if cmd in ("enable", "disable") else ""
+                if prop:
+                    out.add(res.target.lower(), prop, 0, Writer(i, -1, COMMAND))
+            continue
+        if res.role == BATCH:
+            cls, pattern = res.batch
+            targets = _batch_targets(names_by_class.get(cls.lower(), []), pattern)
+            objs = [f"{cls.lower()}.{n}" for n in targets]
+        else:
+            if not res.target:
+                continue
+            cls = res.target.split(".", 1)[0]
+            objs = [res.target.lower()]
+        ci = schema.cls(cls)
+        if ci is None or not ci.properties:
+            continue
+        toks = doc.tokens(st)
+        params = edit_params(st.command.lower(), toks)
+        if not params:
+            continue
+        names = [p.name.lower() for p in ci.properties]
+        pw = pw_all.get(ci.name.lower())
+        for obj in objs:
+            if res.role == DEFINE:
+                winding[obj] = 1
+            for k, tok, idx in map_params(params, names):
+                p = ci.properties[idx - 1]
+                pn = p.name.lower()
+                kind = BATCHED if res.role == BATCH else TOKEN
+                if pn == "like" and res.role != BATCH:
+                    out.likes.setdefault(obj, []).append((i, k, tok.value.lower()))
+                    continue
+                w = 0
+                if pw is not None:
+                    if pn == "wdg":
+                        try:
+                            winding[obj] = int(float(tok.value))
+                        except ValueError:
+                            winding[obj] = UNKNOWN_WINDING
+                    elif pn in pw["arrays"]:
+                        winding[obj] = UNKNOWN_WINDING
+                    elif pn in pw["names"]:
+                        w = winding.get(obj, 1)
+                out.add(obj, pn, w, Writer(i, k, kind))
+                if p.kind in (K_REF, K_REFS) and res.role != BATCH:
+                    out.refs.append((i, k, obj, pn, tok.value))
+    out.windings = winding
+    return out
+
+
+def _batch_targets(names: list[str], pattern: str) -> list[str]:
+    try:
+        rx = re.compile(pattern, re.IGNORECASE)
+    except re.error:
+        return []
+    return [n for n in names if rx.search(n)]

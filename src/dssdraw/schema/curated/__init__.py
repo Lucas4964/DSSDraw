@@ -24,3 +24,18 @@ def command_categories() -> dict[str, str]:
 
 def abort_error_codes() -> frozenset[int]:
     return frozenset(load("commands")["abort"]["error_codes"])
+
+
+def per_winding() -> dict[str, dict[str, set[str]]]:
+    """class (lower) -> {'names': per-winding props, 'arrays': all-winding array props} (lower case)."""
+    out: dict[str, dict[str, set[str]]] = {}
+    for e in load("properties").get("per_winding", []):
+        out[e["class"].lower()] = {"names": {n.lower() for n in e["names"]},
+                                   "arrays": {n.lower() for n in e.get("arrays", [])}}
+    return out
+
+
+def insert_before() -> dict[str, tuple[set[str], set[str]]]:
+    """class (lower) -> (props that must precede, props they must precede) (lower case)."""
+    return {e["class"].lower(): ({p.lower() for p in e["props"]}, {b.lower() for b in e["before"]})
+            for e in load("properties").get("insert_before", [])}

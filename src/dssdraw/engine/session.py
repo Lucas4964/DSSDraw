@@ -151,9 +151,10 @@ class EngineSession:
                 break
         return out
 
-    def replay(self, master: str, profile: Profile | str = Profile.FAITHFUL, guard: dict | None = None) -> ReplayReport:
+    def replay(self, master: str, profile: Profile | str = Profile.FAITHFUL, guard: dict | None = None,
+               overlay: dict[str, bytes] | None = None) -> ReplayReport:
         r = Replayer(self.dll, self.catalog, self.watchdog, self.config, guard=guard)
-        return r.run(master, Profile(profile))
+        return r.run(master, Profile(profile), overlay=overlay)
 
     def compile_native(self, master: str) -> tuple[int, str]:
         self._limit(long=True)

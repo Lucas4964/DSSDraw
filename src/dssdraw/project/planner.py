@@ -1,0 +1,351 @@
+"""Edit planning: user intents -> byte edits of the document.
+
+Policy (plan section 4):
+
+* **Last writer.** A property is changed in the token that last wrote it, in
+  execution order; quoting style is preserved when possible.
+* **New property.** Appended to the object's last defining/editing statement
+  (so nothing later on that object depends on it), with ``wdg=`` for
+  per-winding properties and curated insert-before order rules.
+* **Overrides.** If the last writer is a BatchEdit/Enable/Disable command or an
+  opaque statement, an ``Edit Class.name prop=value`` line is inserted right
+  after it.
+* **New objects** go after the last statement of the same class.
+* **Delete** removes the object's own statements, and refuses when other
+  objects reference it.
+* Files outside the project folder are read-only; ``@var`` and RPN values are
+  only replaced with ``force=True``.
+
+Every written value is checked to read back unchanged with the engine-exact
+tokenizer.  The engine itself then validates the result on rebuild.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..dsl.cst import SourceFile
+from ..dsl.params import resolve_name
+from ..dsl.writer import format_value, reads_back
+from ..engine.textfile import PhysicalLine
+from ..schema import curated
+from ..schema.model import K_ARRAY_NUM, K_FLOAT, K_INT, K_MATRIX, Schema
+from .document import Document
+from .edits import TextEdit, norm
+from .provenance import ASSIGN, CIRCUIT, DEFINE, EDIT, MORE, ProvenanceIndex
+from .writers import LIKE, TOKEN, PropertyWriters
+
+
+# ------------------------------------------------------------------ intents
+@dataclass(frozen=True)
+class SetProperty:
+    cls: str
+    name: str
+    prop: str
+    value: str
+    winding: int | None = None
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class Create:
+    cls: str
+    name: str
+    props: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Delete:
+    cls: str
+    name: str
+
+
+@dataclass(frozen=True)
+class SetOption:
+    name: str
+    value: str
+
+
+@dataclass(frozen=True)
+class RawText:
+    path: str
+    start: int
+    end: int
+    text: bytes
+
+
+class PlanError(ValueError):
+    pass
+
+
+@dataclass
+class Plan:
+    edits: list[TextEdit] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+_NAME_OK = re.compile(r"^[^\s.=,\[\]()\"'{}!]+$")
+
+
+class EditPlanner:
+    def __init__(self, doc: Document, prov: ProvenanceIndex, writers: PropertyWriters, schema: Schema,
+                 objects: dict[str, list[str]], root: Path):
+        self.doc, self.prov, self.writers, self.schema = doc, prov, writers, schema
+        self.objects = {c.lower(): {n.lower() for n in ns} for c, ns in objects.items()}
+        self.root = norm(str(root))
+        self.pw = curated.per_winding()
+        self.before = curated.insert_before()
+
+    # --------------------------------------------------------------- utils
+    def _loc(self, i: int) -> tuple[SourceFile, PhysicalLine]:
+        st = self.doc.statements[i]
+        sf = self.doc.files[st.file]
+        return sf, sf.lines[st.line - 1]
+
+    def _writable(self, sf: SourceFile) -> None:
+        p = norm(str(sf.path))
+        try:
+            inside = os.path.commonpath([p, self.root]) == self.root
+        except ValueError:                       # different drives
+            inside = False
+        if not inside:
+            raise PlanError(f"{sf.path} is outside the project folder (read-only)")
+
+    @staticmethod
+    def _enc(sf: SourceFile) -> str:
+        return "utf-8" if sf.display_encoding == "utf-8" else "cp1252"
+
+    def _eol(self, sf: SourceFile, pl: PhysicalLine) -> bytes:
+        if pl.eol:
+            return pl.eol
+        for other in sf.lines:
+            if other.eol:
+                return other.eol
+        return b"\r\n"
+
+    def _where(self) -> str:
+        return self.doc.location(self.doc.statements[self.last_anchor])
+
+    def _run_end(self, i: int) -> int:
+        """Last statement of the continuation run started at ``i``.
+
+        ``More``/``M``/``~`` lines and bare ``prop=value`` lines continue the
+        active object: nothing may be inserted between them and their head.
+        """
+        sts, res = self.doc.statements, self.prov.resolutions
+        j = i
+        while j + 1 < len(sts):
+            nxt = sts[j + 1]
+            if nxt.action.value != "exec" or nxt.file != sts[i].file:
+                break
+            cmd = nxt.command.lower()
+            if cmd in ("more", "m", "~"):
+                j += 1
+                continue
+            if cmd == "" and res[j + 1].role == ASSIGN:
+                toks = self.doc.tokens(nxt)
+                if toks and "." not in toks[0].name:
+                    j += 1
+                    continue
+            break
+        return j
+
+    def _insert_line_after(self, i: int, text: str) -> TextEdit:
+        i = self._run_end(i)
+        self.last_anchor = i
+        sf, pl = self._loc(i)
+        self._writable(sf)
+        data = text.encode(self._enc(sf))
+        end = pl.start + len(pl.content)
+        if pl.eol:
+            return TextEdit(str(sf.path), end + len(pl.eol), end + len(pl.eol), data + pl.eol)
+        return TextEdit(str(sf.path), end, end, self._eol(sf, pl) + data)
+
+    def _append_to_statement(self, i: int, text: str, before: set[str] | None = None,
+                             names: list[str] | None = None) -> TextEdit:
+        sf, pl = self._loc(i)
+        self._writable(sf)
+        toks = sf.tokens(self.doc.statements[i].line)
+        data = text.encode(self._enc(sf))
+        if before and names:
+            for t in toks[1:]:
+                if t.name and (k := resolve_name(names, t.name)) and names[k - 1] in before:
+                    pos = pl.start + (t.name_span[0] if t.name_span else t.value_span[0])
+                    return TextEdit(str(sf.path), pos, pos, data + b" ")
+        pos = pl.start + (toks[-1].value_span[1] if toks else len(pl.content))
+        return TextEdit(str(sf.path), pos, pos, b" " + data)
+
+    def _replace_token(self, i: int, k: int, value: str, numeric: bool, force: bool) -> TextEdit:
+        sf, pl = self._loc(i)
+        self._writable(sf)
+        tok = sf.tokens(self.doc.statements[i].line)[k]
+        old = tok.value
+        if not force and (old.startswith("@") or (tok.quote == "(" and numeric)):
+            raise PlanError(f"{self.doc.location(self.doc.statements[i])}: value {old!r} is an expression "
+                            f"(@variable or RPN); replacing it needs confirmation (force=True)")
+        enc = self._enc(sf)
+        if tok.quoted and tok.value_span[1] > tok.inner_span[1]:
+            closing = {"(": ")", '"': '"', "'": "'", "[": "]", "{": "}"}[tok.quote]
+            if closing not in value and reads_back(f"{tok.quote}{value}{closing}", value):
+                s, e = tok.inner_span
+                return TextEdit(str(sf.path), pl.start + s, pl.start + e, value.encode(enc))
+        s, e = tok.value_span
+        return TextEdit(str(sf.path), pl.start + s, pl.start + e, format_value(value).encode(enc))
+
+    def _obj_statements(self, obj: str, roles=(DEFINE, EDIT, MORE, ASSIGN, CIRCUIT)) -> list[int]:
+        return [i for i in self.prov.by_object.get(obj, []) if self.prov.resolutions[i].role in roles]
+
+    def _circuit_statement(self) -> int | None:
+        return next((i for i, r in enumerate(self.prov.resolutions) if r.role == CIRCUIT), None)
+
+    # ---------------------------------------------------------------- plan
+    def plan(self, intent) -> Plan:
+        if isinstance(intent, SetProperty):
+            return self._set_property(intent)
+        if isinstance(intent, Create):
+            return self._create(intent)
+        if isinstance(intent, Delete):
+            return self._delete(intent)
+        if isinstance(intent, SetOption):
+            return self._set_option(intent)
+        if isinstance(intent, RawText):
+            return Plan([TextEdit(norm(intent.path), intent.start, intent.end, intent.text)])
+        raise PlanError(f"unknown intent {intent!r}")
+
+    def _class(self, cls: str):
+        ci = self.schema.cls(cls)
+        if ci is None or not ci.properties:
+            raise PlanError(f"unknown or unsupported class {cls!r}")
+        return ci
+
+    def _set_property(self, it: SetProperty) -> Plan:
+        ci = self._class(it.cls)
+        p = ci.resolve(it.prop)
+        if p is None:
+            raise PlanError(f"{ci.name} has no property {it.prop!r}")
+        if it.name.lower() not in self.objects.get(ci.name.lower(), set()):
+            raise PlanError(f"{ci.name}.{it.name} does not exist")
+        obj = f"{ci.name}.{it.name}".lower()
+        pn = p.name.lower()
+        pw = self.pw.get(ci.name.lower())
+        per_winding = pw is not None and pn in pw["names"]
+        w = (it.winding or 1) if per_winding else 0
+        value_text = f"{p.name}={format_value(it.value)}"
+        if per_winding:
+            value_text = f"wdg={w} {value_text}"
+        numeric = p.kind in (K_INT, K_FLOAT, K_ARRAY_NUM, K_MATRIX)
+        last = self.writers.last(obj, pn, w)
+        if last is not None and last.kind == TOKEN and not self.prov.resolutions[last.stmt].opaque:
+            return Plan([self._replace_token(last.stmt, last.tok, it.value, numeric, it.force)],
+                        [f"replaced in {self.doc.location(self.doc.statements[last.stmt])}"])
+        if last is not None and last.kind == LIKE and not self.prov.resolutions[last.stmt].opaque:
+            return Plan([self._append_to_statement(last.stmt, value_text)],
+                        [f"set after Like= in {self.doc.location(self.doc.statements[last.stmt])}"])
+        if last is not None:                     # BatchEdit / Enable / Disable / opaque: override after it
+            line = f"Edit {ci.name}.{it.name} {value_text}"
+            edit = self._insert_line_after(last.stmt, line)
+            return Plan([edit], [f"override inserted after {self._where()}"])
+        stmts = [i for i in self._obj_statements(obj) if not self.prov.resolutions[i].opaque]
+        if stmts:
+            anchor = stmts[-1]
+            rule = self.before.get(ci.name.lower())
+            before = rule[1] if rule and pn in rule[0] else None
+            names = [q.name.lower() for q in ci.properties]
+            return Plan([self._append_to_statement(anchor, value_text, before, names)],
+                        [f"appended to {self.doc.location(self.doc.statements[anchor])}"])
+        anchor = self._circuit_statement()
+        if anchor is None:
+            raise PlanError(f"no statement to anchor an edit of {ci.name}.{it.name}")
+        edit = self._insert_line_after(anchor, f"Edit {ci.name}.{it.name} {value_text}")
+        return Plan([edit], [f"engine default object: Edit inserted after {self._where()}"])
+
+    def _create(self, it: Create) -> Plan:
+        ci = self._class(it.cls)
+        if not _NAME_OK.match(it.name):
+            raise PlanError(f"invalid object name {it.name!r}")
+        if it.name.lower() in self.objects.get(ci.name.lower(), set()):
+            raise PlanError(f"{ci.name}.{it.name} already exists")
+        parts = [f"New {ci.name}.{it.name}"]
+        for prop, value in it.props:
+            p = ci.resolve(prop)
+            if p is None:
+                raise PlanError(f"{ci.name} has no property {prop!r}")
+            parts.append(f"{p.name}={format_value(value)}")
+        line = " ".join(parts)
+        same = [i for i, r in enumerate(self.prov.resolutions)
+                if r.role in (DEFINE, EDIT, MORE, ASSIGN) and r.target.split(".", 1)[0].lower() == ci.name.lower()]
+        if not same:
+            if ci.is_circuit_element:
+                same = [i for i, r in enumerate(self.prov.resolutions) if r.role == DEFINE and
+                        (c := self.schema.cls(r.target.split(".", 1)[0])) is not None and c.is_circuit_element]
+            if not same and (c := self._circuit_statement()) is not None:
+                same = [c]
+        if not same:
+            raise PlanError("no place to insert a new object (no circuit defined)")
+        edit = self._insert_line_after(same[-1], line)
+        return Plan([edit], [f"inserted after {self._where()}"])
+
+    def _delete(self, it: Delete) -> Plan:
+        ci = self._class(it.cls)
+        obj = f"{ci.name}.{it.name}".lower()
+        if it.name.lower() not in self.objects.get(ci.name.lower(), set()):
+            raise PlanError(f"{ci.name}.{it.name} does not exist")
+        stmts = self.prov.by_object.get(obj, [])
+        if any(self.prov.resolutions[i].role == CIRCUIT for i in stmts):
+            raise PlanError(f"{ci.name}.{it.name} is created by New Circuit and cannot be deleted")
+        if not stmts:
+            raise PlanError(f"{ci.name}.{it.name} has no statements of its own (engine default object)")
+        if any(self.prov.resolutions[i].opaque for i in stmts):
+            raise PlanError(f"{ci.name}.{it.name} is edited by statements the engine resolves differently")
+        deps = self.dependents(ci.name, it.name)
+        if deps:
+            raise PlanError(f"{ci.name}.{it.name} is referenced by: " + ", ".join(sorted(deps)[:20]))
+        edits = []
+        for i in sorted(set(stmts)):
+            sf, pl = self._loc(i)
+            self._writable(sf)
+            edits.append(TextEdit(str(sf.path), pl.start, pl.start + len(pl.content) + len(pl.eol), b""))
+        return Plan(edits, [f"removed {len(edits)} statement(s)"])
+
+    def dependents(self, cls: str, name: str) -> set[str]:
+        target, full = name.lower(), f"{cls}.{name}".lower()
+        out = set()
+        for _stmt, _tok, obj, prop, value in self.writers.refs:
+            items = [v for v in re.split(r"[\s,]+", value.lower().strip("[](){}\"'")) if v]
+            if obj != full and any(v == full or (v == target and self._ref_may_target(obj, prop, cls))
+                                   for v in items):
+                out.add(f"{obj} ({prop})")
+        for obj, likes in self.writers.likes.items():
+            if obj.split(".", 1)[0] == cls.lower() and any(src == target for _s, _t, src in likes):
+                out.add(f"{obj} (like)")
+        return out
+
+    def _ref_may_target(self, obj: str, prop: str, cls: str) -> bool:
+        ci = self.schema.cls(obj.split(".", 1)[0])
+        p = ci.resolve(prop) if ci else None
+        return p is None or not p.ref_classes or cls.lower() in (c.lower() for c in p.ref_classes)
+
+    def _set_option(self, it: SetOption) -> Plan:
+        names = [o.name.lower() for o in self.schema.options]
+        idx = resolve_name(names, it.name)
+        if not idx:
+            raise PlanError(f"unknown option {it.name!r}")
+        canonical = self.schema.options[idx - 1].name
+        last = None
+        for i, st in enumerate(self.doc.statements):
+            if st.command.lower() == "set" and st.action.value == "exec":
+                for k, t in enumerate(self.doc.tokens(st)):
+                    if k >= 1 and t.name and resolve_name(names, t.name) == idx:
+                        last = (i, k)
+        if last is not None:
+            return Plan([self._replace_token(last[0], last[1], it.value, False, False)],
+                        [f"replaced in {self.doc.location(self.doc.statements[last[0]])}"])
+        anchor = self._circuit_statement()
+        if anchor is None:
+            raise PlanError("no circuit defined")
+        edit = self._insert_line_after(anchor, f"Set {canonical}={format_value(it.value)}")
+        return Plan([edit], [f"inserted after {self._where()}"])
+

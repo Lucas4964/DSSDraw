@@ -36,6 +36,7 @@ from .ddll import DirectDLL, from_ansi
 from .protocol import Action, Profile, ReplayReport, SourceFileInfo, StatementRecord
 from .textfile import engine_lines
 from ..dsl.lexer import tokenize
+from ..dsl.params import edit_params, map_params
 
 # Errors reported through DoErrorMsg ("Error N Reported From OpenDSS Intrinsic
 # Function: ...") abort the rest of a native Compile/Redirect in engine 11.x
@@ -59,6 +60,7 @@ class Replayer:
         self.dll = dll
         self.guard = guard or {}
         self._active = ""
+        self._overlay: dict[str, bytes] = {}
         self.catalog = catalog
         self.watchdog = watchdog
         self.short_limit = getattr(config, "statement_timeout", 30.0)
@@ -100,10 +102,19 @@ class Replayer:
         return cls + ".?"
 
     # --------------------------------------------------------------- run
-    def run(self, master: str, profile: Profile = Profile.FAITHFUL, *, is_compile: bool = True) -> ReplayReport:
+    def run(self, master: str, profile: Profile = Profile.FAITHFUL, *, is_compile: bool = True,
+            overlay: dict[str, bytes] | None = None) -> ReplayReport:
+        """Replay ``master``.
+
+        ``overlay`` maps file paths to in-memory contents that replace the
+        files on disk (an edited, unsaved document).  Paths are compared after
+        ``os.path.normcase(os.path.abspath(...))``; directory semantics are
+        unchanged, so relative references resolve exactly as on disk.
+        """
         t0 = time.perf_counter()
         report = ReplayReport(master=os.path.abspath(master), profile=profile)
         self._skip = _SKIP_BY_PROFILE[profile]
+        self._overlay = {os.path.normcase(os.path.abspath(k)): v for k, v in (overlay or {}).items()}
         try:
             self._include(report, master, is_compile, parent=-1, parent_line=0, depth=0)
         except _Abort:
@@ -112,16 +123,21 @@ class Replayer:
         report.final_cwd = os.getcwd()
         return report
 
+    def _read(self, path: str) -> bytes:
+        data = self._overlay.get(os.path.normcase(path))
+        if data is not None:
+            return data
+        with open(path, "rb") as f:
+            return f.read()
+
     def _open(self, name: str) -> tuple[str, bytes] | None:
         path = os.path.abspath(name)           # ExpandFileName
         try:
-            with open(path, "rb") as f:
-                return path, f.read()
+            return path, self._read(path)
         except OSError:
             if "." not in path:
                 try:
-                    with open(path + ".dss", "rb") as f:
-                        return path + ".dss", f.read()
+                    return path + ".dss", self._read(path + ".dss")
                 except OSError:
                     return None
             return None
@@ -252,38 +268,24 @@ class Replayer:
         if not toks:
             return None
         cmd = command.lower()
+        params = edit_params(cmd, toks)
+        if params is None or cmd == "batchedit":
+            return None
         active_cls = self._active.split(".", 1)[0].lower() if "." in self._active else ""
         if cmd in ("new", "edit") and len(toks) >= 2:
             spec = toks[1].value
             cls = spec.split(".", 1)[0].lower() if "." in spec else active_cls
-            params = [(t, t.name) for t in toks[2:]]
-        elif cmd in ("more", "m", "~"):
-            cls, params = active_cls, [(t, t.name) for t in toks[1:]]
-        elif not cmd and toks[0].name:
-            objname, prop = parse_obj_name(toks[0].name)
+        elif cmd == "":
+            objname, _prop = parse_obj_name(toks[0].name)
             cls = (objname.split(".", 1)[0].lower() if "." in objname else active_cls) if objname else active_cls
-            params = [(toks[0], prop)] + [(t, t.name) for t in toks[1:]]
         else:
-            return None
+            cls = active_cls
         info = self.guard.get(cls)
         if info is None:
             return None
         names, numeric = info["props"], info["numeric"]
-        ptr = 0
-        for tok, pname in params:
-            if not tok.value:
-                break
-            if pname:
-                low = pname.lower()
-                idx = next((i for i, n in enumerate(names) if n == low), None)
-                if idx is None:
-                    idx = next((i for i, n in enumerate(names) if n.startswith(low)), None)
-                if idx is None:
-                    continue
-                ptr = idx + 1
-            else:
-                ptr += 1
-            if 1 <= ptr <= len(numeric) and numeric[ptr - 1] and not _numeric_list(tok.value):
+        for k, tok, ptr in map_params(params, names):
+            if numeric[ptr - 1] and not _numeric_list(tok.value):
                 start = tok.name_span[0] if tok.name_span else tok.value_span[0]
                 return line[:start], names[ptr - 1], tok.value
         return None

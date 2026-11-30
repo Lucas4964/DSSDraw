@@ -70,5 +70,17 @@ class SourceFile:
             toks = cache[number] = tokenize(self.line_bytes(number))
         return toks
 
+    def head_tokens(self, number: int, k: int = 2) -> list[Token]:
+        """First ``k`` tokens of a line (cheap; full tokens are reused when cached)."""
+        full = self.__dict__.get("_tok_cache", {}).get(number)
+        if full is not None:
+            return full[:k]
+        cache = self.__dict__.setdefault("_head_cache", {})
+        key = (number, k)
+        toks = cache.get(key)
+        if toks is None:
+            toks = cache[key] = tokenize(self.line_bytes(number), limit=k)
+        return toks
+
     def to_bytes(self) -> bytes:
         return join_lines(self.lines)

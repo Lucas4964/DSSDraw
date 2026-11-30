@@ -60,6 +60,9 @@ class Document:
     def tokens(self, stmt: StatementRecord) -> list[Token]:
         return self.files[stmt.file].tokens(stmt.line)
 
+    def head_tokens(self, stmt: StatementRecord, k: int = 2) -> list[Token]:
+        return self.files[stmt.file].head_tokens(stmt.line, k)
+
     def location(self, stmt: StatementRecord) -> str:
         return f"{Path(self.files[stmt.file].path).name}:{stmt.line}"
 

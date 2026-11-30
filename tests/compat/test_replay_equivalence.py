@@ -192,3 +192,24 @@ def test_stress_non_ascii_path(engines, tmp_path):
                   "sub/x.dss": b"new load.x bus1=y kw=1\n"})
     report, state = _assert_equivalent(engines, root / "master.dss")
     assert "x" in state.classes["Load"]
+
+
+FAST_PATH_EDGES = b"""clear
+new circuit.fp
+new load.a bus1=x kw=1
+kw = 7
+c = 3
+new load.b bus1=x kw=2
+m kvar = 1
+~,kw=4
+redirect   sub\\r.dss
+new load.c bus1=x, kw=5
+"""
+
+
+def test_first_word_fast_path_edges(engines, tmp_path):
+    """'kw = 7' (spaced '=') is an assignment, not the command 'kw' / 'c' -> Compile."""
+    _write(tmp_path, {"m.dss": FAST_PATH_EDGES, "sub/r.dss": b"new load.r bus1=x kw=9\n"})
+    report, state = _assert_equivalent(engines, tmp_path / "m.dss")
+    assert state.classes["Load"]["a"][3] == "7"                        # kW of load a
+    assert set(state.classes["Load"]) >= {"a", "b", "c", "r"}

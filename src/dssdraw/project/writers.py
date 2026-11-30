@@ -58,6 +58,8 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
     out = PropertyWriters()
     names_by_class = {c.lower(): [n.lower() for n in ns] for c, ns in (objects or {}).items()}
     winding: dict[str, int] = {}
+    name_cache: dict[str, list[str]] = {}
+    exact_cache: dict[str, dict[str, int]] = {}
     for i, st in enumerate(doc.statements):
         if st.action != Action.EXEC:
             continue
@@ -87,12 +89,18 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
         params = edit_params(st.command.lower(), toks)
         if not params:
             continue
-        names = [p.name.lower() for p in ci.properties]
+        names = name_cache.get(ci.name)
+        if names is None:
+            names = name_cache[ci.name] = [p.name.lower() for p in ci.properties]
+            exact_cache[ci.name] = {}
+            for j, n in enumerate(names):        # first match wins, like the engine
+                exact_cache[ci.name].setdefault(n, j + 1)
+        exact = exact_cache[ci.name]
         pw = pw_all.get(ci.name.lower())
         for obj in objs:
             if res.role == DEFINE:
                 winding[obj] = 1
-            for k, tok, idx in map_params(params, names):
+            for k, tok, idx in map_params(params, names, exact):
                 p = ci.properties[idx - 1]
                 pn = p.name.lower()
                 kind = BATCHED if res.role == BATCH else TOKEN

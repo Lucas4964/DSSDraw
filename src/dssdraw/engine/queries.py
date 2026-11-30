@@ -20,12 +20,16 @@ def topology(dll: DirectDLL) -> dict:
     n = len(buses)
     bx, by, kv = np.zeros(n), np.zeros(n), np.zeros(n)
     defined = np.zeros(n, dtype=np.int8)
-    nodes: list[tuple[int, ...]] = []
     for i, b in enumerate(buses):
         d.S("Circuit", 4, b)                           # SetActiveBus
         bx[i], by[i], kv[i] = d.F("Bus", 1), d.F("Bus", 3), d.F("Bus", 0)
         defined[i] = d.I("Bus", 2)
-        nodes.append(tuple(int(x) for x in d.V("Bus", 2)))
+    # nodes of every bus from one call (AllNodeNames: "bus.node", in bus order)
+    per_bus: dict[str, list[int]] = {}
+    for name in d.V("Circuit", 10):
+        bus, _, node = name.rpartition(".")
+        per_bus.setdefault(bus.lower(), []).append(int(node) if node.isdigit() else 0)
+    nodes = [tuple(per_bus.get(b.lower(), ())) for b in buses]
     elements = []
     for full in d.V("Circuit", 6):                     # AllElementNames
         d.S("Circuit", 3, full)

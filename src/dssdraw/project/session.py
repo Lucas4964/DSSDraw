@@ -61,13 +61,33 @@ class TxResult:
     incremental: bool = False          # applied with an engine Edit (no rebuild, topology unchanged)
 
 
-@dataclass
 class _Built:
-    engine: EngineProcess
-    doc: Document
-    prov: ProvenanceIndex
-    writers: PropertyWriters
-    objects: dict[str, list[str]]
+    """A built Model engine and what was derived from its replay.
+
+    Provenance and property writers are computed on first use: they are not
+    needed to display a circuit, and on large feeders they take seconds.
+    Only the session thread may touch them."""
+
+    def __init__(self, engine: EngineProcess, doc: Document, objects: dict[str, list[str]], schema: Schema):
+        self.engine, self.doc, self.objects, self.schema = engine, doc, objects, schema
+        self._prov: ProvenanceIndex | None = None
+        self._writers: PropertyWriters | None = None
+
+    @property
+    def prov(self) -> ProvenanceIndex:
+        if self._prov is None:
+            self._prov = build_provenance(self.doc, list(self.schema.classes) + ["Solution"])
+        return self._prov
+
+    @property
+    def writers(self) -> PropertyWriters:
+        if self._writers is None:
+            self._writers = build_writers(self.doc, self.prov, self.schema, self.objects)
+        return self._writers
+
+    @property
+    def derived_ready(self) -> bool:
+        return self._writers is not None
 
 
 def load_fastpath(dll_sha256: str) -> set[tuple[str, str]]:
@@ -198,8 +218,6 @@ class ProjectSession:
             report = engine.call("replay", str(self.master), self.profile, self.guard, self.overlay())
             objects = engine.call("class_names")
             doc = Document.from_report(report, self.overlay())
-            prov = build_provenance(doc, list(self.schema.classes) + ["Solution"])
-            writers = build_writers(doc, prov, self.schema, objects)
         except Exception:
             engine.close()
             raise
@@ -209,7 +227,7 @@ class ProjectSession:
             if key not in self.buffers:
                 self.buffers[key] = sf.to_bytes()
                 self.disk_sha[key] = _sha(Path(sf.path).read_bytes()) if Path(sf.path).is_file() else ""
-        return _Built(engine, doc, prov, writers, objects)
+        return _Built(engine, doc, objects, self.schema)
 
     def _swap(self, built: _Built) -> None:
         old, self.built = self.built, built

@@ -23,9 +23,10 @@ _SKIP_CLASSES = {"solution"}
 # Options whose value reflects the process environment or timing rather than
 # the model.  Kept out of equivalence checks.
 VOLATILE_OPTIONS = {"datapath", "editor", "processtime", "totaltime", "steptime",
-                    # read-out of the active terminal's currents; uninitialized
-                    # memory when the circuit has not been solved
-                    "iterminal"}
+                    # read-outs of the active PC element's terminal/injection
+                    # currents; uninitialized memory when the circuit has not
+                    # been solved (values follow the engine's heap history)
+                    "iterminal", "injcurrent"}
 
 
 def iter_class_objects(dll: DirectDLL, cls: str):

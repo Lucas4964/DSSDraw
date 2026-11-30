@@ -51,15 +51,18 @@ def resolve_name(names_lower: list[str], name: str) -> int:
     return 0
 
 
-def map_params(params: list[tuple[int, Token, str]], names_lower: list[str]) -> list[tuple[int, Token, int]]:
-    """[(token index, token, 1-based property index)] for the parameters applied."""
+def map_params(params: list[tuple[int, Token, str]], names_lower: list[str],
+               exact: dict[str, int] | None = None) -> list[tuple[int, Token, int]]:
+    """[(token index, token, 1-based property index)] for the parameters applied.
+
+    ``exact`` (name -> 1-based index) avoids a linear scan for exact names."""
     out = []
     ptr = 0
     for k, tok, pname in params:
         if not tok.value:
             break
         if pname:
-            ptr = resolve_name(names_lower, pname)
+            ptr = (exact.get(pname.lower()) if exact is not None else None) or resolve_name(names_lower, pname)
             if ptr == 0:
                 continue
         else:

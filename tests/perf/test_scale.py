@@ -50,8 +50,7 @@ def test_100k_open_render_pick(qtbot, tmp_path):
         pick = (time.perf_counter() - t) / 50
         print(f"\n100k: open {t_open:.1f} s, frame {min(frames) * 1000:.0f} ms, pick {pick * 1000:.2f} ms")
         assert min(frames) <= 0.033 and pick <= 0.030
-        # The plan's 10 s open budget is not met yet (measured ~21-25 s; see README).
-        assert t_open <= 60.0
+        assert t_open <= 10.0, f"open {t_open:.1f} s"           # plan budget
     finally:
         s.close()
         pool.close()

@@ -18,11 +18,13 @@ Engines (plan, principle 2):
 
 from __future__ import annotations
 
+import sys
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..engine import EngineProcess, Profile
@@ -49,7 +51,6 @@ CRLF = "\r\n"
 class LoadedProject:
     master: Path
     doc: Document
-    prov: ProvenanceIndex
     model: CircuitModel
     objects: dict[str, list[str]]
     session: ProjectSession
@@ -59,6 +60,11 @@ class LoadedProject:
     @property
     def engine(self) -> EngineProcess:
         return self.session.engine
+
+    @property
+    def prov(self) -> ProvenanceIndex:
+        """Statement provenance (computed on first use - session thread only)."""
+        return self.session.prov
 
 
 class FutureBridge(QObject):
@@ -74,10 +80,26 @@ class FutureBridge(QObject):
         fut.add_done_callback(lambda f: self._done.emit(cb, f))
 
 
+# A thread waiting for the GIL asks the holder to drop it after the switch
+# interval.  On Windows that wait is rounded to whole milliseconds and then to
+# the timer tick (~15 ms), so while the session thread runs Python (provenance
+# after open, a rebuild) every GUI call into Qt that releases the GIL costs up
+# to ~15 ms to get it back: measured 60-130 ms frames on IEEE 8500 instead of
+# 2 ms.  Below 1 ms the wait rounds to zero and the GUI gets the GIL back at
+# once; background throughput was unchanged in the same measurement.
+GIL_SWITCH_INTERVAL = 0.0005
+
+
+def _responsive_gil() -> None:
+    if sys.getswitchinterval() > GIL_SWITCH_INTERVAL:
+        sys.setswitchinterval(GIL_SWITCH_INTERVAL)
+
+
 class ProjectController(QObject):
     schema_ready = pyqtSignal(object)
     project_loaded = pyqtSignal(object)      # a new project was opened
     model_changed = pyqtSignal(object)       # the document/model changed (transaction, undo, redo)
+    provenance_ready = pyqtSignal()          # provenance/writers derived (after open)
     tx_done = pyqtSignal(object)             # TxResult of every transaction attempt
     dirty_changed = pyqtSignal(bool)
     solved = pyqtSignal(object)
@@ -88,6 +110,7 @@ class ProjectController(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        _responsive_gil()
         self.bridge = FutureBridge(self)
         self.session_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-session")
         self.study_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-study")
@@ -99,6 +122,7 @@ class ProjectController(QObject):
         self.results: dict | None = None
         self.study_running = False
         self._catalog: CommandCatalog | None = None
+        self._closed = False
 
     # ------------------------------------------------------------ helpers
     def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False) -> Future:
@@ -107,6 +131,10 @@ class ProjectController(QObject):
         fut = executor.submit(job)
 
         def done(f: Future) -> None:
+            # a job may finish after shutdown (e.g. provenance derived while the
+            # window closes): its result has no one to go to
+            if self._closed or sip.isdeleted(self):
+                return
             if not quiet:
                 self.busy.emit(False, "")
             try:
@@ -169,7 +197,7 @@ class ProjectController(QObject):
             model = prev.model
         else:
             model = CircuitModel.from_topology(s.engine.call("topology"))
-        return LoadedProject(s.master, s.doc, s.prov, model, s.objects, s, s.revision, dict(s.layout))
+        return LoadedProject(s.master, s.doc, model, s.objects, s, s.revision, dict(s.layout))
 
     def open(self, master: str | Path) -> Future:
         master = Path(master).resolve()
@@ -194,6 +222,7 @@ class ProjectController(QObject):
             for note in p.session.engine_notes:
                 self.message.emit("warning", note)
             self.project_loaded.emit(p)
+            self._derive_in_background(p.session)
             self.dirty_changed.emit(False)
 
         return self._run(self.session_exec, self.tr("Opening %s") % master.name, job, ok)
@@ -204,8 +233,21 @@ class ProjectController(QObject):
             self.message.emit("warning", f"{p.doc.location(st)}: {st.message.strip().splitlines()[0][:200]}")
         if rep.aborted:
             self.message.emit("error", f"Script aborted (as OpenDSS would): {rep.abort_reason}")
-        for r in p.prov.opaque:
-            self.message.emit("warning", f"{p.doc.location(p.doc.statements[r.index])}: {r.note}")
+
+    def _derive_in_background(self, s: ProjectSession) -> None:
+        """Provenance and property writers, after the circuit is on screen.
+        Queued on the session thread, so any edit waits for it."""
+        def job():
+            prov = s.prov
+            s.built.writers
+            return [f"{s.doc.location(s.doc.statements[r.index])}: {r.note}" for r in prov.opaque]
+
+        def ok(notes):
+            for n in notes:
+                self.message.emit("warning", n)
+            self.provenance_ready.emit()
+
+        self._run(self.session_exec, "", job, ok, quiet=True)
 
     def _report_new_diagnostics(self, old: LoadedProject | None, new: LoadedProject) -> None:
         """Errors that appeared with this revision (by file, line text and message)."""
@@ -522,7 +564,8 @@ class ProjectController(QObject):
         def job():
             defined = s.engine.call("object_properties", cls, name, timeout=30)
             operating = study.call("object_properties", cls, name, timeout=30) if study is not None else None
-            return defined, operating
+            locs = [s.doc.location(s.doc.statements[i]) for i in s.prov.statements_of(cls, name)]
+            return defined, operating, locs
 
         return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
 
@@ -533,6 +576,7 @@ class ProjectController(QObject):
         fails with EngineCrashed and finishes, so the worker threads (which
         Python joins at exit) can never keep the process alive.
         """
+        self._closed = True
         self.session_exec.shutdown(wait=False, cancel_futures=True)
         self.study_exec.shutdown(wait=False, cancel_futures=True)
         s = self.session

@@ -67,6 +67,8 @@ class Replayer:
                  guard: dict | None = None):
         self.dll = dll
         self.guard = guard or {}
+        self._numeric_names = {n for info in self.guard.values()
+                               for n, num in zip(info["props"], info["numeric"]) if num}
         self._active = ""
         self._overlay: dict[str, bytes] = {}
         self.catalog = catalog
@@ -78,7 +80,30 @@ class Replayer:
 
     # ------------------------------------------------------------- parsing
     def first_tokens(self, line: bytes) -> tuple[str, str, str, str]:
-        """(name1, value1, name2, value2) of a line, using the engine's parser."""
+        """(name1, value1, name2, value2) of a line.
+
+        Our tokenizer is parity-tested against the engine's parser; the engine
+        parser is still used when the line may hold an @variable (substituted
+        by the engine only)."""
+        if b"@" not in line:
+            # Fast path: a plain first word followed by blank, ',' or end of line is
+            # the command (name ''); anything else uses the full tokenizer.
+            m = _FIRST_WORD.match(line)
+            if m is not None:
+                end = m.end(1)
+                nxt = line[end:end + 1]
+                # "kw = 5": an '=' after blanks still names the parameter (engine parser)
+                after = line[end:].lstrip(b" \t")[:1]
+                if nxt in (b"", b" ", b"\t", b",") and after != b"=":
+                    word = m.group(1).decode("cp1252", "replace")
+                    cmd = self.catalog.resolve(word)
+                    if cmd is None or cmd.lower() not in ("compile", "redirect"):
+                        return "", word, "", ""
+            toks = tokenize(line, limit=2)
+            t1 = toks[0] if toks else None
+            t2 = toks[1] if len(toks) > 1 else None
+            return (t1.name if t1 else "", t1.value if t1 else "",
+                    t2.name if t2 else "", t2.value if t2 else "")
         d = self.dll
         d.S("Parser", 1, line)          # CmdString := line
         n1 = d.S("Parser", 2)           # NextParam -> name before '='
@@ -269,6 +294,25 @@ class Replayer:
 
 
     # ------------------------------------------------------ array guard
+    def _groups_safe(self, line: bytes) -> bool:
+        """True if no bracket/quote group can be an invalid numeric array:
+        each group is numeric, or is named by a property that cannot be (even
+        abbreviated) a numeric-array property of any class."""
+        if _UNCLOSED.search(line):
+            return False
+        named = set()
+        for m in _NAMED_GROUP.finditer(line):
+            named.add(m.start(2))
+            if _numeric_list(m.group(2)[1:-1].decode("cp1252", "replace")):
+                continue
+            name = m.group(1).decode("cp1252", "replace").lower()
+            if any(n.startswith(name) for n in self._numeric_names):
+                return False
+        for m in _GROUP_SPANS.finditer(line):
+            if m.start() not in named and not _numeric_list(m.group(0)[1:-1].decode("cp1252", "replace")):
+                return False
+        return True
+
     def _invalid_array(self, command: str, line: bytes):
         """Find a non-numeric element in a numeric array/matrix parameter.
 
@@ -278,8 +322,11 @@ class Replayer:
         names resolve exactly or by first prefix, an empty value ends the edit.
         """
         # A numeric array/matrix value with several elements needs brackets or
-        # quotes; lines without any are skipped (tokenizing every line is costly).
+        # quotes; lines without any, or whose groups are all numeric, cannot
+        # hold an invalid array (tokenizing every line is costly).
         if not any(c in line for c in (b"[", b"(", b'"', b"'", b"{")):
+            return None
+        if self._groups_safe(line):
             return None
         toks = tokenize(line)
         if not toks:
@@ -307,6 +354,13 @@ class Replayer:
                 return line[:start], names[ptr - 1], tok.value
         return None
 
+
+# Contents of bracket/quote groups, and a quote char left open (then the slow path runs).
+_GROUPS = re.compile(rb"\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\}|\"([^\"]*)\"|'([^']*)'")
+_FIRST_WORD = re.compile(rb"[ \t]*([^ \t,=!/\"'(\[{]+)")
+_GROUP_SPANS = re.compile(rb"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\"[^\"]*\"|'[^']*'")
+_NAMED_GROUP = re.compile(rb"([^\s,=\[\](){}\"']+)\s*=\s*(\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\"[^\"]*\"|'[^']*')")
+_UNCLOSED = re.compile(rb"\[[^\]]*$|\([^)]*$|\{[^}]*$|\"[^\"]*$")
 
 _RE_DELPHI_NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$|^\$[0-9A-Fa-f]+$")
 

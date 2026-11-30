@@ -544,10 +544,9 @@ class MainWindow(QMainWindow):
         elem = p.model.elem_index.get(f"{cls}.{name}".lower())
         self.scene.select_element(elem)
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
-        locs = [p.doc.location(p.doc.statements[i]) for i in p.prov.statements_of(cls, name)]
         rev = p.revision
 
-        def show(defined, operating):
+        def show(defined, operating, locs):
             if self.project is None or self.project.revision != rev:
                 return                                         # a newer change will refresh
             self.props.show_object(ci, cls, name, defined, operating, locs)

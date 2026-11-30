@@ -71,13 +71,19 @@ The app opens the master, draws the circuit, and inspects every engine property 
   - **Result:** qualified edits apply as an engine Edit, with undo and redo. On the 8500-node feeder a median edit takes 21 ms, against about 2 s for a rebuild. Equivalence is checked after every random edit.
 
 - **M9 (scale and distribution)**
-  - **100k-element synthetic feeder** (`tools/make_synthetic.py`, 13 copies of IEEE 8500, 79k elements): full-view frame 21 ms, picking 1 ms, open 21 s. The lexer is about 3x faster, tokens are cached per line, and the replay array guard runs only on lines with brackets or quotes.
+  - **100k-element synthetic feeder** (`tools/make_synthetic.py`, 13 copies of IEEE 8500, 79k elements): full-view frame 21 ms, picking 1.4 ms, open 8.6 s (budget 10 s; the native `Compile` alone takes 1.9 s).
+  - **How open got from 41 s to 8.6 s:**
+    - The lexer is about 3x faster, and tokens are cached per line.
+    - The replay reads a line's first word without the engine's parser, unless the line holds an `@variable`.
+    - The replay array guard tokenizes only lines with a group that could be an invalid numeric array.
+    - Topology takes all node numbers from one `AllNodeNames` call.
+    - Provenance and property writers are derived in the background after the diagram is on screen.
+  - **Rendering during background work:** the app lowers Python's GIL switch interval below 1 ms. On Windows a longer wait is rounded up to the ~15 ms timer tick, which made frames 60-130 ms while the session thread ran.
   - **Export:** "Export (OpenDSS Save Circuit)", the engine's own normalized export.
   - **Engine record:** the sidecar records the engine binary. A warning appears when the engine changes, and incremental edits are disabled for an engine binary that has not been qualified.
   - **Packaging:** `packaging/dssdraw.spec` and `packaging/build.ps1` (PyInstaller one-folder build bundling the official OpenDSSDirect.dll).
 
 ## Known gaps and next steps
-- **Open time at 100k elements is 21 s; the plan's budget is 10 s.** Provenance (7 s) and property writers (6 s) are not needed to display the diagram, so they should move to the background after the first paint. The line-by-line replay takes 6.5 s.
 - **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.
 - **Geographic edits** (moving a bus rewriting its BusCoords row) are not implemented: moves go to the sidecar layout only.
 - **Flattened single-file export** is not implemented; the engine's Save Circuit export is available.

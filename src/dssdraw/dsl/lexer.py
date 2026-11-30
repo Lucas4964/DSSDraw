@@ -128,7 +128,7 @@ def _get_token(st: _State) -> tuple[bytes, int, int, int, int, str]:
     return text, o0, o1, i0, i1, quote
 
 
-def tokenize(line: bytes, encoding: str = "cp1252") -> list[Token]:
+def tokenize(line: bytes, encoding: str = "cp1252", limit: int | None = None) -> list[Token]:
     """All (name, value) parameters of a line, as the engine's parser yields them.
 
     Iteration stops when both name and value are empty (like
@@ -136,6 +136,7 @@ def tokenize(line: bytes, encoding: str = "cp1252") -> list[Token]:
     first empty value; see :func:`effective`.
 
     A NUL byte ends the line: lines reach the engine as C strings.
+    ``limit`` stops after that many parameters (the first ones are exact).
     """
     nul = line.find(b"\x00")
     if nul >= 0:
@@ -144,7 +145,7 @@ def tokenize(line: bytes, encoding: str = "cp1252") -> list[Token]:
     _skip_ws(st)
     n = len(st.buf)
     out: list[Token] = []
-    limit = len(line) + 2
+    guard = len(line) + 2
     while True:
         if st.pos <= n:
             st.last_delim = 0x20
@@ -162,8 +163,8 @@ def tokenize(line: bytes, encoding: str = "cp1252") -> list[Token]:
             break
         out.append(Token(name.decode(encoding, "replace"), t.decode(encoding, "replace"), name_span,
                          (o0 - 1, min(o1 - 1, len(line))), (i0 - 1, min(i1 - 1, len(line))), q))
-        limit -= 1
-        if limit <= 0:  # pragma: no cover - safety net
+        guard -= 1
+        if guard <= 0 or (limit is not None and len(out) >= limit):
             break
     return out
 

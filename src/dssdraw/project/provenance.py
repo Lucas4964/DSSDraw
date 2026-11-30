@@ -91,7 +91,7 @@ def build_provenance(doc: Document, classes: list[str]) -> ProvenanceIndex:
         idx.resolutions.append(res)
         if st.action != Action.EXEC:
             continue
-        toks = doc.tokens(st)
+        toks = doc.head_tokens(st, 2)        # target resolution only needs the first two
         cmd = st.command.lower()
         active_class = _class_of(active)
         expected = None

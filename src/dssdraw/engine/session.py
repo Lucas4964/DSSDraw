@@ -1,0 +1,179 @@
+"""EngineSession: everything an engine worker can do, executed next to the DLL.
+
+The same class backs both the out-of-process worker (:mod:`.worker`) and the
+in-process backend (:mod:`.inproc`).  Only methods listed in ``RPC_METHODS``
+can be called remotely.  Queries are batched here, on the engine side, so that
+one RPC returns a whole table.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from .commands import CommandCatalog
+from .ddll import CommandResult, DirectDLL
+from .locate import sha256_of
+from .protocol import Profile, ReplayReport, StateDump, WorkerConfig
+from .replay import Replayer, native_compile
+from .state import collect_state
+
+RPC_METHODS = frozenset({
+    "info", "command", "commands", "replay", "compile_native", "state_dump",
+    "tokenize", "executive_catalog", "ping", "getcwd", "debug_block", "active_info", "probe_class",
+    "topology", "object_properties", "solution_results", "class_names",
+})
+
+
+class EngineSession:
+    def __init__(self, config: WorkerConfig, watchdog=None):
+        self.config = config
+        self.watchdog = watchdog
+        Path(config.data_dir).mkdir(parents=True, exist_ok=True)
+        os.chdir(config.data_dir)
+        self.dll = DirectDLL(config.dll_path)
+        self.dll.on_command = watchdog
+        self.dll.set_allow_forms(False)
+        self._pin_globals()
+        self._catalog: CommandCatalog | None = None
+
+    def _pin_globals(self) -> None:
+        """Override settings the engine read from the registry at load time."""
+        c = self.config
+        self.dll.command(f"set editor={c.editor}")
+        self.dll.command(f"set DefaultBaseFrequency={c.base_frequency:g}")
+        self.dll.S("DSS", 3, c.data_dir)          # DataPath
+
+    # ------------------------------------------------------------ catalog
+    @property
+    def catalog(self) -> CommandCatalog:
+        if self._catalog is None:
+            d = self.dll
+            n = d.I("DSSExecutive", 0)
+            names = [d.S("DSSExecutive", 0, str(i)) for i in range(1, n + 1)]
+            helps = [d.S("DSSExecutive", 2, str(i)) for i in range(1, n + 1)]
+            self._catalog = CommandCatalog(names, helps)
+        return self._catalog
+
+    # ------------------------------------------------------------- RPCs
+    def ping(self) -> str:
+        return "pong"
+
+    def debug_block(self, seconds: float) -> None:
+        """Test hook: behave like an engine call that does not return."""
+        import time
+
+        self._limit(long=False)
+        if self.watchdog is not None:
+            self.watchdog("debug_block")
+        try:
+            time.sleep(seconds)
+        finally:
+            if self.watchdog is not None:
+                self.watchdog(None)
+
+    def getcwd(self) -> str:
+        return os.getcwd()
+
+    def probe_class(self, cls: str, context: str) -> dict:
+        from ..schema.probe import probe_class
+
+        self._limit(long=False)
+        try:
+            return probe_class(self.dll, cls, context)
+        finally:
+            self._pin_globals()
+
+    def topology(self) -> dict:
+        from .queries import topology
+
+        return topology(self.dll)
+
+    def object_properties(self, cls: str, name: str) -> dict | None:
+        from .queries import object_properties
+
+        return object_properties(self.dll, cls, name)
+
+    def class_names(self) -> dict[str, list[str]]:
+        from .queries import class_names
+
+        return class_names(self.dll)
+
+    def solution_results(self, pd_prefixes: tuple[str, ...]) -> dict:
+        from .queries import solution_results
+
+        return solution_results(self.dll, pd_prefixes)
+
+    def active_info(self) -> dict:
+        d = self.dll
+        return {
+            "class": d.S("ActiveClass", 2), "class_element": d.S("ActiveClass", 0),
+            "dss_object": d.S("DSSElement", 0), "ckt_element": d.S("CktElement", 0),
+        }
+
+    def info(self) -> dict:
+        return {
+            "version": self.dll.version,
+            "dll_path": str(self.dll.path),
+            "dll_sha256": sha256_of(self.dll.path),
+            "pid": os.getpid(),
+            "data_dir": self.config.data_dir,
+        }
+
+    def executive_catalog(self) -> dict:
+        d = self.dll
+        cat = self.catalog
+        n_opt = d.I("DSSExecutive", 1)
+        return {
+            "classes": d.classes(),
+            "commands": list(cat.names),
+            "command_help": list(cat.help),
+            "options": [d.S("DSSExecutive", 1, str(i)) for i in range(1, n_opt + 1)],
+            "option_help": [d.S("DSSExecutive", 3, str(i)) for i in range(1, n_opt + 1)],
+        }
+
+    def _limit(self, long: bool) -> None:
+        if self.watchdog is not None:
+            self.watchdog.limit = self.config.long_timeout if long else self.config.statement_timeout
+            self.watchdog.set_context("")
+
+    def command(self, line: str | bytes) -> CommandResult:
+        self._limit(long=True)          # console commands may solve
+        return self.dll.command(line)
+
+    def commands(self, lines: list[str | bytes], stop_on_error: bool = False) -> list[CommandResult]:
+        self._limit(long=True)
+        out = []
+        for line in lines:
+            r = self.dll.command(line)
+            out.append(r)
+            if stop_on_error and r.error_code:
+                break
+        return out
+
+    def replay(self, master: str, profile: Profile | str = Profile.FAITHFUL, guard: dict | None = None) -> ReplayReport:
+        r = Replayer(self.dll, self.catalog, self.watchdog, self.config, guard=guard)
+        return r.run(master, Profile(profile))
+
+    def compile_native(self, master: str) -> tuple[int, str]:
+        self._limit(long=True)
+        return native_compile(self.dll, master)
+
+    def state_dump(self, include_options: bool = True) -> StateDump:
+        return collect_state(self.dll, include_options=include_options)
+
+    def tokenize(self, lines: list[str | bytes]) -> list[list[tuple[str, str]]]:
+        """Tokenize each line with the engine's own parser: [(name, value), ...]."""
+        d = self.dll
+        out = []
+        for line in lines:
+            d.S("Parser", 1, line)
+            toks = []
+            while True:
+                name = d.S("Parser", 2)
+                value = d.S("Parser", 3)
+                if not name and not value:
+                    break
+                toks.append((name, value))
+            out.append(toks)
+        return out

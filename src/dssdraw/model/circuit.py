@@ -1,0 +1,98 @@
+"""Client-side mirror of the engine's circuit topology (structure of arrays).
+
+Built from one ``topology`` RPC.  Purely a *view* of engine data: bus names,
+coordinates, kV bases, element terminals.  A "branch" is an element whose
+terminals sit on two different buses; a "shunt" is one whose terminals sit on
+a single bus (classification by actual connections, not by class name).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+
+def bus_of(spec: str) -> str:
+    """'bus.1.2.3' -> 'bus' (lower case), as the engine identifies buses."""
+    dot = spec.find(".")
+    return (spec[:dot] if dot >= 0 else spec).lower()
+
+
+@dataclass
+class CircuitModel:
+    bus_names: list[str]
+    bus_x: np.ndarray              # engine coordinates
+    bus_y: np.ndarray
+    bus_defined: np.ndarray        # engine CoordDefined
+    bus_kvbase: np.ndarray
+    bus_nodes: list[tuple[int, ...]]
+    elem_names: list[str]          # full names "Class.name" as the engine reports them
+    elem_specs: list[tuple[str, ...]]   # terminal bus specs (with node lists)
+    elem_phases: np.ndarray
+    elem_enabled: np.ndarray
+    elem_open: list[tuple[int, ...]]
+    bus_index: dict[str, int] = field(default_factory=dict)
+    elem_index: dict[str, int] = field(default_factory=dict)
+    elem_class: list[str] = field(default_factory=list)
+    elem_buses: list[tuple[int, ...]] = field(default_factory=list)   # bus index per terminal (-1 = virtual)
+    branch_elem: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
+    branch_b1: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
+    branch_b2: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
+    shunt_elem: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
+    shunt_bus: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
+    virtual_buses: list[str] = field(default_factory=list)  # referenced only by disabled elements
+
+    @classmethod
+    def from_topology(cls, t: dict) -> "CircuitModel":
+        elems = t.get("elements", [])
+        m = cls(
+            list(t.get("bus_names", [])), np.asarray(t.get("bus_x", [])), np.asarray(t.get("bus_y", [])),
+            np.asarray(t.get("bus_defined", []), dtype=np.int8), np.asarray(t.get("bus_kvbase", [])),
+            list(t.get("bus_nodes", [])),
+            [e[0] for e in elems], [tuple(e[1]) for e in elems],
+            np.array([e[2] for e in elems], dtype=np.int32), np.array([e[3] for e in elems], dtype=np.int8),
+            [tuple(e[4]) for e in elems],
+        )
+        m._index()
+        return m
+
+    def _index(self) -> None:
+        self.bus_index = {b.lower(): i for i, b in enumerate(self.bus_names)}
+        self.elem_index = {e.lower(): i for i, e in enumerate(self.elem_names)}
+        self.elem_class = [e.split(".", 1)[0] for e in self.elem_names]
+        virtual: dict[str, int] = {}
+        be, b1, b2, se, sb = [], [], [], [], []
+        self.elem_buses = []
+        for i, specs in enumerate(self.elem_specs):
+            idx = []
+            for s in specs:
+                name = bus_of(s)
+                j = self.bus_index.get(name, -1)
+                if j < 0 and name:
+                    virtual.setdefault(name, len(virtual))
+                idx.append(j)
+            self.elem_buses.append(tuple(idx))
+            distinct = [j for j in dict.fromkeys(idx) if j >= 0]
+            if len(distinct) >= 2:
+                for j in distinct[1:]:       # N-terminal elements: one edge per extra terminal bus
+                    be.append(i), b1.append(distinct[0]), b2.append(j)
+            elif len(distinct) == 1:
+                se.append(i), sb.append(distinct[0])
+        self.branch_elem, self.branch_b1, self.branch_b2 = (np.array(a, dtype=np.int64) for a in (be, b1, b2))
+        self.shunt_elem, self.shunt_bus = np.array(se, dtype=np.int64), np.array(sb, dtype=np.int64)
+        self.virtual_buses = list(virtual)
+
+    @property
+    def n_buses(self) -> int:
+        return len(self.bus_names)
+
+    def source_buses(self) -> list[int]:
+        out = []
+        for i, c in enumerate(self.elem_class):
+            if c.lower() in ("vsource", "isource") and self.elem_buses[i] and self.elem_buses[i][0] >= 0:
+                out.append(self.elem_buses[i][0])
+        return out
+
+    def elements_at_bus(self, bus: int) -> list[int]:
+        return [i for i, bs in enumerate(self.elem_buses) if bus in bs]

@@ -1,0 +1,82 @@
+"""M3 vertical slice: open -> view -> inspect -> solve -> coloured results."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from dssdraw.ui.main_window import COLOR_LOADING, COLOR_VOLTAGE, MainWindow
+
+T = 120_000  # ms
+
+
+@pytest.fixture
+def window(qtbot):
+    win = MainWindow()
+    qtbot.addWidget(win)
+    with qtbot.waitSignal(win.ctl.schema_ready, timeout=T):
+        win.ctl.start()
+    yield win
+    win.close()
+
+
+def _open(qtbot, win, master):
+    with qtbot.waitSignal(win.ctl.project_loaded, timeout=T):
+        win.ctl.open(master)
+    return win.project
+
+
+def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
+    win = window
+    p = _open(qtbot, win, case_copy("ieee13"))
+    m = p.model
+    assert m.n_buses >= 15 and len(m.branch_elem) >= 12
+    assert len(win.scene.net.x1) == len(m.branch_elem)
+    assert win.library.topLevelItemCount() == 3
+    assert "Line" in p.objects and "650632" in p.objects["Line"]
+
+    # inspect: generic property table straight from the engine + provenance
+    win._select_object("Line", "650632")
+    line = win.ctl.schema.cls("Line")
+    assert win.props.table.rowCount() == len(line.properties)
+    values = {win.props.table.item(r, 0).text().lower(): win.props.table.item(r, 1).text()
+              for r in range(win.props.table.rowCount())}
+    assert values["bus1"].lower().startswith("rg60") and values["linecode"].lower() == "mtx601"
+    assert "IEEE13Nodeckt.dss:" in win.props.where.text()
+    assert win.scene.sel.boundingRect().isValid()
+
+    # solve on the Study engine and colour by voltage
+    with qtbot.waitSignal(win.ctl.solved, timeout=T):
+        win.ctl.solve()
+    assert win.ctl.results["converged"]
+    assert np.nanmin(win.vmin) > 0.9 and np.nanmax(win.vmax) < 1.1
+    assert win.color_mode.currentIndex() == COLOR_VOLTAGE and win.scene.net.overlay is not None
+    win.color_mode.setCurrentIndex(COLOR_LOADING)
+    assert win.scene.net.overlay is not None
+    assert win.results.table.rowCount() > 0
+
+    # operating values now appear next to the defined ones
+    win._select_object("Transformer", "reg1")
+    assert not win.props.table.isColumnHidden(2)
+
+    # picking on the canvas selects the element under the cursor
+    k = 0
+    x = (win.scene.net.x1[k] + win.scene.net.x2[k]) / 2
+    y = (win.scene.net.y1[k] + win.scene.net.y2[k]) / 2
+    assert win.scene.net.pick(x, y, 1e-6) == ("branch", k)
+
+    # native console on the Study engine
+    got = []
+    with qtbot.waitSignal(win.ctl.busy, timeout=T, check_params_cb=lambda on, _t: not on):
+        win.ctl.console("? Line.650632.length", got.append)
+    qtbot.waitUntil(lambda: bool(got), timeout=T)
+    assert float(got[0].result) == pytest.approx(2000)
+
+
+def test_open_geographic_and_auto_layout(qtbot, window, case_copy, tmp_path):
+    win = window
+    p = _open(qtbot, win, case_copy("ieee123"))             # no BusCoords in the master: auto layout
+    assert p.model.bus_defined.sum() == 0
+    assert np.isfinite(win.scene.px).all() and len(set(np.round(win.scene.px, 6))) > 5
+    p = _open(qtbot, win, case_copy("ieee13"))              # master loads IEEE13Node_BusXY.csv
+    assert p.model.bus_defined.sum() > 0

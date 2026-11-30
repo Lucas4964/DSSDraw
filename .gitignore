@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.pytest-tmp/
+.hypothesis/
+build/
+dist/
+
+# Third-party reference trees (read-only references, not part of this project)
+/OpenDSS-master/
+/dss_capi-master/
+
+# Local caches / outputs
+.dssdraw-cache/
+*.log

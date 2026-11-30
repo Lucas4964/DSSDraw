@@ -1,0 +1,54 @@
+# dssdraw (working name)
+
+Graphical editor and visualizer for OpenDSS, where the **official EPRI OpenDSS engine (11.x) is the single source of truth**.
+The approved plan describes the architecture and the roadmap (M0 to M9).
+
+## Run
+```
+python -m dssdraw [path\to\Master.dss]
+```
+The app opens the master, draws the circuit, and inspects every engine property of any object, showing the file and line where it was defined. It then solves on a separate study engine and colours the diagram by voltage or loading. It also has a native OpenDSS console.
+
+## Status
+| Milestone | Status |
+|---|---|
+| **M0 Engine base** | Done |
+| **M1 DSL / import** | Done |
+| **M2 Dynamic schema** | Done |
+| **M3 Read-only vertical slice** | Done |
+| M4 Transactions / undo | Next |
+
+- **M0 (engine base)**
+  - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
+  - The OpenDSS registry settings are isolated from our workers.
+  - Our replay clones `DoRedirect`, so native `Compile` and our replay give identical states on the whole corpus.
+- **M1 (DSL / import)**
+  - Lossless source files: written back byte for byte.
+  - The tokenizer gives the same results as the native parser.
+  - Every statement's target object is resolved and cross-checked against the engine (provenance).
+- **M2 (dynamic schema)**
+  - Classes, properties, help, commands and options all come from the engine.
+  - Defaults are classified as static, name-derived or context-dependent.
+  - Types come from DSS C-API hints, a curated layer and inference, each labelled with its source.
+  - Cached per DLL hash.
+  - A typed guard stops invalid numeric arrays from reaching the engine.
+- **M3 (read-only vertical slice)**
+  - PyQt6 UI with library, explorer, generic property panel (Defined vs Operating values), canvas, console, messages and results.
+  - Measured on the 8500-node feeder: opens in 1.7 s, renders a frame in 2.3 ms, picks in 0.1 ms.
+
+## Tests
+```
+python -m pytest tests                 # everything (~1.5 min)
+python -m pytest tests/compat          # native Compile vs replay, parser parity, provenance
+python -m pytest tests -m perf -s      # performance budgets
+python tools/capi_hints.py             # regenerate the DSS C-API type hints
+```
+
+## Engine facts measured on OpenDSS 11.0.0.1 (not in the 2017 source tree)
+- **Errors that abort a script:** errors reported through `DoErrorMsg` (for example 303 bad value, 906 second circuit) abort the rest of the script. `DoSimpleMsg` errors do not.
+- **Bad numeric arrays:** a non-numeric element in a numeric array or matrix is undefined behaviour. The native run sometimes aborts silently and sometimes hangs. dssdraw never sends such a value to the engine.
+- **How lines are read:** only LF ends a line, and a lone CR does not. Ctrl+Z at the start of a line ends the file. A UTF-8 BOM is not stripped.
+- **Engine crashes:** `New ESPVLControl.x` always crashes the engine. `NodeOrder` of a disabled element is an access violation.
+- **Registry:** the engine writes `HKCU\Software\OpenDSS\MainSect` during `Compile` and at unload. Workers restore it after every call and exit without DLL finalization.
+
+`OpenDSS-master/` and `dss_capi-master/` are read-only references and are not part of the project.

@@ -1,0 +1,69 @@
+# Curated categories for the OpenDSS executive commands (engine 11.x).
+#
+# The command list itself always comes from the running engine; this file only
+# tells the replayer *how to treat* each command.  A test fails if the engine
+# reports a command that is not listed here, or if a name listed here does not
+# exist in the engine.
+#
+# Categories
+#   include      Compile / Redirect: handled by our DoRedirect clone.
+#   model        defines or changes the defined model (always executed).
+#   model_solved changes the model using solution results (AllocateLoads...).
+#                If a document contains one, the Model engine must run the
+#                faithful profile (with solves) to stay equivalent.
+#   solve        solves / advances the solution (skipped by the model profile).
+#   report       queries, reports, exports, plots (skipped by the model profile).
+#   ui           OpenDSS GUI-only commands (skipped by the model profile).
+#   comment      the "//" command.
+#   external     side effects outside the engine (shell, network, actors,
+#                co-simulation).  Never executed automatically.
+
+[categories]
+include = ["Compile", "Redirect"]
+
+model = [
+    "New", "Edit", "More", "M", "~", "Select", "Set", "Enable", "Disable", "Open", "Close",
+    "Clear", "Calcvoltagebases", "SetkVBase", "Buscoords", "MakeBusList", "MakePosSeq",
+    "Rotate", "SetBusXY", "Obfuscate", "LatLongCoords", "BatchEdit", "Variable", "var",
+    "ReprocessBuses", "Remove", "GISCoords", "Uuids", "CD", "Reconductor", "Rephase",
+    "SetLoadAndGenKV", "AlignFile", "Interpolate",
+]
+
+model_solved = ["Allocateloads", "Reduce", "Estimate", "UpdateStorage", "CvrtLoadshapes"]
+
+solve = [
+    "Solve", "Reset", "Init", "Sample", "BuildY", "Next", "_InitSnap", "_SolveNoControl",
+    "_SampleControls", "_DoControlActions", "_SolveDirect", "_SolvePFlow", "Cleanup",
+    "FinishTimeStep", "SolveAll", "CalcIncMatrix", "CalcIncMatrix_O", "Refine_BusLevels",
+    "CalcLaplacian", "ZscRefresh", "RelCalc", "Pstcalc", "AggregateProfiles",
+]
+
+report = [
+    "Save", "Show", "Plot", "Dump", "Help", "?", "Get", "Export", "Voltages", "Currents",
+    "Powers", "Seqvoltages", "Seqcurrents", "Seqpowers", "Losses", "Phaselosses", "Cktlosses",
+    "Totals", "Capacity", "Classes", "Userclasses", "Zsc", "Zsc10", "Ysc", "puvoltages",
+    "VarValues", "Varnames", "TOP", "Vdiff", "Summary", "Distribute", "DI_plot",
+    "Comparecases", "YearlyCurves", "Visualize", "CloseDI", "_ShowControlQueue", "AddBusMarker",
+    "NodeDiff", "ClearBusMarkers", "NodeList", "ExportOverloads", "ExportVViolations", "Zsc012",
+    "AllPCEatBus", "AllPDEatBus", "TotalPowers", "FirstObj", "NextObj", "CountObj", "ActiveObj",
+    "ClassMembers", "GIS",
+]
+
+ui = ["Quit", "Panel", "About", "Fileedit", "Formedit", "UserManual"]
+
+comment = ["//"]
+
+external = [
+    "DOScmd", "Check4Updates", "NewActor", "ClearAll", "Wait", "Tear_Circuit", "Connect",
+    "Disconnect", "Abort", "Clone", "FNCSPublish", "HELICSPublish",
+]
+
+# Error numbers that make a native Compile/Redirect abort the rest of the
+# script (SolutionAbort / Redirect_Abort set while In_Redirect).  Our
+# line-by-line replay cannot observe those flags (DSSPut_Command resets
+# SolutionAbort), so it emulates them from the error number.
+# Sources (reference tree 7.7): ExecHelper.DoRedirect (242, 243),
+# Solution.pas (482, 485, 486, 487), VSource/GICLine (326), Isource/UPFC (334),
+# Spectrum (655), Generator/PVSystem/Storage/IndMach012 dynamics (5671-5673).
+[abort]
+error_codes = [242, 243, 326, 334, 482, 485, 486, 487, 655, 5671, 5672, 5673]

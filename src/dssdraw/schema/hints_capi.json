@@ -1,0 +1,4972 @@
+{
+ "classes": {
+  "AutoTrans": {
+   "xfmrcode": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XfmrCode"
+   }
+  },
+  "CNData": {
+   "diastrand": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DiaStrand"
+   },
+   "gmrstrand": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "GMRStrand"
+   },
+   "k": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "k"
+   },
+   "rstrand": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RStrand"
+   }
+  },
+  "CapControl": {
+   "capacitor": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Capacitor",
+    "ref_class": "Capacitor"
+   },
+   "ctphase": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "min",
+     "max",
+     "avg"
+    ],
+    "kind": "enum",
+    "name": "CTPhase"
+   },
+   "ctratio": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CTRatio"
+   },
+   "deadtime": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DeadTime",
+    "unit": "s"
+   },
+   "delay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Delay"
+   },
+   "delayoff": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DelayOff",
+    "unit": "s"
+   },
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "eventlog": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "EventLog"
+   },
+   "offsetting": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "OffSetting"
+   },
+   "onsetting": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "OnSetting"
+   },
+   "pctminkvar": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%Minkvar"
+   },
+   "ptphase": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "min",
+     "max",
+     "avg"
+    ],
+    "kind": "enum",
+    "name": "PTPhase"
+   },
+   "ptratio": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PTRatio"
+   },
+   "reset": {
+    "capi_type": "BooleanActionProperty",
+    "kind": "action",
+    "name": "Reset"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "typ": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "GSU",
+     "Auto",
+     "YY"
+    ],
+    "kind": "enum",
+    "name": "typ"
+   },
+   "userdata": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "UserData"
+   },
+   "usermodel": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "UserModel"
+   },
+   "vbus": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "VBus"
+   },
+   "vmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMax",
+    "unit": "V"
+   },
+   "vmin": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMin",
+    "unit": "V"
+   },
+   "voltoverride": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "VoltOverride"
+   }
+  },
+  "Capacitor": {
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "cmatrix": {
+    "capi_type": "DoubleSymMatrixProperty",
+    "kind": "matrix",
+    "name": "CMatrix",
+    "unit": "uF"
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "cuf": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Cuf",
+    "unit": "uF"
+   },
+   "harm": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Harm"
+   },
+   "kv": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kvar": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "kvar",
+    "unit": "kvar"
+   },
+   "numsteps": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NumSteps"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "r": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "R"
+   },
+   "states": {
+    "capi_type": "IntegerArrayProperty",
+    "kind": "array-num",
+    "name": "States"
+   },
+   "xl": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "XL"
+   }
+  },
+  "DynamicExp": {
+   "domain": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Time",
+     "dq"
+    ],
+    "kind": "enum",
+    "name": "Domain"
+   },
+   "expression": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "Expression"
+   },
+   "nvariables": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NVariables"
+   },
+   "varidx": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "VarIdx"
+   },
+   "varnames": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "VarNames"
+   },
+   "vr": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "vr"
+   }
+  },
+  "ESPVLControl": {
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "forecast": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Forecast"
+   },
+   "kvarlimit": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvarLimit"
+   },
+   "kwband": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWBand"
+   },
+   "localcontrollist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "LocalControlList"
+   },
+   "localcontrolweights": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "LocalControlWeights"
+   },
+   "pvsystemlist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "PVSystemList"
+   },
+   "pvsystemweights": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "PVSystemWeights"
+   },
+   "storagelist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "StorageList"
+   },
+   "storageweights": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "StorageWeights"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "typ": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "GSU",
+     "Auto",
+     "YY"
+    ],
+    "kind": "enum",
+    "name": "Typ"
+   }
+  },
+  "EnergyMeter": {
+   "__3phaselosses": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "-3PhaseLosses"
+   },
+   "action": {
+    "capi_type": "StringEnumActionProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "action",
+    "name": "Action"
+   },
+   "caidi": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CAIDI"
+   },
+   "custinterrupts": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CustInterrupts"
+   },
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "int_duration": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Int_Duration"
+   },
+   "int_rate": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Int_Rate"
+   },
+   "kvaemerg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVAEmerg"
+   },
+   "kvanormal": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVANormal"
+   },
+   "linelosses": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "LineLosses"
+   },
+   "localonly": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "LocalOnly"
+   },
+   "losses": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Losses"
+   },
+   "mask": {
+    "capi_type": "DoubleFArrayProperty",
+    "kind": "array-num",
+    "name": "Mask"
+   },
+   "option": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "Option"
+   },
+   "peakcurrent": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "PeakCurrent"
+   },
+   "phasevoltagereport": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "PhaseVoltageReport"
+   },
+   "saidi": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "SAIDI"
+   },
+   "saifi": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "SAIFI"
+   },
+   "saifikw": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "SAIFIkW"
+   },
+   "seqlosses": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "SeqLosses"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "vbaselosses": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "VBaseLosses"
+   },
+   "xfmrlosses": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "XfmrLosses"
+   },
+   "zonelist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "ZoneList"
+   }
+  },
+  "ExpControl": {
+   "deltaq_factor": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DeltaQ_Factor"
+   },
+   "derlist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "DERList"
+   },
+   "eventlog": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "EventLog"
+   },
+   "preferq": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "PreferQ"
+   },
+   "pvsystemlist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "PVSystemList"
+   },
+   "qbias": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "QBias"
+   },
+   "qmaxlag": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "QMaxLag"
+   },
+   "qmaxlead": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "QMaxLead"
+   },
+   "slope": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Slope"
+   },
+   "tresponse": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TResponse"
+   },
+   "vreg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VReg"
+   },
+   "vregmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VRegMax"
+   },
+   "vregmin": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VRegMin"
+   },
+   "vregtau": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VRegTau",
+    "unit": "s"
+   }
+  },
+  "Fault": {
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "gmatrix": {
+    "capi_type": "DoubleSymMatrixProperty",
+    "kind": "matrix",
+    "name": "GMatrix"
+   },
+   "minamps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MinAmps",
+    "unit": "A"
+   },
+   "ontime": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "OnTime",
+    "unit": "s"
+   },
+   "pctstddev": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%StdDev"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "r": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R",
+    "unit": "ohm"
+   },
+   "temporary": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Temporary"
+   }
+  },
+  "Fuse": {
+   "action": {
+    "capi_type": "StringEnumActionProperty",
+    "deprecated": true,
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "action",
+    "name": "Action"
+   },
+   "delay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Delay",
+    "unit": "s"
+   },
+   "fusecurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "FuseCurve",
+    "ref_class": "TCC_Curve"
+   },
+   "monitoredobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "MonitoredObj"
+   },
+   "monitoredterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "MonitoredTerm"
+   },
+   "normal": {
+    "capi_type": "MappedStringEnumArrayProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "array-str",
+    "name": "Normal"
+   },
+   "ratedcurrent": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RatedCurrent"
+   },
+   "state": {
+    "capi_type": "MappedStringEnumArrayProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "array-str",
+    "name": "State"
+   },
+   "switchedobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "SwitchedObj"
+   },
+   "switchedterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "SwitchedTerm"
+   }
+  },
+  "GICLine": {
+   "angle": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Angle"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "c": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "C",
+    "unit": "uF"
+   },
+   "ee": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EE",
+    "unit": "V/km"
+   },
+   "en": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EN",
+    "unit": "V/km"
+   },
+   "frequency": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Frequency",
+    "unit": "Hz"
+   },
+   "lat1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lat1",
+    "unit": "deg"
+   },
+   "lat2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lat2",
+    "unit": "deg"
+   },
+   "lon1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lon1",
+    "unit": "deg"
+   },
+   "lon2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lon2",
+    "unit": "deg"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "r": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R",
+    "unit": "ohm"
+   },
+   "volts": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Volts",
+    "unit": "V"
+   },
+   "x": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X",
+    "unit": "ohm"
+   }
+  },
+  "GICTransformer": {
+   "bush": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "BusH"
+   },
+   "busnh": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "BusNH"
+   },
+   "busnx": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "BusNX"
+   },
+   "busx": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "BusX"
+   },
+   "k": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "K"
+   },
+   "kvll1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVLL1",
+    "unit": "kV"
+   },
+   "kvll2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVLL2",
+    "unit": "kV"
+   },
+   "mva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MVA",
+    "unit": "MVA"
+   },
+   "pctr1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%R1"
+   },
+   "pctr2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%R2"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "r1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R1",
+    "unit": "ohm"
+   },
+   "r2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R2",
+    "unit": "ohm"
+   },
+   "typ": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "GSU",
+     "Auto",
+     "YY"
+    ],
+    "kind": "enum",
+    "name": "Typ"
+   },
+   "varcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "VarCurve",
+    "ref_class": "XYCurve"
+   }
+  },
+  "GICsource": {
+   "angle": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Angle",
+    "unit": "deg"
+   },
+   "ee": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EE",
+    "unit": "V/km"
+   },
+   "en": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EN",
+    "unit": "V/km"
+   },
+   "frequency": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Frequency",
+    "unit": "Hz"
+   },
+   "lat1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lat1",
+    "unit": "deg"
+   },
+   "lat2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lat2",
+    "unit": "deg"
+   },
+   "lon1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lon1",
+    "unit": "deg"
+   },
+   "lon2": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Lon2",
+    "unit": "deg"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "volts": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Volts"
+   }
+  },
+  "GenDispatcher": {
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "genlist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "GenList"
+   },
+   "kvarlimit": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvarLimit"
+   },
+   "kwband": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWBand"
+   },
+   "kwlimit": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWLimit"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "weights": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Weights"
+   }
+  },
+  "Generator": {},
+  "GrowthShape": {
+   "csvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "CSVFile"
+   },
+   "dblfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "DblFile"
+   },
+   "mult": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Mult"
+   },
+   "npts": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPts"
+   },
+   "sngfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "SngFile"
+   },
+   "year": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Year"
+   }
+  },
+  "IndMach012": {
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "d": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "D"
+   },
+   "daily": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Daily",
+    "ref_class": "LoadShape"
+   },
+   "debugtrace": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "DebugTrace"
+   },
+   "duty": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Duty",
+    "ref_class": "LoadShape"
+   },
+   "h": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "H"
+   },
+   "kv": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVA"
+   },
+   "kw": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kW"
+   },
+   "maxslip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MaxSlip"
+   },
+   "pf": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PF"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "purr": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "puRr"
+   },
+   "purs": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "puRs"
+   },
+   "puxm": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "puXm"
+   },
+   "puxr": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "puXr"
+   },
+   "puxs": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "puXs"
+   },
+   "slip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Slip"
+   },
+   "slipoption": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "VariableSlip",
+     "FixedSlip"
+    ],
+    "kind": "enum",
+    "name": "SlipOption"
+   },
+   "yearly": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Yearly",
+    "ref_class": "LoadShape"
+   }
+  },
+  "InvControl": {},
+  "Isource": {
+   "amps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Amps",
+    "unit": "A"
+   },
+   "angle": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Angle",
+    "unit": "deg"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "daily": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Daily",
+    "ref_class": "LoadShape"
+   },
+   "duty": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Duty",
+    "ref_class": "LoadShape"
+   },
+   "frequency": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Frequency",
+    "unit": "Hz"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "scantype": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "None",
+     "Zero",
+     "Positive"
+    ],
+    "kind": "enum",
+    "name": "ScanType"
+   },
+   "sequence": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Negative",
+     "Zero",
+     "Positive"
+    ],
+    "kind": "enum",
+    "name": "Sequence"
+   },
+   "yearly": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Yearly",
+    "ref_class": "LoadShape"
+   }
+  },
+  "Line": {
+   "b0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "B0",
+    "redundant": true,
+    "unit": "uS/length"
+   },
+   "b1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "B1",
+    "redundant": true,
+    "unit": "uS/length"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "c0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "C0",
+    "unit": "nF/length"
+   },
+   "c1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "C1",
+    "unit": "nF/length"
+   },
+   "cmatrix": {
+    "capi_type": "ComplexPartSymMatrixProperty",
+    "kind": "matrix",
+    "name": "CMatrix",
+    "unit": "nF/length"
+   },
+   "cncables": {
+    "capi_type": "DSSObjectReferenceArrayProperty",
+    "kind": "refs",
+    "name": "CNCables",
+    "redundant": true,
+    "ref_class": "CNData"
+   },
+   "earthmodel": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Carson",
+     "FullCarson",
+     "Deri"
+    ],
+    "kind": "enum",
+    "name": "EarthModel"
+   },
+   "geometry": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Geometry",
+    "ref_class": "LineGeometry"
+   },
+   "length": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Length"
+   },
+   "linecode": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "LineCode",
+    "ref_class": "LineCode"
+   },
+   "linetype": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "oh",
+     "ug",
+     "ug_ts",
+     "ug_cn",
+     "swt_ldbrk",
+     "swt_fuse",
+     "swt_sect",
+     "swt_rec",
+     "swt_disc",
+     "swt_brk",
+     "swt_elbow",
+     "busbar"
+    ],
+    "kind": "enum",
+    "name": "LineType"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "r0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R0",
+    "unit": "ohm/length"
+   },
+   "r1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R1",
+    "unit": "ohm/length"
+   },
+   "ratings": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Ratings"
+   },
+   "rg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Rg",
+    "unit": "ohm/length"
+   },
+   "rho": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "rho",
+    "unit": "ohm·m"
+   },
+   "rmatrix": {
+    "capi_type": "ComplexPartSymMatrixProperty",
+    "kind": "matrix",
+    "name": "RMatrix",
+    "unit": "ohm/length"
+   },
+   "seasons": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Seasons"
+   },
+   "spacing": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Spacing",
+    "ref_class": "LineSpacing"
+   },
+   "switch": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Switch"
+   },
+   "tscables": {
+    "capi_type": "DSSObjectReferenceArrayProperty",
+    "kind": "refs",
+    "name": "TSCables",
+    "redundant": true,
+    "ref_class": "TSData"
+   },
+   "units": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "none",
+     "mi",
+     "kft",
+     "km",
+     "m",
+     "ft",
+     "in",
+     "cm",
+     "mm",
+     "meter",
+     "miles"
+    ],
+    "kind": "enum",
+    "name": "Units"
+   },
+   "wires": {
+    "capi_type": "DSSObjectReferenceArrayProperty",
+    "kind": "refs",
+    "name": "Wires",
+    "ref_class": "WireData"
+   },
+   "x0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X0",
+    "unit": "ohm/length"
+   },
+   "x1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X1",
+    "unit": "ohm/length"
+   },
+   "xg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Xg",
+    "unit": "ohm/length"
+   },
+   "xmatrix": {
+    "capi_type": "ComplexPartSymMatrixProperty",
+    "kind": "matrix",
+    "name": "XMatrix",
+    "unit": "ohm/length"
+   }
+  },
+  "LineCode": {
+   "b0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "B0",
+    "redundant": true,
+    "unit": "uS/length"
+   },
+   "b1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "B1",
+    "redundant": true,
+    "unit": "uS/length"
+   },
+   "basefreq": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "BaseFreq",
+    "unit": "Hz"
+   },
+   "c0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "C0",
+    "unit": "nF/length"
+   },
+   "c1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "C1",
+    "unit": "nF/length"
+   },
+   "cmatrix": {
+    "capi_type": "ComplexPartSymMatrixProperty",
+    "kind": "matrix",
+    "name": "CMatrix",
+    "unit": "nF/length"
+   },
+   "emergamps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EmergAmps"
+   },
+   "faultrate": {
+    "capi_type": "DoubleProperty",
+    "deprecated": true,
+    "implicit": true,
+    "kind": "float",
+    "name": "FaultRate"
+   },
+   "kron": {
+    "capi_type": "BooleanActionProperty",
+    "kind": "action",
+    "name": "Kron"
+   },
+   "linetype": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "oh",
+     "ug",
+     "ug_ts",
+     "ug_cn",
+     "swt_ldbrk",
+     "swt_fuse",
+     "swt_sect",
+     "swt_rec",
+     "swt_disc",
+     "swt_brk",
+     "swt_elbow",
+     "busbar"
+    ],
+    "kind": "enum",
+    "name": "LineType"
+   },
+   "neutral": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Neutral"
+   },
+   "normamps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "NormAmps"
+   },
+   "nphases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPhases"
+   },
+   "pctperm": {
+    "capi_type": "DoubleProperty",
+    "deprecated": true,
+    "implicit": true,
+    "kind": "float",
+    "name": "PctPerm"
+   },
+   "r0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R0",
+    "unit": "ohm/length"
+   },
+   "r1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R1",
+    "unit": "ohm/length"
+   },
+   "ratings": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Ratings"
+   },
+   "repair": {
+    "capi_type": "DoubleProperty",
+    "deprecated": true,
+    "implicit": true,
+    "kind": "float",
+    "name": "Repair"
+   },
+   "rg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Rg",
+    "unit": "ohm/length"
+   },
+   "rho": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "rho",
+    "unit": "ohm·m"
+   },
+   "rmatrix": {
+    "capi_type": "ComplexPartSymMatrixProperty",
+    "kind": "matrix",
+    "name": "RMatrix",
+    "unit": "ohm/length"
+   },
+   "seasons": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Seasons"
+   },
+   "units": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "none",
+     "mi",
+     "kft",
+     "km",
+     "m",
+     "ft",
+     "in",
+     "cm",
+     "mm",
+     "meter",
+     "miles"
+    ],
+    "kind": "enum",
+    "name": "Units"
+   },
+   "x0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X0",
+    "unit": "ohm/length"
+   },
+   "x1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X1",
+    "unit": "ohm/length"
+   },
+   "xg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Xg",
+    "unit": "ohm/length"
+   },
+   "xmatrix": {
+    "capi_type": "ComplexPartSymMatrixProperty",
+    "kind": "matrix",
+    "name": "XMatrix",
+    "unit": "ohm/length"
+   }
+  },
+  "LineGeometry": {
+   "cncable": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "CNCable",
+    "redundant": true,
+    "ref_class": "CNData"
+   },
+   "cncables": {
+    "capi_type": "DSSObjectReferenceArrayProperty",
+    "kind": "refs",
+    "name": "CNCables",
+    "redundant": true,
+    "ref_class": "CNData"
+   },
+   "cond": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Cond"
+   },
+   "emergamps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EmergAmps"
+   },
+   "h": {
+    "capi_type": "DoubleOnArrayProperty",
+    "kind": "float",
+    "name": "H"
+   },
+   "linetype": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "oh",
+     "ug",
+     "ug_ts",
+     "ug_cn",
+     "swt_ldbrk",
+     "swt_fuse",
+     "swt_sect",
+     "swt_rec",
+     "swt_disc",
+     "swt_brk",
+     "swt_elbow",
+     "busbar"
+    ],
+    "kind": "enum",
+    "name": "LineType"
+   },
+   "nconds": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NConds"
+   },
+   "normamps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "NormAmps"
+   },
+   "nphases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPhases"
+   },
+   "ratings": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Ratings"
+   },
+   "reduce": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Reduce"
+   },
+   "seasons": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Seasons"
+   },
+   "spacing": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Spacing",
+    "ref_class": "LineSpacing"
+   },
+   "tscable": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "TSCable",
+    "redundant": true,
+    "ref_class": "TSData"
+   },
+   "tscables": {
+    "capi_type": "DSSObjectReferenceArrayProperty",
+    "kind": "refs",
+    "name": "TSCables",
+    "redundant": true,
+    "ref_class": "TSData"
+   },
+   "units": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "none",
+     "mi",
+     "kft",
+     "km",
+     "m",
+     "ft",
+     "in",
+     "cm",
+     "mm",
+     "meter",
+     "miles"
+    ],
+    "kind": "enum",
+    "name": "Units"
+   },
+   "wire": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Wire",
+    "redundant": true,
+    "ref_class": "WireData"
+   },
+   "wires": {
+    "capi_type": "DSSObjectReferenceArrayProperty",
+    "kind": "refs",
+    "name": "Wires",
+    "ref_class": "WireData"
+   },
+   "x": {
+    "capi_type": "DoubleOnArrayProperty",
+    "kind": "float",
+    "name": "X"
+   }
+  },
+  "LineSpacing": {
+   "h": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "H"
+   },
+   "nconds": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NConds"
+   },
+   "nphases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPhases"
+   },
+   "units": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "none",
+     "mi",
+     "kft",
+     "km",
+     "m",
+     "ft",
+     "in",
+     "cm",
+     "mm",
+     "meter",
+     "miles"
+    ],
+    "kind": "enum",
+    "name": "Units"
+   },
+   "x": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "X"
+   }
+  },
+  "Load": {
+   "allocationfactor": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "AllocationFactor"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "cfactor": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CFactor"
+   },
+   "cls": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "cls"
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "cvrcurve": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CVRCurve"
+   },
+   "cvrvars": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CVRVars"
+   },
+   "cvrwatts": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CVRWatts"
+   },
+   "daily": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Daily"
+   },
+   "duty": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Duty"
+   },
+   "growth": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Growth"
+   },
+   "kv": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVA",
+    "unit": "kVA"
+   },
+   "kvar": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvar",
+    "unit": "kvar"
+   },
+   "kw": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kW",
+    "unit": "kW"
+   },
+   "kwh": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWh",
+    "unit": "kWh"
+   },
+   "kwhdays": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWhDays"
+   },
+   "model": {
+    "capi_type": "MappedIntEnumProperty",
+    "enum": [
+     "Constant PQ",
+     "Constant Z",
+     "Motor (constant P, quadratic Q)",
+     "CVR (linear P, quadratic Q)",
+     "Constant I",
+     "Constant P, fixed Q",
+     "Constant P, fixed X",
+     "ZIPV"
+    ],
+    "kind": "enum",
+    "name": "Model"
+   },
+   "numcust": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NumCust"
+   },
+   "pctmean": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%Mean"
+   },
+   "pctseriesrl": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%SeriesRL"
+   },
+   "pctstddev": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%StdDev"
+   },
+   "pf": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PF"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "puxharm": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "puXHarm"
+   },
+   "relweight": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RelWeight"
+   },
+   "rneut": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RNeut",
+    "unit": "ohm"
+   },
+   "status": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Variable",
+     "Fixed",
+     "Exempt"
+    ],
+    "kind": "enum",
+    "name": "Status"
+   },
+   "vlowpu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VLowpu"
+   },
+   "vmaxpu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMaxpu"
+   },
+   "vminemerg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMinEmerg"
+   },
+   "vminnorm": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMinNorm"
+   },
+   "vminpu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMinpu"
+   },
+   "xfkva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XfkVA",
+    "unit": "kVA"
+   },
+   "xneut": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XNeut",
+    "unit": "ohm"
+   },
+   "xrharm": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XRHarm"
+   },
+   "yearly": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Yearly"
+   },
+   "zipv": {
+    "capi_type": "DoubleFArrayProperty",
+    "kind": "array-num",
+    "name": "ZIPV"
+   }
+  },
+  "LoadShape": {
+   "action": {
+    "capi_type": "StringEnumActionProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "action",
+    "name": "Action"
+   },
+   "csvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "CSVFile"
+   },
+   "dblfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "DblFile"
+   },
+   "default": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "default"
+   },
+   "hour": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Hour"
+   },
+   "interpolation": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Avg",
+     "Edge"
+    ],
+    "kind": "enum",
+    "name": "Interpolation"
+   },
+   "interval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Interval",
+    "unit": "h"
+   },
+   "mean": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Mean"
+   },
+   "memorymapping": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "MemoryMapping"
+   },
+   "minterval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MInterval",
+    "redundant": true,
+    "unit": "min"
+   },
+   "mult": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Mult",
+    "redundant": true
+   },
+   "npts": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "NPts"
+   },
+   "pbase": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PBase",
+    "unit": "kW"
+   },
+   "pmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PMax",
+    "unit": "kW"
+   },
+   "pmult": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "PMult"
+   },
+   "pqcsvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "PQCSVFile"
+   },
+   "qbase": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "QBase",
+    "unit": "kvar"
+   },
+   "qmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "QMax",
+    "unit": "kvar"
+   },
+   "qmult": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "QMult"
+   },
+   "sinterval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "SInterval",
+    "redundant": true,
+    "unit": "s"
+   },
+   "sngfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "SngFile"
+   },
+   "stddev": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "StdDev"
+   },
+   "useactual": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "UseActual"
+   }
+  },
+  "Monitor": {
+   "action": {
+    "capi_type": "StringEnumActionProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "action",
+    "name": "Action"
+   },
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "mode": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Mode"
+   },
+   "ppolar": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "PPolar"
+   },
+   "residual": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Residual"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "vipolar": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "VIPolar"
+   }
+  },
+  "PVSystem": {
+   "balanced": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Balanced"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "cls": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "cls"
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "daily": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Daily",
+    "ref_class": "LoadShape"
+   },
+   "debugtrace": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "DebugTrace"
+   },
+   "duty": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Duty",
+    "ref_class": "LoadShape"
+   },
+   "dutystart": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DutyStart",
+    "unit": "h"
+   },
+   "effcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "EffCurve",
+    "ref_class": "XYCurve"
+   },
+   "irradiance": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Irradiance"
+   },
+   "kv": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVA"
+   },
+   "kvar": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvar",
+    "unit": "kvar"
+   },
+   "kvarmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvarMax"
+   },
+   "kvarmaxabs": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvarMaxAbs"
+   },
+   "limitcurrent": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "LimitCurrent"
+   },
+   "model": {
+    "capi_type": "MappedIntEnumProperty",
+    "enum": [
+     "Constant P, PF",
+     "Constant Y",
+     "User model"
+    ],
+    "kind": "enum",
+    "name": "Model"
+   },
+   "p__tcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "P-TCurve",
+    "ref_class": "XYCurve"
+   },
+   "pctcutin": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%CutIn"
+   },
+   "pctcutout": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%CutOut"
+   },
+   "pctpminkvarmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%PMinkvarMax"
+   },
+   "pctpminnovars": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%PMinNoVars"
+   },
+   "pctpmpp": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%Pmpp"
+   },
+   "pctr": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%R"
+   },
+   "pctx": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%X"
+   },
+   "pf": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PF"
+   },
+   "pfpriority": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "PFPriority"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "pmpp": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Pmpp"
+   },
+   "tdaily": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "TDaily",
+    "ref_class": "TShape"
+   },
+   "tduty": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "TDuty",
+    "ref_class": "TShape"
+   },
+   "temperature": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Temperature"
+   },
+   "tyearly": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "TYearly",
+    "ref_class": "TShape"
+   },
+   "userdata": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "UserData"
+   },
+   "usermodel": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "UserModel"
+   },
+   "varfollowinverter": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "VarFollowInverter"
+   },
+   "vmaxpu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMaxpu"
+   },
+   "vminpu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VMinpu"
+   },
+   "wattpriority": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "WattPriority"
+   },
+   "yearly": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Yearly",
+    "ref_class": "LoadShape"
+   }
+  },
+  "PriceShape": {
+   "action": {
+    "capi_type": "StringEnumActionProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "action",
+    "name": "Action"
+   },
+   "csvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "CSVFile"
+   },
+   "dblfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "DblFile"
+   },
+   "default": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "default"
+   },
+   "hour": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Hour"
+   },
+   "interval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Interval"
+   },
+   "mean": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Mean"
+   },
+   "minterval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MInterval",
+    "redundant": true
+   },
+   "npts": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPts"
+   },
+   "price": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Price"
+   },
+   "sinterval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "SInterval",
+    "redundant": true
+   },
+   "sngfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "SngFile"
+   },
+   "stddev": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "StdDev"
+   }
+  },
+  "Reactor": {
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "kv": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kvar": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kvar",
+    "unit": "kvar"
+   },
+   "lcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "LCurve",
+    "ref_class": "XYCurve"
+   },
+   "lmh": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "LmH",
+    "redundant": true,
+    "unit": "mH"
+   },
+   "parallel": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Parallel"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "r": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R",
+    "redundant": true,
+    "unit": "ohm"
+   },
+   "rcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "RCurve",
+    "ref_class": "XYCurve"
+   },
+   "rmatrix": {
+    "capi_type": "DoubleSymMatrixProperty",
+    "kind": "matrix",
+    "name": "RMatrix"
+   },
+   "rp": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Rp",
+    "unit": "ohm"
+   },
+   "x": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X",
+    "redundant": true,
+    "unit": "ohm"
+   },
+   "xmatrix": {
+    "capi_type": "DoubleSymMatrixProperty",
+    "kind": "matrix",
+    "name": "XMatrix"
+   },
+   "z": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "Z",
+    "unit": "ohm"
+   },
+   "z0": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "Z0",
+    "unit": "ohm"
+   },
+   "z1": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "Z1",
+    "unit": "ohm"
+   },
+   "z2": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "Z2",
+    "unit": "ohm"
+   }
+  },
+  "Recloser": {
+   "action": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "Action",
+    "redundant": true
+   },
+   "delay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Delay",
+    "unit": "s"
+   },
+   "grounddelayed": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "GroundDelayed",
+    "ref_class": "TCC_Curve"
+   },
+   "groundfast": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "GroundFast",
+    "ref_class": "TCC_Curve"
+   },
+   "groundinst": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "GroundInst"
+   },
+   "groundtrip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "GroundTrip"
+   },
+   "monitoredobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "MonitoredObj"
+   },
+   "monitoredterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "MonitoredTerm"
+   },
+   "normal": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "Normal"
+   },
+   "numfast": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NumFast"
+   },
+   "phasedelayed": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "PhaseDelayed",
+    "ref_class": "TCC_Curve"
+   },
+   "phasefast": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "PhaseFast",
+    "ref_class": "TCC_Curve"
+   },
+   "phaseinst": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PhaseInst"
+   },
+   "phasetrip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PhaseTrip"
+   },
+   "recloseintervals": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "RecloseIntervals"
+   },
+   "reset": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Reset",
+    "unit": "s"
+   },
+   "shots": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Shots"
+   },
+   "state": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "State"
+   },
+   "switchedobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "SwitchedObj"
+   },
+   "switchedterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "SwitchedTerm"
+   },
+   "tdgrdelayed": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDGrDelayed"
+   },
+   "tdgrfast": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDGrFast"
+   },
+   "tdphdelayed": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDPhDelayed"
+   },
+   "tdphfast": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDPhFast"
+   }
+  },
+  "RegControl": {
+   "band": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Band"
+   },
+   "bus": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "Bus"
+   },
+   "cogen": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Cogen"
+   },
+   "ctprim": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "CTPrim",
+    "unit": "A"
+   },
+   "debugtrace": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "DebugTrace"
+   },
+   "delay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Delay",
+    "unit": "s"
+   },
+   "eventlog": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "EventLog"
+   },
+   "inversetime": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "InverseTime"
+   },
+   "ldc_z": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "LDC_Z"
+   },
+   "maxtapchange": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "MaxTapChange"
+   },
+   "ptphase": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "min",
+     "max"
+    ],
+    "kind": "enum",
+    "name": "PTPhase"
+   },
+   "ptratio": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PTRatio"
+   },
+   "r": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R"
+   },
+   "remoteptratio": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RemotePTRatio"
+   },
+   "reset": {
+    "capi_type": "BooleanActionProperty",
+    "kind": "action",
+    "name": "Reset"
+   },
+   "rev_z": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Rev_Z"
+   },
+   "revband": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RevBand"
+   },
+   "revdelay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RevDelay",
+    "unit": "s"
+   },
+   "reversible": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Reversible"
+   },
+   "revneutral": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "RevNeutral"
+   },
+   "revr": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RevR"
+   },
+   "revthreshold": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RevThreshold",
+    "unit": "kW"
+   },
+   "revvreg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RevVReg"
+   },
+   "revx": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RevX"
+   },
+   "tapdelay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TapDelay",
+    "unit": "s"
+   },
+   "tapnum": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "TapNum"
+   },
+   "tapwinding": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "TapWinding"
+   },
+   "transformer": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Transformer",
+    "ref_class": "Transf_Or_AutoTrans_Proxy"
+   },
+   "vlimit": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VLimit",
+    "unit": "V"
+   },
+   "vreg": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VReg",
+    "unit": "V"
+   },
+   "winding": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Winding"
+   },
+   "x": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X"
+   }
+  },
+  "Relay": {
+   "__46baseamps": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "-46BaseAmps"
+   },
+   "__46isqt": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "-46isqt"
+   },
+   "__46pctpickup": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "-46%Pickup"
+   },
+   "__47pctpickup": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "-47%Pickup"
+   },
+   "action": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "Action",
+    "redundant": true
+   },
+   "breakertime": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "BreakerTime"
+   },
+   "debugtrace": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "DebugTrace"
+   },
+   "delay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Delay"
+   },
+   "distreverse": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "DistReverse"
+   },
+   "doc_delayinner": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_DelayInner"
+   },
+   "doc_phasecurveinner": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "DOC_PhaseCurveInner",
+    "ref_class": "TCC_Curve"
+   },
+   "doc_phasetripinner": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_PhaseTripInner"
+   },
+   "doc_tdphaseinner": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_TDPhaseInner"
+   },
+   "doc_tiltanglehigh": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_TiltAngleHigh"
+   },
+   "doc_tiltanglelow": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_TiltAngleLow"
+   },
+   "doc_tripsettinghigh": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_TripSettingHigh"
+   },
+   "doc_tripsettinglow": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_TripSettingLow"
+   },
+   "doc_tripsettingmag": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DOC_TripSettingMag"
+   },
+   "eventlog": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "EventLog"
+   },
+   "groundcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "GroundCurve",
+    "ref_class": "TCC_Curve"
+   },
+   "groundinst": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "GroundInst",
+    "unit": "A"
+   },
+   "groundtrip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "GroundTrip"
+   },
+   "kvbase": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVBase"
+   },
+   "mground": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MGround"
+   },
+   "monitoredobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "MonitoredObj"
+   },
+   "monitoredterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "MonitoredTerm"
+   },
+   "mphase": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MPhase"
+   },
+   "normal": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "Normal"
+   },
+   "overtrip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Overtrip"
+   },
+   "overvoltcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "OvervoltCurve",
+    "ref_class": "TCC_Curve"
+   },
+   "phasecurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "PhaseCurve",
+    "ref_class": "TCC_Curve"
+   },
+   "phaseinst": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PhaseInst"
+   },
+   "phasetrip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PhaseTrip"
+   },
+   "recloseintervals": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "RecloseIntervals"
+   },
+   "reset": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Reset",
+    "unit": "s"
+   },
+   "shots": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Shots"
+   },
+   "state": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "State"
+   },
+   "switchedobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "SwitchedObj"
+   },
+   "switchedterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "SwitchedTerm"
+   },
+   "tdground": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDGround"
+   },
+   "tdphase": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDPhase"
+   },
+   "typ": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Current",
+     "Voltage",
+     "ReversePower",
+     "46",
+     "47",
+     "Generic",
+     "Distance",
+     "TD21",
+     "DOC"
+    ],
+    "kind": "enum",
+    "name": "typ"
+   },
+   "undertrip": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Undertrip"
+   },
+   "undervoltcurve": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "UndervoltCurve",
+    "ref_class": "TCC_Curve"
+   },
+   "variable": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "Variable"
+   },
+   "z0ang": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Z0Ang"
+   },
+   "z0mag": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Z0Mag"
+   },
+   "z1ang": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Z1Ang"
+   },
+   "z1mag": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Z1Mag"
+   }
+  },
+  "Sensor": {
+   "action": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "action"
+   },
+   "clear": {
+    "capi_type": "BooleanActionProperty",
+    "kind": "action",
+    "name": "Clear"
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "currents": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "Currents"
+   },
+   "deltadirection": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "DeltaDirection"
+   },
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "kvars": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "kvars"
+   },
+   "kvbase": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVBase",
+    "unit": "kV"
+   },
+   "kvs": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "kVs"
+   },
+   "kws": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "kWs"
+   },
+   "pcterror": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%Error"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "weight": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Weight"
+   }
+  },
+  "Spectrum": {
+   "angle": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Angle"
+   },
+   "csvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "CSVFile"
+   },
+   "harmonic": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Harmonic"
+   },
+   "numharm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NumHarm"
+   },
+   "pctmag": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "%Mag"
+   }
+  },
+  "Storage": {},
+  "StorageController": {
+   "daily": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Daily",
+    "ref_class": "LoadShape"
+   },
+   "dispfactor": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DispFactor"
+   },
+   "duty": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Duty",
+    "ref_class": "LoadShape"
+   },
+   "element": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Element"
+   },
+   "elementlist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "ElementList"
+   },
+   "eventlog": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "EventLog"
+   },
+   "inhibittime": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "InhibitTime",
+    "unit": "h"
+   },
+   "kwactual": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWActual"
+   },
+   "kwband": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWBand",
+    "redundant": true
+   },
+   "kwbandlow": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWBandLow",
+    "redundant": true
+   },
+   "kwhactual": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWhActual"
+   },
+   "kwhtotal": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWhTotal"
+   },
+   "kwneed": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWNeed"
+   },
+   "kwtarget": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWTarget"
+   },
+   "kwtargetlow": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWTargetLow"
+   },
+   "kwthreshold": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWThreshold"
+   },
+   "kwtotal": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kWTotal"
+   },
+   "modecharge": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Loadshape",
+     "Time",
+     "PeakshaveLow",
+     "I-PeakshaveLow"
+    ],
+    "kind": "enum",
+    "name": "ModeCharge"
+   },
+   "modedischarge": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Peakshave",
+     "Follow",
+     "Support",
+     "Loadshape",
+     "Time",
+     "Schedule",
+     "I-Peakshave"
+    ],
+    "kind": "enum",
+    "name": "ModeDischarge"
+   },
+   "monphase": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "min",
+     "max",
+     "avg"
+    ],
+    "kind": "enum",
+    "name": "MonPhase"
+   },
+   "pctkwband": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%kWBand"
+   },
+   "pctkwbandlow": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%kWBandLow"
+   },
+   "pctratecharge": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%RateCharge"
+   },
+   "pctratekw": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%RatekW"
+   },
+   "pctreserve": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%Reserve"
+   },
+   "resetlevel": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "ResetLevel"
+   },
+   "seasons": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Seasons"
+   },
+   "seasontargets": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "SeasonTargets"
+   },
+   "seasontargetslow": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "SeasonTargetsLow"
+   },
+   "tdn": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TDn",
+    "unit": "h"
+   },
+   "terminal": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Terminal"
+   },
+   "tflat": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TFlat",
+    "unit": "h"
+   },
+   "timechargetrigger": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TimeChargeTrigger"
+   },
+   "timedischargetrigger": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TimeDischargeTrigger"
+   },
+   "tup": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TUp",
+    "unit": "h"
+   },
+   "weights": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Weights"
+   },
+   "yearly": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Yearly",
+    "ref_class": "LoadShape"
+   }
+  },
+  "SwtControl": {
+   "action": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "Action",
+    "redundant": true
+   },
+   "delay": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Delay",
+    "unit": "s"
+   },
+   "lock": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Lock"
+   },
+   "normal": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "Normal"
+   },
+   "reset": {
+    "capi_type": "BooleanActionProperty",
+    "kind": "action",
+    "name": "Reset"
+   },
+   "state": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "closed",
+     "open"
+    ],
+    "kind": "enum",
+    "name": "State"
+   },
+   "switchedobj": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "SwitchedObj"
+   },
+   "switchedterm": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "SwitchedTerm"
+   }
+  },
+  "TCC_Curve": {
+   "c_array": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "C_Array"
+   },
+   "npts": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPts"
+   },
+   "t_array": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "T_Array"
+   }
+  },
+  "TSData": {
+   "diashield": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "DiaShield"
+   },
+   "tapelap": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TapeLap"
+   },
+   "tapelayer": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "TapeLayer"
+   }
+  },
+  "TShape": {
+   "action": {
+    "capi_type": "StringEnumActionProperty",
+    "enum": [
+     "close",
+     "open"
+    ],
+    "kind": "action",
+    "name": "Action"
+   },
+   "csvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "CSVFile"
+   },
+   "dblfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "DblFile"
+   },
+   "default": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "default"
+   },
+   "hour": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Hour"
+   },
+   "interval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Interval"
+   },
+   "mean": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Mean"
+   },
+   "minterval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MInterval",
+    "redundant": true
+   },
+   "npts": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPts"
+   },
+   "sinterval": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "SInterval",
+    "redundant": true
+   },
+   "sngfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "SngFile"
+   },
+   "stddev": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "StdDev"
+   },
+   "temp": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "Temp"
+   }
+  },
+  "Transformer": {
+   "bank": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "Bank"
+   },
+   "bus": {
+    "capi_type": "BusOnStructArrayProperty",
+    "kind": "bus",
+    "name": "Bus"
+   },
+   "buses": {
+    "capi_type": "BusesOnStructArrayProperty",
+    "kind": "buses",
+    "name": "Buses",
+    "redundant": true
+   },
+   "conn": {
+    "capi_type": "MappedStringEnumOnStructArrayProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "conns": {
+    "capi_type": "MappedStringEnumArrayOnStructArrayProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "array-str",
+    "name": "Conns",
+    "redundant": true
+   },
+   "core": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "shell",
+     "1-phase",
+     "3-leg",
+     "4-leg",
+     "5-leg",
+     "core-1-phase"
+    ],
+    "kind": "enum",
+    "name": "Core"
+   },
+   "emerghkva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EmergHkVA",
+    "unit": "kVA"
+   },
+   "flrise": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "FLRise",
+    "unit": "°C"
+   },
+   "hsrise": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "HSRise",
+    "unit": "°C"
+   },
+   "kv": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kva": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "kVA"
+   },
+   "kvas": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "kVAs",
+    "redundant": true
+   },
+   "kvs": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "kVs",
+    "redundant": true,
+    "unit": "kV"
+   },
+   "leadlag": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Lag",
+     "Lead",
+     "ANSI",
+     "Euro"
+    ],
+    "kind": "enum",
+    "name": "LeadLag"
+   },
+   "m": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "m"
+   },
+   "maxtap": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "MaxTap"
+   },
+   "mintap": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "MinTap"
+   },
+   "n": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "n"
+   },
+   "normhkva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "NormHkVA",
+    "unit": "kVA"
+   },
+   "numtaps": {
+    "capi_type": "IntegerOnStructArrayProperty",
+    "kind": "int",
+    "name": "NumTaps"
+   },
+   "pctimag": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%IMag"
+   },
+   "pctloadloss": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%LoadLoss"
+   },
+   "pctnoloadloss": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%NoLoadLoss"
+   },
+   "pctr": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "%R"
+   },
+   "pctrs": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "%Rs",
+    "redundant": true
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "ppm_antifloat": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "ppm_Antifloat"
+   },
+   "ratings": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Ratings"
+   },
+   "rdcohms": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "RDCOhms"
+   },
+   "rneut": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "RNeut",
+    "unit": "ohm"
+   },
+   "seasons": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Seasons"
+   },
+   "sub": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "Sub"
+   },
+   "subname": {
+    "capi_type": "StringProperty",
+    "kind": "string",
+    "name": "SubName"
+   },
+   "tap": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "Tap"
+   },
+   "taps": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "Taps",
+    "redundant": true
+   },
+   "thermal": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Thermal",
+    "unit": "h"
+   },
+   "wdg": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Wdg"
+   },
+   "wdgcurrents": {
+    "capi_type": "StringSilentROFunctionProperty",
+    "kind": "string",
+    "name": "WdgCurrents"
+   },
+   "windings": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Windings"
+   },
+   "x12": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X12"
+   },
+   "x13": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X13"
+   },
+   "x23": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X23"
+   },
+   "xfmrcode": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "XfmrCode",
+    "ref_class": "XfmrCode"
+   },
+   "xhl": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XHL",
+    "redundant": true
+   },
+   "xht": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XHT",
+    "redundant": true
+   },
+   "xlt": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XLT",
+    "redundant": true
+   },
+   "xneut": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "XNeut",
+    "unit": "ohm"
+   },
+   "xrconst": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "XRConst"
+   },
+   "xscarray": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "XSCArray"
+   }
+  },
+  "UPFC": {},
+  "UPFCControl": {
+   "upfclist": {
+    "capi_type": "StringListProperty",
+    "kind": "array-str",
+    "name": "UPFCList"
+   }
+  },
+  "VCCS": {
+   "bp1": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "BP1",
+    "ref_class": "XYCurve"
+   },
+   "bp2": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "BP2",
+    "ref_class": "XYCurve"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "filter": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Filter",
+    "ref_class": "XYCurve"
+   },
+   "fsample": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "FSample",
+    "unit": "Hz"
+   },
+   "imaxpu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "IMaxpu"
+   },
+   "irmstau": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "IRMSTau"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "ppct": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "P%"
+   },
+   "prated": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PRated",
+    "unit": "kW"
+   },
+   "rmsmode": {
+    "capi_type": "BooleanProperty",
+    "kind": "bool",
+    "name": "RMSMode"
+   },
+   "vrated": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VRated",
+    "unit": "V"
+   },
+   "vrmstau": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VRMSTau"
+   }
+  },
+  "VSConverter": {
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "d0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "d0"
+   },
+   "iacmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "IACMax"
+   },
+   "idcmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "IDCMax"
+   },
+   "kvac": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVAC"
+   },
+   "kvdc": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kVDC"
+   },
+   "kw": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "kW"
+   },
+   "m0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "M0"
+   },
+   "mmax": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MMax"
+   },
+   "mmin": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MMin"
+   },
+   "ndc": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NDC"
+   },
+   "pacref": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "PACRef"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "qacref": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "QACRef"
+   },
+   "rac": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "RAC",
+    "unit": "ohm"
+   },
+   "vacref": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VACRef"
+   },
+   "vdcref": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "VDCRef"
+   },
+   "vscmode": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Fixed",
+     "PacVac",
+     "PacQac",
+     "VdcVac",
+     "VdcQac"
+    ],
+    "kind": "enum",
+    "name": "VSCMode"
+   },
+   "xac": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XAC",
+    "unit": "ohm"
+   }
+  },
+  "Vsource": {
+   "angle": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Angle"
+   },
+   "basekv": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "BasekV"
+   },
+   "basemva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "BaseMVA"
+   },
+   "bus1": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus1"
+   },
+   "bus2": {
+    "capi_type": "BusProperty",
+    "kind": "bus",
+    "name": "Bus2"
+   },
+   "daily": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Daily",
+    "ref_class": "LoadShape"
+   },
+   "duty": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Duty",
+    "ref_class": "LoadShape"
+   },
+   "frequency": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Frequency",
+    "unit": "Hz"
+   },
+   "isc1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Isc1",
+    "unit": "A"
+   },
+   "isc3": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Isc3",
+    "unit": "A"
+   },
+   "model": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Thevenin",
+     "Ideal"
+    ],
+    "kind": "enum",
+    "name": "Model"
+   },
+   "mvasc1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MVASC1",
+    "unit": "MVA"
+   },
+   "mvasc3": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "MVASC3",
+    "unit": "MVA"
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "pu": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "pu"
+   },
+   "puz0": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "puZ0"
+   },
+   "puz1": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "puZ1"
+   },
+   "puz2": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "puZ2"
+   },
+   "puzideal": {
+    "capi_type": "ComplexProperty",
+    "kind": "array-num",
+    "name": "puZIdeal"
+   },
+   "r0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R0",
+    "redundant": true,
+    "unit": "ohm"
+   },
+   "r1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "R1",
+    "redundant": true,
+    "unit": "ohm"
+   },
+   "scantype": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "None",
+     "Zero",
+     "Positive"
+    ],
+    "kind": "enum",
+    "name": "ScanType"
+   },
+   "sequence": {
+    "capi_type": "MappedStringEnumProperty",
+    "enum": [
+     "Negative",
+     "Zero",
+     "Positive"
+    ],
+    "kind": "enum",
+    "name": "Sequence"
+   },
+   "x0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X0",
+    "redundant": true,
+    "unit": "ohm"
+   },
+   "x0r0": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X0R0"
+   },
+   "x1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X1",
+    "redundant": true,
+    "unit": "ohm"
+   },
+   "x1r1": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X1R1"
+   },
+   "yearly": {
+    "capi_type": "DSSObjectReferenceProperty",
+    "kind": "ref",
+    "name": "Yearly",
+    "ref_class": "LoadShape"
+   },
+   "z0": {
+    "capi_type": "ComplexPartsProperty",
+    "kind": "array-num",
+    "name": "Z0",
+    "unit": "ohm"
+   },
+   "z1": {
+    "capi_type": "ComplexPartsProperty",
+    "kind": "array-num",
+    "name": "Z1",
+    "unit": "ohm"
+   },
+   "z2": {
+    "capi_type": "ComplexPartsProperty",
+    "kind": "array-num",
+    "name": "Z2",
+    "unit": "ohm"
+   }
+  },
+  "XYcurve": {
+   "csvfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "CSVFile"
+   },
+   "dblfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "DblFile"
+   },
+   "npts": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "NPts"
+   },
+   "points": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Points",
+    "redundant": true
+   },
+   "sngfile": {
+    "capi_type": "StringProperty",
+    "is_file": true,
+    "kind": "string",
+    "name": "SngFile"
+   },
+   "x": {
+    "capi_type": "DoubleProperty",
+    "kind": "float",
+    "name": "X"
+   },
+   "xarray": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "XArray"
+   },
+   "xscale": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XScale"
+   },
+   "xshift": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XShift"
+   },
+   "y": {
+    "capi_type": "DoubleProperty",
+    "kind": "float",
+    "name": "Y"
+   },
+   "yarray": {
+    "capi_type": "DoubleArrayProperty",
+    "kind": "array-num",
+    "name": "YArray"
+   },
+   "yscale": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "YScale"
+   },
+   "yshift": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "YShift"
+   }
+  },
+  "XfmrCode": {
+   "conn": {
+    "capi_type": "MappedStringEnumOnStructArrayProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "enum",
+    "name": "Conn"
+   },
+   "conns": {
+    "capi_type": "MappedStringEnumArrayOnStructArrayProperty",
+    "enum": [
+     "wye",
+     "delta",
+     "y",
+     "ln",
+     "ll"
+    ],
+    "kind": "array-str",
+    "name": "Conns",
+    "redundant": true
+   },
+   "emerghkva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "EmergHkVA",
+    "unit": "kVA"
+   },
+   "flrise": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "FLRise",
+    "unit": "°C"
+   },
+   "hsrise": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "HSRise",
+    "unit": "°C"
+   },
+   "kv": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "kV",
+    "unit": "kV"
+   },
+   "kva": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "kVA"
+   },
+   "kvas": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "kVAs",
+    "redundant": true
+   },
+   "kvs": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "kVs",
+    "redundant": true
+   },
+   "m": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "m"
+   },
+   "maxtap": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "MaxTap"
+   },
+   "mintap": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "MinTap"
+   },
+   "n": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "n"
+   },
+   "normhkva": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "NormHkVA",
+    "unit": "kVA"
+   },
+   "numtaps": {
+    "capi_type": "IntegerOnStructArrayProperty",
+    "kind": "int",
+    "name": "NumTaps"
+   },
+   "pctimag": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%IMag"
+   },
+   "pctloadloss": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%LoadLoss"
+   },
+   "pctnoloadloss": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "%NoLoadLoss"
+   },
+   "pctr": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "%R"
+   },
+   "pctrs": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "%Rs",
+    "redundant": true
+   },
+   "phases": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Phases"
+   },
+   "ppm_antifloat": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "ppm_Antifloat"
+   },
+   "ratings": {
+    "capi_type": "DoubleDArrayProperty",
+    "kind": "array-num",
+    "name": "Ratings"
+   },
+   "rdcohms": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "RDCOhms"
+   },
+   "rneut": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "RNeut",
+    "unit": "ohm"
+   },
+   "seasons": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Seasons"
+   },
+   "tap": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "Tap"
+   },
+   "taps": {
+    "capi_type": "DoubleArrayOnStructArrayProperty",
+    "kind": "array-num",
+    "name": "Taps",
+    "redundant": true
+   },
+   "thermal": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "Thermal",
+    "unit": "h"
+   },
+   "wdg": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Wdg"
+   },
+   "windings": {
+    "capi_type": "IntegerProperty",
+    "kind": "int",
+    "name": "Windings"
+   },
+   "x12": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X12"
+   },
+   "x13": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X13"
+   },
+   "x23": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "X23"
+   },
+   "xhl": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XHL",
+    "redundant": true
+   },
+   "xht": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XHT",
+    "redundant": true
+   },
+   "xlt": {
+    "capi_type": "DoubleProperty",
+    "implicit": true,
+    "kind": "float",
+    "name": "XLT",
+    "redundant": true
+   },
+   "xneut": {
+    "capi_type": "DoubleOnStructArrayProperty",
+    "kind": "float",
+    "name": "XNeut",
+    "unit": "ohm"
+   },
+   "xscarray": {
+    "capi_type": "DoubleVArrayProperty",
+    "kind": "array-num",
+    "name": "XSCArray"
+   }
+  }
+ },
+ "source": "DSS C-API (DSS-Extensions) Pascal sources, OpenDSS 9.8 base; hints only"
+}

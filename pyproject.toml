@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dssdraw"
+version = "0.1.0.dev0"
+description = "Graphical editor and visualizer for OpenDSS, with the official EPRI engine as the single source of truth"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "PyQt6>=6.6",
+    "py-dss-interface>=2.3",   # used only to locate the bundled official OpenDSSDirect.dll
+    "networkx>=3.0",
+    "pyproj>=3.6",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4", "pytest-timeout>=2", "hypothesis>=6"]
+
+[project.scripts]
+dssdraw = "dssdraw.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dssdraw = ["schema/curated/*.toml", "schema/*.json", "i18n/*.qm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra -p no:cacheprovider --basetemp=.pytest-tmp"
+timeout = 300
+markers = [
+    "compat: compatibility tests against the official OpenDSS engine (slower)",
+    "perf: performance budget tests",
+]

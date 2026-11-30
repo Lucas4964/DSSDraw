@@ -1,0 +1,48 @@
+# Curated property facts (L2): only what neither the engine nor the DSS C-API
+# hints provide for engine 11.x.  A test fails if an entry names a class or a
+# property that the live engine does not have.
+
+# Per-winding selector: following bus/conn/kV/kVA/tap/%R apply to this winding.
+[[property]]
+class = "Transformer"
+name = "wdg"
+roles = ["winding-selector"]
+
+[[property]]
+class = "AutoTrans"
+name = "wdg"
+roles = ["winding-selector"]
+
+[[property]]
+class = "XfmrCode"
+name = "wdg"
+roles = ["winding-selector"]
+
+# References introduced after OpenDSS 9.8 (absent from the C-API hints).
+[[property]]
+class = "InvControl"
+name = "DERList"
+kind = "refs"
+ref_classes = ["PVSystem", "Storage"]
+
+# Properties that copy another object's data at assignment time (changing the
+# referenced object later does not reach objects already defined with it).
+[[property]]
+class = "Line"
+name = "linecode"
+roles = ["copy-at-assignment"]
+
+[[property]]
+class = "Line"
+name = "geometry"
+roles = ["copy-at-assignment"]
+
+[[property]]
+class = "Line"
+name = "spacing"
+roles = ["copy-at-assignment"]
+
+[[property]]
+class = "Transformer"
+name = "XfmrCode"
+roles = ["copy-at-assignment"]

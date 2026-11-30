@@ -39,3 +39,8 @@ def insert_before() -> dict[str, tuple[set[str], set[str]]]:
     """class (lower) -> (props that must precede, props they must precede) (lower case)."""
     return {e["class"].lower(): ({p.lower() for p in e["props"]}, {b.lower() for b in e["before"]})
             for e in load("properties").get("insert_before", [])}
+
+
+def copied_at_assignment() -> set[str]:
+    """Classes (lower case) whose objects are copied by the objects referencing them."""
+    return {c.lower() for c in load("properties").get("copied_at_assignment", [])}

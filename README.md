@@ -20,7 +20,8 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | **M5 Editing UI** | Done |
 | **M6 Graphical editing** | Done |
 | **M7 Studies and results** | Done |
-| M8 Incremental fast path | Next |
+| **M8 Incremental fast path** | Done |
+| M9 Scale and distribution | Next |
 
 - **M0 (engine base)**
   - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
@@ -64,6 +65,10 @@ The app opens the master, draws the circuit, and inspects every engine property 
   - **Results:** tables and charts for buses (VUF derived), elements (P, Q, losses, loading, I2/I1 derived), meters, monitors (time series), voltage profile and fault currents.
   - **Diagram overlays:** voltage, loading, power flow (thickness and arrows), losses and unbalance.
   - **Verified against official OpenDSS:** for edited IEEE 13/34/123 projects, the exported voltages from dssdraw's study engine are byte-identical to the official `OpenDSScmd.exe` run on the saved files.
+
+- **M8 (incremental path)**
+  - **Qualification:** `tools/qualify_fastpath.py` compares, per engine binary, the full engine state of "edit in place + rebuild" against "engine Edit at the end". In engine 11.0.0.1, 145 (class, property) pairs qualify; Load kW/kvar/pf, Line length/impedances and classes copied at assignment always rebuild.
+  - **Result:** qualified edits apply as an engine Edit, with undo and redo. On the 8500-node feeder a median edit takes 21 ms, against about 2 s for a rebuild. Equivalence is checked after every random edit.
 
 ## Tests
 ```

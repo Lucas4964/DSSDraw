@@ -30,10 +30,12 @@ class Document:
         """Build from a replay report; ``overlay`` holds unsaved file contents."""
         import os
 
-        ov = {os.path.normcase(os.path.abspath(k)): v for k, v in (overlay or {}).items()}
+        from ..engine.replay import path_key
+
+        ov = {path_key(k): v for k, v in (overlay or {}).items()}
         files = []
         for info in report.files:
-            data = ov.get(os.path.normcase(info.path))
+            data = ov.get(path_key(info.path))
             sf = SourceFile.from_bytes(info.path, data) if data is not None else SourceFile.read(info.path)
             if sf.sha256 != info.sha256:
                 raise StaleDocument(f"{info.path} changed on disk during loading")

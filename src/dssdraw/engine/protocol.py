@@ -86,6 +86,12 @@ class ReplayReport:
         return [s for s in self.statements if s.error]
 
 
+# Options that report where the engine's "cursor" is (active class, object and
+# circuit element), not data of the circuit.  Model comparisons ignore them:
+# an incremental "Edit X" leaves X active, a replay leaves the last object active.
+ACTIVE_POINTER_OPTIONS = frozenset({"element", "object", "class"})
+
+
 @dataclass
 class StateDump:
     """Complete, comparable snapshot of the engine's defined state."""
@@ -98,7 +104,9 @@ class StateDump:
     options: dict[str, str]                       # Set option -> value
     read_faults: list[str] = field(default_factory=list)  # reads that faulted in the DLL
 
-    def diff(self, other: "StateDump", limit: int = 50) -> list[str]:
+    def diff(self, other: "StateDump", limit: int = 50, ignore_options: frozenset[str] = frozenset()) -> list[str]:
+        """Differences; ``ignore_options`` (lower case) skips session-state options
+        such as the active element (see :data:`ACTIVE_POINTER_OPTIONS`)."""
         out: list[str] = []
 
         def add(msg: str) -> bool:
@@ -125,6 +133,8 @@ class StateDump:
             ("option", self.options, other.options),
         ):
             for k in sorted(set(a) | set(b)):
+                if title == "option" and k.lower() in ignore_options:
+                    continue
                 if a.get(k) != b.get(k):
                     if add(f"{title} {k}: {a.get(k)!r} != {b.get(k)!r}"):
                         return out

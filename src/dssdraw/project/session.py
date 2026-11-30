@@ -27,7 +27,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..engine import EngineProcess, Profile
+from ..engine.protocol import ACTIVE_POINTER_OPTIONS
 from ..engine.pool import EnginePool
+from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import Schema
 from .document import Document
@@ -35,7 +37,8 @@ from .edits import AppliedEdit, apply_edits, norm, replay_applied, undo_applied
 from .planner import EditPlanner, PlanError, RawText, SetProperty
 from .provenance import ProvenanceIndex, build_provenance
 from .sidecar import Sidecar, sidecar_path
-from .writers import PropertyWriters, build_writers
+from ..dsl.writer import format_value
+from .writers import TOKEN, PropertyWriters, build_writers
 
 
 @dataclass
@@ -45,6 +48,7 @@ class Transaction:
     intents: tuple = ()
     layout_before: dict = field(default_factory=dict)     # bus -> (x, y) | None (absent)
     layout_after: dict = field(default_factory=dict)
+    incremental: tuple | None = None   # (Class, name, prop, old value, new value) when applied as an Edit
 
 
 @dataclass
@@ -54,6 +58,7 @@ class TxResult:
     notes: list[str] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
     rolled_back: bool = False
+    incremental: bool = False          # applied with an engine Edit (no rebuild, topology unchanged)
 
 
 @dataclass
@@ -63,6 +68,19 @@ class _Built:
     prov: ProvenanceIndex
     writers: PropertyWriters
     objects: dict[str, list[str]]
+
+
+def load_fastpath(dll_sha256: str) -> set[tuple[str, str]]:
+    """(class, property) pairs qualified for the incremental path on this engine binary."""
+    import json
+    from importlib import resources
+
+    try:
+        data = json.loads(resources.files("dssdraw.schema").joinpath("fastpath.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    entry = data.get(dll_sha256) or {}
+    return {(c.lower(), p.lower()) for c, p in entry.get("qualified", [])}
 
 
 def _sha(data: bytes) -> str:
@@ -106,6 +124,8 @@ class ProjectSession:
         self.redo_stack: list[Transaction] = []
         self.revision = 0
         self.built: _Built | None = None
+        self.fastpath = load_fastpath(schema.dll_sha256)
+        self.incremental_enabled = True
         self.sidecar_file = sidecar_path(self.master)
         self.sidecar = Sidecar.load(self.sidecar_file)
         self._sidecar_saved = self.sidecar.to_json() if self.sidecar_file.is_file() else Sidecar().to_json()
@@ -208,6 +228,9 @@ class ProjectSession:
             self._push(Transaction(label, [], (), layout_before, layout), merge)
             return TxResult(True, label)
         planner = self.planner()
+        inc = self._incremental_candidate(intents) if self.incremental_enabled and not layout else None
+        if inc is not None:
+            return self._apply_incremental(planner, intents[0], inc, label, merge)
         edits, notes = [], []
         for it in intents:
             plan = planner.plan(it)               # PlanError propagates: nothing changed
@@ -236,6 +259,95 @@ class ProjectSession:
         diagnostics = self._verify_intents(intents)
         self._push(Transaction(label, applied, tuple(intents), layout_before, layout), merge)
         return TxResult(True, label, notes, diagnostics)
+
+    # ----------------------------------------------------- incremental path
+    def _incremental_candidate(self, intents) -> tuple | None:
+        """(Class, name, prop, writer) if the edit qualifies for an engine Edit (plan section 3)."""
+        if len(intents) != 1 or not isinstance(intents[0], SetProperty):
+            return None
+        it = intents[0]
+        ci = self.schema.cls(it.cls)
+        p = ci.resolve(it.prop) if ci else None
+        if p is None or (ci.name.lower(), p.name.lower()) not in self.fastpath or it.winding is not None:
+            return None
+        if ci.name.lower() in curated.copied_at_assignment():
+            return None                                   # other objects copied its data at definition
+        b = self.built
+        if b.doc.report.aborted:
+            return None
+        obj = f"{ci.name}.{it.name}".lower()
+        stmts = b.prov.by_object.get(obj, [])
+        if not stmts:
+            return None                                   # engine default object: needs an Edit line
+        last = b.writers.last(obj, p.name, 0)
+        if last is not None:
+            if last.kind != TOKEN or b.prov.resolutions[last.stmt].opaque:
+                return None                               # Like=/BatchEdit/command writer: override line
+            anchor = last.stmt
+        else:
+            anchor = max(stmts)                           # the value is appended to the last statement
+            if b.prov.resolutions[anchor].opaque:
+                return None
+        if max(stmts) > anchor:
+            return None                                   # a later statement touches the object
+        for i in b.prov.batches:
+            cls, _pattern = b.prov.resolutions[i].batch
+            if i > anchor and cls.lower() == ci.name.lower():
+                return None                               # a later BatchEdit on the class
+        if any(o.split(".", 1)[0] == ci.name.lower() and any(src == it.name.lower() for _s, _t, src in lk)
+               for o, lk in b.writers.likes.items()):
+            return None                                   # copied by Like= somewhere
+        return ci.name, it.name, p.name, last
+
+    def _apply_incremental(self, planner, it, inc, label, merge) -> TxResult:
+        cls, name, prop, last = inc
+        plan = planner.plan(it)
+        if len(plan.edits) != 1 or b"\n" in plan.edits[0].new:
+            return self._rebuild_apply([it], label, merge)
+        # A property that was not written before has no value to Edit back to
+        # ("never set" is not a value): undoing it rebuilds (old_value None).
+        old_value = self.doc.tokens(self.doc.statements[last.stmt])[last.tok].value if last is not None else None
+        applied = apply_edits(self.buffers, plan.edits)
+        r = self.engine.call("command", f"Edit {cls}.{name} {prop}={format_value(it.value)}")
+        if r.error_code:
+            undo_applied(self.buffers, applied)
+            self._swap(self._build())                     # the failed Edit may have half-applied
+            return TxResult(False, label, plan.notes, ["rolled back: the engine rejected the edit",
+                                                       r.error_text.strip().splitlines()[0][:160]],
+                            rolled_back=True)
+        self._refresh_documents()
+        self._push(Transaction(label, applied, (it,), incremental=(cls, name, prop, old_value, it.value)), merge)
+        return TxResult(True, label, plan.notes + ["applied incrementally (engine Edit)"],
+                        self._verify_intents([it]), incremental=True)
+
+    def _rebuild_apply(self, intents, label, merge) -> TxResult:
+        enabled, self.incremental_enabled = self.incremental_enabled, False
+        try:
+            return self.apply(intents, label, merge=merge)
+        finally:
+            self.incremental_enabled = enabled
+
+    def _refresh_documents(self) -> None:
+        """Token-level edits keep every statement in place: only file bytes change."""
+        from dataclasses import replace
+
+        from ..dsl.cst import SourceFile
+
+        doc = self.built.doc
+        for i, sf in enumerate(doc.files):
+            data = self.buffers[norm(str(sf.path))]
+            if data != sf.data:
+                new = SourceFile.from_bytes(sf.path, data)
+                doc.files[i] = new
+                doc.report.files[i] = replace(doc.report.files[i], sha256=new.sha256, size=len(data))
+
+    def _engine_edit(self, tx: "Transaction", value: str) -> None:
+        cls, name, prop = tx.incremental[:3]
+        r = self.engine.call("command", f"Edit {cls}.{name} {prop}={format_value(value)}")
+        if r.error_code:                                  # should not happen; stay consistent anyway
+            self._swap(self._build())
+        else:
+            self._refresh_documents()
 
     def _push(self, tx: Transaction, merge: bool) -> None:
         if merge and self.undo_stack:
@@ -270,7 +382,9 @@ class ProjectSession:
             return False
         tx = self.undo_stack.pop()
         undo_applied(self.buffers, tx.applied)
-        if tx.applied:
+        if tx.incremental is not None and tx.incremental[3] is not None:
+            self._engine_edit(tx, tx.incremental[3])
+        elif tx.applied:
             self._swap(self._build())
         self._set_layout(tx.layout_before)
         self.redo_stack.append(tx)
@@ -282,7 +396,9 @@ class ProjectSession:
             return False
         tx = self.redo_stack.pop()
         replay_applied(self.buffers, tx.applied)
-        if tx.applied:
+        if tx.incremental is not None:
+            self._engine_edit(tx, tx.incremental[4])
+        elif tx.applied:
             self._swap(self._build())
         self._set_layout(tx.layout_after)
         self.undo_stack.append(tx)
@@ -328,7 +444,8 @@ class ProjectSession:
         verify = self.pool.acquire("verify")
         try:
             verify.call("replay", str(self.master), self.profile, self.guard, self.overlay())
-            return self.engine.call("state_dump").diff(verify.call("state_dump"))
+            return self.engine.call("state_dump").diff(verify.call("state_dump"),
+                                                        ignore_options=ACTIVE_POINTER_OPTIONS)
         finally:
             verify.close()
 

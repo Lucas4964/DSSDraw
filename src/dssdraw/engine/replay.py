@@ -50,6 +50,14 @@ _SKIP_BY_PROFILE = {
 }
 
 
+def path_key(path: str) -> str:
+    """Canonical key of a file path: absolute, 8.3 short names expanded, case-folded.
+
+    The same file can be reached as C:\\Users\\LUCASM~1\\... or C:\\Users\\Lucas Maximus\\...;
+    overlays (unsaved documents) must match it either way."""
+    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+
+
 class _Abort(Exception):
     pass
 
@@ -114,7 +122,7 @@ class Replayer:
         t0 = time.perf_counter()
         report = ReplayReport(master=os.path.abspath(master), profile=profile)
         self._skip = _SKIP_BY_PROFILE[profile]
-        self._overlay = {os.path.normcase(os.path.abspath(k)): v for k, v in (overlay or {}).items()}
+        self._overlay = {path_key(k): v for k, v in (overlay or {}).items()}
         try:
             self._include(report, master, is_compile, parent=-1, parent_line=0, depth=0)
         except _Abort:
@@ -129,7 +137,7 @@ class Replayer:
         return report
 
     def _read(self, path: str) -> bytes:
-        data = self._overlay.get(os.path.normcase(path))
+        data = self._overlay.get(path_key(path)) if self._overlay else None
         if data is not None:
             return data
         with open(path, "rb") as f:

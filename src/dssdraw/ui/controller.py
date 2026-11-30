@@ -158,11 +158,18 @@ class ProjectController(QObject):
         return self._run(self.study_exec, self.tr("Starting OpenDSS engine"), job, ok)
 
     # ------------------------------------------------------- project state
-    def _snapshot(self, s: ProjectSession) -> LoadedProject:
-        """Runs on the session thread: everything the UI needs after a change."""
-        topo = s.engine.call("topology")
-        return LoadedProject(s.master, s.doc, s.prov, CircuitModel.from_topology(topo), s.objects, s, s.revision,
-                             dict(s.layout))
+    def _snapshot(self, s: ProjectSession, reuse_model: bool = False) -> LoadedProject:
+        """Runs on the session thread: everything the UI needs after a change.
+
+        ``reuse_model``: an incremental edit cannot change the topology (bus and
+        structural properties never take that path), so the circuit model of the
+        previous snapshot is reused instead of querying the engine again."""
+        prev = self.project
+        if reuse_model and prev is not None and prev.session is s:
+            model = prev.model
+        else:
+            model = CircuitModel.from_topology(s.engine.call("topology"))
+        return LoadedProject(s.master, s.doc, s.prov, model, s.objects, s, s.revision, dict(s.layout))
 
     def open(self, master: str | Path) -> Future:
         master = Path(master).resolve()
@@ -224,7 +231,7 @@ class ProjectController(QObject):
 
         def job():
             r = s.apply(intents, label, layout=layout, merge=merge)
-            return r, (self._snapshot(s) if r.ok else None)
+            return r, (self._snapshot(s, reuse_model=r.incremental) if r.ok else None)
 
         return self._run(self.session_exec, label or self.tr("Editing"), job, self._after_tx)
 

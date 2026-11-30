@@ -99,6 +99,16 @@ class CircuitScene(QGraphicsScene):
     def overlay_loading(self, bands_branch: np.ndarray) -> None:
         self.net.set_overlay([LOAD_COLORS[int(b)] for b in bands_branch.tolist()], None)
 
+    def overlay_flow(self, p_branch: np.ndarray) -> None:
+        """Thickness ~ |P|, arrows in the direction of active power at terminal 1."""
+        colors = [QColor("#3d5a80") if np.isfinite(p) else QColor("#c9c9c9") for p in p_branch.tolist()]
+        arrows = np.sign(np.nan_to_num(p_branch)).astype(np.int8)
+        self.net.set_overlay(colors, None, mapping.flow_widths(p_branch), arrows)
+
+    def overlay_bands(self, bands_branch: np.ndarray, bands_bus: np.ndarray | None = None) -> None:
+        self.net.set_overlay([LOAD_COLORS[int(b)] for b in bands_branch.tolist()],
+                             None if bands_bus is None else [LOAD_COLORS[int(b)] for b in bands_bus.tolist()])
+
     # -------------------------------------------------------------- selection
     def select_element(self, elem: int | None) -> None:
         m = self.model

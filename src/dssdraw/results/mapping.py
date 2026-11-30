@@ -68,3 +68,48 @@ def per_branch(model: CircuitModel, names: list[str], values: np.ndarray) -> np.
         if i is not None:
             by_elem[i] = v
     return by_elem[model.branch_elem] if len(model.branch_elem) else np.empty(0)
+
+
+# ----------------------------------------------------------- M7 overlays
+VUF_OK, VUF_WARN, VUF_HIGH = 0, 1, 2
+
+
+def unbalance_band(v1: np.ndarray, v2: np.ndarray, warn: float = 2.0, high: float = 3.0) -> tuple[np.ndarray, np.ndarray]:
+    """Derived metric VUF = |V2|/|V1| (%), from the engine's sequence voltages."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vuf = 100.0 * v2 / v1
+    band = np.full(vuf.shape, UNKNOWN, dtype=np.int8)
+    ok = np.isfinite(vuf)
+    band[ok] = VUF_OK
+    band[ok & (vuf > warn)] = VUF_WARN
+    band[ok & (vuf > high)] = VUF_HIGH
+    return vuf, band
+
+
+def per_bus(model: CircuitModel, names: list[str], values: np.ndarray) -> np.ndarray:
+    out = np.full(model.n_buses, np.nan)
+    for n, v in zip(names, values.tolist()):
+        j = model.bus_index.get(n.lower())
+        if j is not None:
+            out[j] = v
+    return out
+
+
+def flow_widths(p_branch: np.ndarray, max_px: float = 7.0, min_px: float = 0.8) -> np.ndarray:
+    """Line thickness proportional to |P| (as the official circuit plot)."""
+    a = np.abs(np.nan_to_num(p_branch))
+    top = a.max() if len(a) and a.max() > 0 else 1.0
+    return min_px + (max_px - min_px) * a / top
+
+
+def relative_band(values: np.ndarray, warn: float = 0.5, high: float = 0.8) -> np.ndarray:
+    """Bands relative to the maximum (e.g. losses): <warn ok, <high warn, else high."""
+    a = np.abs(values)
+    top = np.nanmax(a) if len(a) and np.isfinite(a).any() and np.nanmax(a) > 0 else 1.0
+    r = a / top
+    out = np.full(a.shape, UNKNOWN, dtype=np.int8)
+    ok = np.isfinite(r)
+    out[ok] = LOAD_OK
+    out[ok & (r >= warn)] = LOAD_WARN
+    out[ok & (r >= high)] = LOAD_OVER
+    return out

@@ -101,3 +101,106 @@ def class_names(dll: DirectDLL) -> dict[str, list[str]]:
         if dll.I("ActiveClass", 2):                    # NumElements
             out[cls] = dll.V("ActiveClass", 0)
     return out
+
+
+# ------------------------------------------------------------------ M7 studies
+def element_results(dll: DirectDLL, prefixes: tuple[str, ...]) -> dict:
+    """Per PD element: terminal-1 P/Q (kW, kvar), losses (kW, kvar), max |I| (A),
+    NormAmps, sequence currents |I0|,|I1|,|I2| at terminal 1 (engine values)."""
+    d = dll
+    low = tuple(p.lower() for p in prefixes)
+    names, rows = [], []
+    for full in d.V("Circuit", 6):
+        if not full.lower().startswith(low):
+            continue
+        d.S("Circuit", 3, full)
+        if not d.I("CktElement", 12):
+            continue
+        ncond = d.I("CktElement", 1)
+        nph = d.I("CktElement", 2)
+        pw = d.V("CktElement", 4)
+        ls = d.V("CktElement", 5)                       # losses W, var
+        cm = d.V("CktElement", 18)
+        sq = d.V("CktElement", 8)                       # seq currents |I0| |I1| |I2| per terminal
+        names.append(full)
+        rows.append((float(np.sum(pw[0:2 * ncond:2])) if len(pw) else 0.0,
+                     float(np.sum(pw[1:2 * ncond:2])) if len(pw) else 0.0,
+                     float(ls[0]) / 1000.0 if len(ls) else 0.0, float(ls[1]) / 1000.0 if len(ls) > 1 else 0.0,
+                     float(np.max(cm[0:2 * nph:2])) if len(cm) and nph else 0.0, d.F("CktElement", 0),
+                     *(float(x) for x in (list(sq[:3]) + [np.nan] * 3)[:3])))
+    arr = np.array(rows, dtype=float).reshape(-1, 9)
+    return {"names": names, "p1": arr[:, 0], "q1": arr[:, 1], "loss_kw": arr[:, 2], "loss_kvar": arr[:, 3],
+            "imax": arr[:, 4], "normamps": arr[:, 5], "i0": arr[:, 6], "i1": arr[:, 7], "i2": arr[:, 8]}
+
+
+def bus_sequence(dll: DirectDLL) -> dict:
+    """|V0|, |V1|, |V2| per bus (engine SeqVoltages; NaN for buses with < 3 phases)."""
+    d = dll
+    names = d.V("Circuit", 7)
+    out = np.full((len(names), 3), np.nan)
+    for i, b in enumerate(names):
+        d.S("Circuit", 4, b)
+        if d.I("Bus", 0) >= 3:
+            sv = d.V("Bus", 1)
+            if len(sv) >= 3:
+                out[i] = sv[:3]
+    return {"names": names, "v0": out[:, 0], "v1": out[:, 1], "v2": out[:, 2]}
+
+
+def fault_currents(dll: DirectDLL) -> dict:
+    """Short-circuit current magnitudes per bus node (after a faultstudy solve)."""
+    d = dll
+    names, isc = [], []
+    for b in d.V("Circuit", 7):
+        d.S("Circuit", 4, b)
+        c = d.V("Bus", 4)                               # complex pairs
+        mags = np.hypot(c[0::2], c[1::2]) if len(c) else np.empty(0)
+        names.append(b)
+        isc.append([float(x) for x in mags])
+    return {"names": names, "isc": isc}
+
+
+def meters(dll: DirectDLL) -> dict:
+    d = dll
+    out = {"register_names": [], "meters": {}}
+    if not d.I("Meters", 14):                           # Count
+        return out
+    i = d.I("Meters", 0)                                # First
+    while i:
+        name = d.S("Meters", 0)
+        if not out["register_names"]:
+            out["register_names"] = d.V("Meters", 1)
+        out["meters"][name] = d.V("Meters", 2)
+        i = d.I("Meters", 1)
+    return out
+
+
+def monitors(dll: DirectDLL) -> dict:
+    """Every monitor: header, hours and channel arrays."""
+    d = dll
+    out = {}
+    if not d.I("Monitors", 12):                         # Count
+        return out
+    i = d.I("Monitors", 0)
+    while i:
+        name = d.S("Monitors", 1)
+        n = d.I("Monitors", 17)                         # NumChannels
+        header = d.V("Monitors", 2)
+        hours = d.V("Monitors", 3)
+        chans = [d.V("Monitors", 5, int_args=[k]) for k in range(1, n + 1)]
+        out[name] = {"header": header, "hours": hours, "channels": chans,
+                     "element": d.S("Monitors", 3), "samples": d.I("Monitors", 9)}
+        i = d.I("Monitors", 1)
+    return out
+
+
+def profile(dll: DirectDLL) -> dict:
+    """Voltage profile per phase: node distances from the meter and pu voltages."""
+    d = dll
+    out = {}
+    for ph in (1, 2, 3):
+        dist = d.V("Circuit", 16, int_args=[ph])        # AllNodeDistancesByPhase
+        vpu = d.V("Circuit", 15, int_args=[ph])         # AllNodeVmagPUByPhase
+        names = d.V("Circuit", 17, int_args=[ph])       # AllNodeNamesByPhase
+        out[ph] = {"dist": dist, "vpu": vpu, "names": names}
+    return out

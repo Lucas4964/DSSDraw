@@ -21,7 +21,7 @@ from .state import collect_state
 RPC_METHODS = frozenset({
     "info", "command", "commands", "replay", "compile_native", "state_dump",
     "tokenize", "executive_catalog", "ping", "getcwd", "debug_block", "active_info", "probe_class",
-    "topology", "object_properties", "solution_results", "class_names",
+    "topology", "object_properties", "solution_results", "class_names", "study_results",
 })
 
 
@@ -93,6 +93,30 @@ class EngineSession:
         from .queries import object_properties
 
         return object_properties(self.dll, cls, name)
+
+    def study_results(self, what: tuple[str, ...], pd_prefixes: tuple[str, ...] = ()) -> dict:
+        """Batched result tables (one RPC): 'elements', 'sequence', 'faults', 'meters',
+        'monitors', 'profile'."""
+        from . import queries as q
+
+        out = {}
+        for w in what:
+            try:
+                if w == "elements":
+                    out[w] = q.element_results(self.dll, pd_prefixes)
+                elif w == "sequence":
+                    out[w] = q.bus_sequence(self.dll)
+                elif w == "faults":
+                    out[w] = q.fault_currents(self.dll)
+                elif w == "meters":
+                    out[w] = q.meters(self.dll)
+                elif w == "monitors":
+                    out[w] = q.monitors(self.dll)
+                elif w == "profile":
+                    out[w] = q.profile(self.dll)
+            except OSError as e:                # a read the engine cannot serve in this state
+                out[w] = {"error": str(e)}
+        return out
 
     def class_names(self) -> dict[str, list[str]]:
         from .queries import class_names

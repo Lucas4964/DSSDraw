@@ -81,6 +81,8 @@ class ProjectController(QObject):
     tx_done = pyqtSignal(object)             # TxResult of every transaction attempt
     dirty_changed = pyqtSignal(bool)
     solved = pyqtSignal(object)
+    study_started = pyqtSignal(str)
+    study_finished = pyqtSignal(bool)
     message = pyqtSignal(str, str)           # level ('info'|'warning'|'error'|'debug'), text
     busy = pyqtSignal(bool, str)
 
@@ -95,6 +97,7 @@ class ProjectController(QObject):
         self.study: EngineProcess | None = None
         self.study_revision = -1
         self.results: dict | None = None
+        self.study_running = False
         self._catalog: CommandCatalog | None = None
 
     # ------------------------------------------------------------ helpers
@@ -391,6 +394,58 @@ class ProjectController(QObject):
             self.solved.emit(res)
 
         return self._run(self.study_exec, self.tr("Solving"), job, ok)
+
+    def run_study(self, spec) -> Future | None:
+        """Run a native study on a *fresh* Study engine (current document revision)."""
+        if self.project is None:
+            return None
+        self.study_running = True
+        self.study_started.emit(spec.label)
+
+        def job() -> dict:
+            overlay, rev = self._overlay_and_revision()
+            self.study_revision = -1                    # force a rebuild: studies start clean
+            st = self._ensure_study(overlay, rev)
+            errors = []
+            for cmd in spec.commands():
+                r = st.call("command", cmd)
+                if r.error_code:
+                    errors.append(f"{cmd}: {r.error_text.strip().splitlines()[0][:200]}")
+            what = ("elements", "sequence", "meters", "monitors", "profile")
+            if spec.mode.lower() == "faultstudy":
+                what += ("faults",)
+            res = st.call("solution_results", self.pd_prefixes())
+            res.update(st.call("study_results", what, self.pd_prefixes()))
+            res["revision"], res["study"], res["errors"] = rev, spec, errors
+            res["solve_error"] = (0, "")
+            return res
+
+        def ok(res: dict) -> None:
+            self.study_running = False
+            self.results = res
+            for e in res["errors"]:
+                self.message.emit("warning", f"Study: {e}")
+            self.message.emit("info" if res["converged"] else "warning",
+                              f"Study {res['study'].label}: {'converged' if res['converged'] else 'did NOT converge'}"
+                              f" ({res['mode']}, {res['iterations']} iterations)")
+            self.solved.emit(res)
+            self.study_finished.emit(True)
+
+        fut = self._run(self.study_exec, self.tr("Study: %s") % spec.label, job, ok)
+
+        def failed(f: Future) -> None:
+            if f.exception() is not None:
+                self.study_running = False
+                self.study_finished.emit(False)
+
+        self.bridge.watch(fut, failed)
+        return fut
+
+    def cancel_study(self) -> None:
+        """Kill the Study engine: the running native call stops immediately."""
+        if self.study is not None and getattr(self, "study_running", False):
+            self.study.kill()
+            self.message.emit("warning", self.tr("Study cancelled (engine stopped); it will be rebuilt."))
 
     # -------------------------------------------------------------- console
     def console_category(self, line: str) -> str:

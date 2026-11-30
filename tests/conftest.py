@@ -30,6 +30,19 @@ CORPUS: dict[str, str] = {
 }
 
 
+# Small daily study circuit (LoadShape, Monitor, EnergyMeter) shared by study tests.
+DAILY = b"""clear
+new circuit.d basekv=12.47 phases=3
+new loadshape.day npts=24 interval=1 mult=[0.3 0.3 0.3 0.3 0.35 0.4 0.5 0.6 0.7 0.8 0.85 0.9 0.9 0.85 0.85 0.9 1 1 0.95 0.9 0.8 0.6 0.45 0.35]
+new line.l1 bus1=sourcebus bus2=b2 length=2 units=km
+new load.l bus1=b2 kv=12.47 kw=3000 pf=0.95 daily=day
+new monitor.m1 element=line.l1 terminal=1 mode=1
+new energymeter.em element=line.l1 terminal=1
+set voltagebases=[12.47]
+calcv
+"""
+
+
 def corpus_available() -> bool:
     return DISTRIB.is_dir()
 

@@ -51,6 +51,8 @@ class NetworkItem(QGraphicsItem):
         self.width = np.empty(0)
         self.base_color: list[QColor] = []
         self.overlay: list[QColor] | None = None
+        self.overlay_width = None
+        self.arrows = None
         self.bus_x = self.bus_y = np.empty(0)
         self.bus_color: list[QColor] | None = None
         self.shunt_x = self.shunt_y = np.empty(0)
@@ -59,6 +61,10 @@ class NetworkItem(QGraphicsItem):
     # ------------------------------------------------------------ data
     def set_geometry(self, x1, y1, x2, y2, style, width, base_color, bus_x, bus_y, shunt_x, shunt_y, shunt_kind):
         self.prepareGeometryChange()
+        if len(x1) != len(self.x1) or len(bus_x) != len(self.bus_x):
+            # a different circuit: overlays of the previous one no longer apply
+            self.overlay = self.overlay_width = self.arrows = None
+            self.bus_color = None
         self.x1, self.y1, self.x2, self.y2 = (np.asarray(a, float) for a in (x1, y1, x2, y2))
         self.style, self.width, self.base_color = np.asarray(style), np.asarray(width), list(base_color)
         self.bus_x, self.bus_y = np.asarray(bus_x, float), np.asarray(bus_y, float)
@@ -75,9 +81,14 @@ class NetworkItem(QGraphicsItem):
         self._rect = QRectF(cx - w / 2 - m, cy - h / 2 - m, w + 2 * m, h + 2 * m)
         self._rebuild()
 
-    def set_overlay(self, branch_colors: list[QColor] | None, bus_colors: list[QColor] | None = None):
+    def set_overlay(self, branch_colors: list[QColor] | None, bus_colors: list[QColor] | None = None,
+                    widths: np.ndarray | None = None, arrows: np.ndarray | None = None):
+        """``widths``: per-branch pixel widths (flow); ``arrows``: per-branch +1/-1/0
+        (direction of active power at terminal 1)."""
         self.overlay = branch_colors
         self.bus_color = bus_colors
+        self.overlay_width = widths
+        self.arrows = arrows
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -91,7 +102,8 @@ class NetworkItem(QGraphicsItem):
         for i in range(len(self.x1)):
             st = int(self.style[i])
             col = STYLE_COLOR[st] if st in (S_DISABLED, S_OPEN) else colors[i]
-            groups.setdefault((col.rgba(), float(self.width[i]), st), []).append(i)
+            w = float(self.overlay_width[i]) if self.overlay_width is not None else float(self.width[i])
+            groups.setdefault((col.rgba(), round(w, 1), st), []).append(i)
         self._groups = []
         for (rgba, width, st), idx in groups.items():
             pen = QPen(QColor.fromRgba(rgba), width + (1.0 if st == S_XFMR else 0.0))
@@ -130,6 +142,8 @@ class NetworkItem(QGraphicsItem):
                         painter.drawLines([lines[k] for k in sel.tolist()])
         lod = option.levelOfDetailFromTransform(painter.worldTransform())
         px = 1.0 / max(lod, 1e-12)                   # scene units per pixel
+        if self.arrows is not None and self._groups:
+            self._paint_arrows(painter, vis, px)
         if not len(self.bus_x):
             return
         vis = np.flatnonzero((self.bus_x >= r.left()) & (self.bus_x <= r.right()) &
@@ -146,6 +160,26 @@ class NetworkItem(QGraphicsItem):
             painter.setBrush(QBrush(QColor.fromRgba(rgba)))
             painter.drawRects(rects)
         self._paint_shunts(painter, r, px)
+
+    def _paint_arrows(self, painter: QPainter, vis: np.ndarray, px: float) -> None:
+        idx = np.flatnonzero(vis & (self.arrows != 0))
+        if not 0 < len(idx) <= 3000:
+            return
+        dx, dy = self.x2 - self.x1, self.y2 - self.y1
+        length = np.hypot(dx, dy)
+        s = 6.0 * px
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#1d3557")))
+        for i in idx.tolist():
+            if length[i] < 4 * s:
+                continue
+            ux, uy = dx[i] / length[i] * self.arrows[i], dy[i] / length[i] * self.arrows[i]
+            mx, my = (self.x1[i] + self.x2[i]) / 2, (self.y1[i] + self.y2[i]) / 2
+            path = QPainterPath(QPointF(mx + ux * s, my + uy * s))
+            path.lineTo(QPointF(mx - ux * s - uy * s * 0.7, my - uy * s + ux * s * 0.7))
+            path.lineTo(QPointF(mx - ux * s + uy * s * 0.7, my - uy * s - ux * s * 0.7))
+            path.closeSubpath()
+            painter.drawPath(path)
 
     def _paint_shunts(self, painter: QPainter, r: QRectF, px: float) -> None:
         if not len(self.shunt_x):

@@ -19,7 +19,8 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | **M4 Transactions / undo** | Done |
 | **M5 Editing UI** | Done |
 | **M6 Graphical editing** | Done |
-| M7 Studies and results | Next |
+| **M7 Studies and results** | Done |
+| M8 Incremental fast path | Next |
 
 - **M0 (engine base)**
   - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
@@ -57,6 +58,12 @@ The app opens the master, draws the circuit, and inspects every engine property 
     - Move buses (live preview, grid and snap), rubber-band selection, align, copy/paste (the object's own tokens with buses remapped, then repaired from engine values), split line, delete with cascade confirmation.
   - **Layout:** stored in the `<master>.dssdraw.json` sidecar, undoable and never touching the .dss files.
   - **Tests:** the IEEE 4-bus case drawn with canvas clicks and the IEEE 13 rebuilt object by object both equal the reference scripts for the engine.
+
+- **M7 (studies and results)**
+  - **Studies:** native solution modes (snapshot, daily, yearly, duty, faultstudy, harmonic, dynamic, …) run on a fresh study engine built from the current document, including unsaved edits. Cancel kills only that engine.
+  - **Results:** tables and charts for buses (VUF derived), elements (P, Q, losses, loading, I2/I1 derived), meters, monitors (time series), voltage profile and fault currents.
+  - **Diagram overlays:** voltage, loading, power flow (thickness and arrows), losses and unbalance.
+  - **Verified against official OpenDSS:** for edited IEEE 13/34/123 projects, the exported voltages from dssdraw's study engine are byte-identical to the official `OpenDSScmd.exe` run on the saved files.
 
 ## Tests
 ```

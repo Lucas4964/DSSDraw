@@ -15,11 +15,13 @@ from ..results import mapping
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from .controller import LoadedProject, ProjectController
-from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel, ResultsPanel
+from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
+from .results_panel import ResultsPanel
+from .study_dialog import StudyDialog
 from .property_panel import PropertyPanel
 from .script_editor import ScriptEditor
 
-COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING = 0, 1, 2
+COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE = range(6)
 
 
 class MainWindow(QMainWindow):
@@ -72,6 +74,8 @@ class MainWindow(QMainWindow):
         c.dirty_changed.connect(self._on_dirty)
         c.tx_done.connect(self._on_tx)
         c.solved.connect(self._on_solved)
+        c.study_started.connect(lambda _l: self.act_cancel.setEnabled(True))
+        c.study_finished.connect(lambda _ok: self.act_cancel.setEnabled(False))
         c.message.connect(self.messages.add)
         c.busy.connect(self._on_busy)
         self.canvas.picked.connect(self._on_pick)
@@ -112,22 +116,26 @@ class MainWindow(QMainWindow):
         self.act_redo = QAction(self.tr("Redo"), self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.ctl.redo)
         self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.ctl.solve)
         self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
+        self.act_study = QAction(self.tr("Study..."), self, shortcut=QKeySequence("Ctrl+F5"), triggered=self.study_dialog)
+        self.act_cancel = QAction(self.tr("Cancel study"), self, triggered=self.ctl.cancel_study)
+        self.act_cancel.setEnabled(False)
         for a in (self.act_undo, self.act_redo):
             a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             self.canvas.addAction(a)
             self.props.addAction(a)
             self.explorer.addAction(a)
         for a in (self.act_open, self.act_save, None, self.act_undo, self.act_redo, None, self.act_solve,
-                  self.act_fit):
+                  self.act_study, self.act_cancel, self.act_fit):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addWidget(QLabel(self.tr(" Color: ")))
         self.color_mode = QComboBox()
         self.color_mode.addItems([self.tr("Voltage level (kV base)"), self.tr("Voltage (results)"),
-                                  self.tr("Loading (results)")])
+                                  self.tr("Loading (results)"), self.tr("Power flow (results)"),
+                                  self.tr("Losses (results)"), self.tr("Unbalance VUF (results)")])
         self.color_mode.currentIndexChanged.connect(self._apply_coloring)
         tb.addWidget(self.color_mode)
-        for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve):
+        for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve, self.act_study):
             a.setEnabled(False)
         self._edit_toolbar()
 
@@ -410,7 +418,7 @@ class MainWindow(QMainWindow):
         self.props.set_objects(p.objects)
         self.props.clear_object()
         self.script.set_document(p.doc)
-        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo):
+        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study):
             a.setEnabled(True)
         self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
@@ -458,11 +466,26 @@ class MainWindow(QMainWindow):
         name = str(self.project.master) if self.project else self.tr("no circuit")
         self.setWindowTitle(f"dssdraw - {name}{' *' if self.dirty else ''}")
 
+    def study_dialog(self) -> None:
+        dlg = StudyDialog(self, getattr(self, "_last_spec", None))
+        if dlg.exec():
+            self._last_spec = dlg.spec()
+            self.ctl.run_study(self._last_spec)
+
     def _on_solved(self, res: dict) -> None:
         m = self.project.model
         self.vmin, self.vmax = mapping.bus_vpu(m, res["node_names"], res["node_vpu"])
         self.loading_branch = mapping.per_branch(m, res["pd_names"], res["pd_loading"])
-        self.results.show_results(res, m.bus_names, self.vmin, self.vmax)
+        self.flow_branch = mapping.per_branch(m, res["pd_names"], res["pd_p1"])
+        el = res.get("elements")
+        self.losses_branch = mapping.per_branch(m, el["names"], el["loss_kw"]) if el and "names" in el else None
+        seq = res.get("sequence")
+        self.vuf = None
+        if seq and "names" in seq:
+            v1 = mapping.per_bus(m, seq["names"], np.asarray(seq["v1"]))
+            v2 = mapping.per_bus(m, seq["names"], np.asarray(seq["v2"]))
+            self.vuf, self.vuf_band = mapping.unbalance_band(v1, v2)
+        self.results.show_results(res, m, self.vmin, self.vmax, self.vuf)
         if self.color_mode.currentIndex() == COLOR_LEVELS:
             self.color_mode.setCurrentIndex(COLOR_VOLTAGE)
         else:
@@ -476,6 +499,12 @@ class MainWindow(QMainWindow):
             self.scene.overlay_voltage(mapping.voltage_band(self.vmin, self.vmax, self.ctl.results["limits"]))
         elif mode == COLOR_LOADING and self.loading_branch is not None:
             self.scene.overlay_loading(mapping.loading_band(self.loading_branch))
+        elif mode == COLOR_FLOW and getattr(self, "flow_branch", None) is not None and self.vmin is not None:
+            self.scene.overlay_flow(self.flow_branch)
+        elif mode == COLOR_LOSSES and getattr(self, "losses_branch", None) is not None and self.vmin is not None:
+            self.scene.overlay_bands(mapping.relative_band(self.losses_branch))
+        elif mode == COLOR_UNBALANCE and getattr(self, "vuf", None) is not None and self.vmin is not None:
+            self.scene.overlay_bands(mapping.branch_from_bus2(self.project.model, self.vuf_band), self.vuf_band)
         else:
             self.scene.clear_overlay()
 

@@ -154,6 +154,7 @@ class MainWindow(QMainWindow):
         self.act_paste = QAction(self.tr("Paste"), self, shortcut=QKeySequence.StandardKey.Paste,
                                  triggered=self.paste)
         self.act_split = QAction(self.tr("Split line"), self, triggered=self.split_selected)
+        self.act_export = QAction(self.tr("Export (OpenDSS Save Circuit)..."), self, triggered=self.export_dialog)
         self.act_align_h = QAction(self.tr("Align H"), self, triggered=lambda: self.align("h"))
         self.act_align_v = QAction(self.tr("Align V"), self, triggered=lambda: self.align("v"))
         self.act_grid = QAction(self.tr("Grid"), self, checkable=True,
@@ -164,7 +165,7 @@ class MainWindow(QMainWindow):
             a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             self.canvas.addAction(a)
             self.explorer.addAction(a)
-        for a in (self.act_new, None, self.act_delete, self.act_copy, self.act_paste, self.act_split, None,
+        for a in (self.act_new, self.act_export, None, self.act_delete, self.act_copy, self.act_paste, self.act_split, None,
                   self.act_align_h, self.act_align_v, self.act_grid, self.act_snap):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
@@ -364,6 +365,11 @@ class MainWindow(QMainWindow):
             return ops.split_line(name, nb), {nb: self._scene_to_display(*mid)}, ("Line", name)
 
         self.ctl.edit(self.tr("Split %s") % name, build, on_done=lambda info: self._after_create(*info))
+
+    def export_dialog(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, self.tr("Export folder (OpenDSS Save Circuit)"))
+        if d:
+            self.ctl.export_native(d)
 
     def new_dialog(self) -> None:
         if not self._confirm_discard():

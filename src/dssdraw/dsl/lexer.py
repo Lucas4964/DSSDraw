@@ -19,11 +19,13 @@ byte offsets are character offsets.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 _WS = b" \t"
 _DELIMS = b",="
 _BEGIN_Q = b"(\"'[{"
+_DELIM_RE = re.compile(rb"[ \t,=!]|//")
 _END_Q = b")\"']}"
 
 
@@ -93,8 +95,8 @@ def _get_token(st: _State) -> tuple[bytes, int, int, int, int, str]:
             o0 = st.pos
             st.pos += 1
             start = st.pos
-            while st.pos < n and buf[st.pos - 1] != end_char:
-                st.pos += 1
+            k = buf.find(end_char, start - 1, n - 1)          # first end char at a position < n
+            st.pos = k + 1 if k >= 0 else n
             text = buf[start - 1:st.pos - 1]
             i0, i1 = start, st.pos
             if st.pos < n:
@@ -102,8 +104,15 @@ def _get_token(st: _State) -> tuple[bytes, int, int, int, int, str]:
             o1 = st.pos
         else:
             start = st.pos
-            while st.pos < n and not _is_delimiter(st, st.pos):
-                st.pos += 1
+            # first delimiter at a position < n (same rule as _is_delimiter, without a
+            # Python call per character)
+            m = _DELIM_RE.search(buf, start - 1, n - 1)
+            if m is not None:
+                ch = buf[m.start()]
+                st.last_delim = 0x21 if ch in (0x21, 0x2F) else (ch if ch in _DELIMS else 0x20)
+                st.pos = m.start() + 1
+            else:
+                st.pos = n
             text = buf[start - 1:st.pos - 1]
             o0 = i0 = start
             o1 = i1 = st.pos

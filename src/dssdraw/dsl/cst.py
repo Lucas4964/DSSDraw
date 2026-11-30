@@ -63,7 +63,12 @@ class SourceFile:
         return self.lines[number - 1].content.decode(enc, "replace")
 
     def tokens(self, number: int) -> list[Token]:
-        return tokenize(self.line_bytes(number))
+        """Tokens of a line (cached: a SourceFile's bytes never change)."""
+        cache = self.__dict__.setdefault("_tok_cache", {})
+        toks = cache.get(number)
+        if toks is None:
+            toks = cache[number] = tokenize(self.line_bytes(number))
+        return toks
 
     def to_bytes(self) -> bytes:
         return join_lines(self.lines)

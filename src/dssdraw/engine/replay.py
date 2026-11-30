@@ -277,6 +277,10 @@ class Replayer:
         at property 1, positional values advance from the last named one,
         names resolve exactly or by first prefix, an empty value ends the edit.
         """
+        # A numeric array/matrix value with several elements needs brackets or
+        # quotes; lines without any are skipped (tokenizing every line is costly).
+        if not any(c in line for c in (b"[", b"(", b'"', b"'", b"{")):
+            return None
         toks = tokenize(line)
         if not toks:
             return None

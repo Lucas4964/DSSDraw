@@ -191,6 +191,8 @@ class ProjectController(QObject):
                                       f"statements, {p.model.n_buses} buses, {len(p.model.elem_names)} elements "
                                       f"({rep.elapsed:.2f} s replay)")
             self._report_diagnostics(p)
+            for note in p.session.engine_notes:
+                self.message.emit("warning", note)
             self.project_loaded.emit(p)
             self.dirty_changed.emit(False)
 
@@ -283,6 +285,13 @@ class ProjectController(QObject):
             self.apply([Delete(cls, name, cascade=bool(others))], f"Delete {cls}.{name}")
 
         return self._run(self.session_exec, self.tr("Checking dependencies"), closure, ok, quiet=True)
+
+    def export_native(self, out_dir: str | Path) -> Future | None:
+        s = self.session
+        if s is None:
+            return None
+        return self._run(self.session_exec, self.tr("Exporting"), lambda: s.export_native(str(out_dir)),
+                         lambda res: self.message.emit("info", f"Save Circuit: {res}"))
 
     def new_project(self, master: str | Path) -> Future:
         """Create a minimal master (``Clear`` + ``New Circuit``) and open it."""

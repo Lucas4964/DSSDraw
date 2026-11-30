@@ -129,6 +129,20 @@ class ProjectSession:
         self.sidecar_file = sidecar_path(self.master)
         self.sidecar = Sidecar.load(self.sidecar_file)
         self._sidecar_saved = self.sidecar.to_json() if self.sidecar_file.is_file() else Sidecar().to_json()
+        # Engine upgrade workflow: the project records the engine it was last used with.
+        rec = self.sidecar.extra.get("engine", {})
+        self.engine_notes: list[str] = []
+        if rec and rec.get("dll_sha256") != schema.dll_sha256:
+            self.engine_notes.append(
+                f"project last used with {rec.get('version', '?')} (sha {rec.get('dll_sha256', '?')[:12]}); "
+                f"now {schema.engine_version.split(';')[0]} - results may differ")
+        if not self.fastpath:
+            self.engine_notes.append("incremental edits disabled: this engine binary is not qualified "
+                                     "(run tools/qualify_fastpath.py)")
+        self.sidecar.extra["engine"] = {"version": schema.engine_version.split(";")[0],
+                                        "dll_sha256": schema.dll_sha256}
+        # the record alone does not make the project dirty; it is written with the next save
+        self._sidecar_saved = self.sidecar.to_json()
 
     # ---------------------------------------------------------------- state
     @property
@@ -432,11 +446,23 @@ class ProjectSession:
                 os.replace(tmp, path)
                 self.disk_sha[key] = _sha(data)
                 written.append(path)
-        if self.layout_dirty:
+        if self.layout_dirty or written:          # a real save also records the engine used
             self.sidecar.save(self.sidecar_file)
             self._sidecar_saved = self.sidecar.to_json()
             written.append(str(self.sidecar_file))
         return written
+
+    def export_native(self, out_dir: str) -> str:
+        """The engine's own "Save Circuit" (one file per class + Master.DSS).
+
+        It is the engine's normalized view of the *model*: comments, file
+        structure and disabled elements are not kept (OpenDSS behaviour).
+        """
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        r = self.engine.call("command", f'save circuit dir="{out_dir}"')
+        if r.error_code:
+            raise RuntimeError(r.error_text)
+        return r.result
 
     def check_consistency(self) -> list[str]:
         """Debug/test check: a fresh VERIFY engine replaying the same document

@@ -21,7 +21,7 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | **M6 Graphical editing** | Done |
 | **M7 Studies and results** | Done |
 | **M8 Incremental fast path** | Done |
-| M9 Scale and distribution | Next |
+| **M9 Scale and distribution** | Done, with the gaps listed below |
 
 - **M0 (engine base)**
   - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
@@ -70,9 +70,23 @@ The app opens the master, draws the circuit, and inspects every engine property 
   - **Qualification:** `tools/qualify_fastpath.py` compares, per engine binary, the full engine state of "edit in place + rebuild" against "engine Edit at the end". In engine 11.0.0.1, 145 (class, property) pairs qualify; Load kW/kvar/pf, Line length/impedances and classes copied at assignment always rebuild.
   - **Result:** qualified edits apply as an engine Edit, with undo and redo. On the 8500-node feeder a median edit takes 21 ms, against about 2 s for a rebuild. Equivalence is checked after every random edit.
 
+- **M9 (scale and distribution)**
+  - **100k-element synthetic feeder** (`tools/make_synthetic.py`, 13 copies of IEEE 8500, 79k elements): full-view frame 21 ms, picking 1 ms, open 21 s. The lexer is about 3x faster, tokens are cached per line, and the replay array guard runs only on lines with brackets or quotes.
+  - **Export:** "Export (OpenDSS Save Circuit)", the engine's own normalized export.
+  - **Engine record:** the sidecar records the engine binary. A warning appears when the engine changes, and incremental edits are disabled for an engine binary that has not been qualified.
+  - **Packaging:** `packaging/dssdraw.spec` and `packaging/build.ps1` (PyInstaller one-folder build bundling the official OpenDSSDirect.dll).
+
+## Known gaps and next steps
+- **Open time at 100k elements is 21 s; the plan's budget is 10 s.** Provenance (7 s) and property writers (6 s) are not needed to display the diagram, so they should move to the background after the first paint. The line-by-line replay takes 6.5 s.
+- **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.
+- **Geographic edits** (moving a bus rewriting its BusCoords row) are not implemented: moves go to the sidecar layout only.
+- **Flattened single-file export** is not implemented; the engine's Save Circuit export is available.
+- **Iterator properties** such as LineGeometry `cond=` are not editable per conductor in the panel. Use the script editor or the console; `wdg=` is handled.
+- **`New ESPVLControl` crashes OpenDSS 11.0.0.1** (engine bug). The class is shown as unsupported.
+
 ## Tests
 ```
-python -m pytest tests                 # everything (~1.5 min)
+python -m pytest tests                 # everything (~4 min)
 python -m pytest tests/compat          # native Compile vs replay, parser parity, provenance
 python -m pytest tests -m perf -s      # performance budgets
 python tools/capi_hints.py             # regenerate the DSS C-API type hints

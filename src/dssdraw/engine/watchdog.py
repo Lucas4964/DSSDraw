@@ -27,8 +27,16 @@ def hard_exit(code: int) -> None:
     """
     if sys.platform == "win32":
         import ctypes
+        from ctypes import wintypes
 
-        k32 = ctypes.windll.kernel32
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # Without explicit types ctypes passes the pseudo-handle (-1) as a
+        # 32-bit int: TerminateProcess then fails silently and os._exit would
+        # run DLL finalization (which writes the registry).
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetCurrentProcess.argtypes = []
+        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateProcess.restype = wintypes.BOOL
         k32.TerminateProcess(k32.GetCurrentProcess(), code)
     os._exit(code)
 

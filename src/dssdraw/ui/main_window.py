@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QAction, QKeySequence
-from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QMainWindow, QMessageBox,
+from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
                              QProgressBar, QTabWidget, QToolBar, QToolTip)
 
 from ..project.planner import RawText, SetProperty
@@ -76,6 +76,14 @@ class MainWindow(QMainWindow):
         c.busy.connect(self._on_busy)
         self.canvas.picked.connect(self._on_pick)
         self.canvas.hovered.connect(self._on_hover)
+        self.canvas.place_clicked.connect(self._on_place_click)
+        self.canvas.buses_moved.connect(self._on_buses_moved)
+        self.canvas.rubber_selected.connect(self._on_rubber)
+        self.canvas.mode_cancelled.connect(self._cancel_place)
+        self.library.itemDoubleClicked.connect(lambda item, _c: self.start_place(item.text(0)))
+        self.placing: str | None = None
+        self.pending_terminals: list[tuple[str | None, tuple[float, float]]] = []
+        self.clipboard: tuple[str, str] | None = None
         self.explorer.object_selected.connect(self._select_object)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
         self.props.edit_requested.connect(self._edit_property)
@@ -121,6 +129,242 @@ class MainWindow(QMainWindow):
         tb.addWidget(self.color_mode)
         for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve):
             a.setEnabled(False)
+        self._edit_toolbar()
+
+    def _edit_toolbar(self) -> None:
+        tb = QToolBar(self.tr("Edit"), self)
+        tb.setObjectName("edit-toolbar")
+        tb.setMovable(False)
+        self.addToolBarBreak()
+        self.addToolBar(tb)
+        self.act_new = QAction(self.tr("New..."), self, shortcut=QKeySequence.StandardKey.New,
+                               triggered=self.new_dialog)
+        self.act_delete = QAction(self.tr("Delete"), self, shortcut=QKeySequence.StandardKey.Delete,
+                                  triggered=self.delete_selected)
+        self.act_copy = QAction(self.tr("Copy"), self, shortcut=QKeySequence.StandardKey.Copy,
+                                triggered=self.copy_selected)
+        self.act_paste = QAction(self.tr("Paste"), self, shortcut=QKeySequence.StandardKey.Paste,
+                                 triggered=self.paste)
+        self.act_split = QAction(self.tr("Split line"), self, triggered=self.split_selected)
+        self.act_align_h = QAction(self.tr("Align H"), self, triggered=lambda: self.align("h"))
+        self.act_align_v = QAction(self.tr("Align V"), self, triggered=lambda: self.align("v"))
+        self.act_grid = QAction(self.tr("Grid"), self, checkable=True,
+                                toggled=lambda on: (setattr(self.canvas, "grid", on), self.canvas.viewport().update()))
+        self.act_snap = QAction(self.tr("Snap"), self, checkable=True,
+                                toggled=lambda on: setattr(self.canvas, "snap", on))
+        for a in (self.act_delete, self.act_copy, self.act_paste):
+            a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self.canvas.addAction(a)
+            self.explorer.addAction(a)
+        for a in (self.act_new, None, self.act_delete, self.act_copy, self.act_paste, self.act_split, None,
+                  self.act_align_h, self.act_align_v, self.act_grid, self.act_snap):
+            tb.addSeparator() if a is None else tb.addAction(a)
+        tb.addSeparator()
+        tb.addWidget(QLabel(self.tr(" Phases: ")))
+        self.place_phases = QComboBox()
+        self.place_phases.addItems([self.tr("default"), "1", "2", "3"])
+        tb.addWidget(self.place_phases)
+        tb.addWidget(QLabel(self.tr(" Nodes: ")))
+        self.place_nodes = QLineEdit(placeholderText=self.tr("e.g. 1.2 (default: OpenDSS)"), maximumWidth=150)
+        tb.addWidget(self.place_nodes)
+        tb.addWidget(QLabel(self.tr(" Name: ")))
+        self.place_name = QLineEdit(placeholderText=self.tr("automatic"), maximumWidth=140)
+        tb.addWidget(self.place_name)
+        tb.addWidget(QLabel(self.tr(" New bus: ")))
+        self.place_bus = QLineEdit(placeholderText=self.tr("automatic"), maximumWidth=120)
+        tb.addWidget(self.place_bus)
+
+    # ------------------------------------------------------ graphical editing
+    def _scene_to_display(self, x: float, y: float) -> tuple[float, float]:
+        return float(x), float(-y)
+
+    def start_place(self, cls: str) -> None:
+        """Library double-click: place an element (buses), attach a control/meter
+        (element), or create a definition object (no terminals)."""
+        from ..project.operations import terminal_count
+
+        if self.project is None or self.ctl.schema is None:
+            return
+        ci = self.ctl.schema.cls(cls)
+        if ci is None or not ci.properties:
+            self.messages.add("warning", f"{cls}: {ci.probe_error if ci else 'unknown class'}")
+            return
+        name = self.place_name.text().strip() or None
+        if ci.category in ("Control", "Meter"):
+            self.placing = ci.name
+            self.canvas.set_mode("attach")
+            self.statusBar().showMessage(self.tr("%s: click the element it acts on (Esc to stop)") % ci.name)
+            return
+        n = terminal_count(self.ctl.schema, ci.name)
+        if n == 0:                                    # definition / curve / data object
+            def build(ops):
+                c, created = ops.create_element(ci.name, [], name=name)
+                return [c], None, (ci.name, created)
+
+            self.place_name.clear()
+            self.ctl.edit(f"New {ci.name}", build, on_done=lambda info: self._after_create(*info))
+            return
+        self.placing = ci.name
+        self.pending_terminals = []
+        self.canvas.set_mode("place")
+        self.statusBar().showMessage(self.tr("%s: click %d bus(es) or empty space (Esc to stop)") % (ci.name, n))
+
+    def _cancel_place(self) -> None:
+        self.placing = None
+        self.pending_terminals = []
+        self.scene.set_marker(None)
+        self.statusBar().clearMessage()
+
+    def _phases(self) -> int | None:
+        t = self.place_phases.currentText()
+        return int(t) if t.isdigit() else None
+
+    def _on_place_click(self, x: float, y: float, kind: str, index: int) -> None:
+        from ..project.operations import terminal_count
+
+        if self.project is None or self.placing is None:
+            return
+        m = self.project.model
+        if self.canvas.mode == "attach":
+            if kind != "branch":
+                self.statusBar().showMessage(self.tr("Click an element (a branch)"), 4000)
+                return
+            element = m.elem_names[int(m.branch_elem[index])]
+            cls, name = self.placing, self.place_name.text().strip() or None
+
+            def build(ops):
+                c, created = ops.attach_control(cls, element, name)
+                return [c], None, (cls, created)
+
+            self.place_name.clear()
+            self.ctl.edit(f"New {cls} on {element}", build, on_done=lambda info: self._after_create(*info))
+            return
+        bus = m.bus_names[index] if kind == "bus" else None
+        pos = (self.scene.px[index], self.scene.py[index]) if kind == "bus" else (x, y)
+        self.pending_terminals.append((bus, pos))
+        self.scene.set_marker(pos)
+        if len(self.pending_terminals) < terminal_count(self.ctl.schema, self.placing):
+            return
+        terminals, self.pending_terminals = self.pending_terminals, []
+        self.scene.set_marker(None)
+        cls, name, phases = self.placing, self.place_name.text().strip() or None, self._phases()
+        nodes = self.place_nodes.text().strip().strip(".")
+        bus_names = [b.strip() for b in self.place_bus.text().split(",") if b.strip()]
+        self.place_bus.clear()
+
+        def build(ops):
+            names, layout, taken = [], {}, set()
+            wanted = list(bus_names)
+            for b, (sx, sy) in terminals:
+                if b is None:
+                    b = wanted.pop(0) if wanted else ops.unique_bus(taken)
+                    taken.add(b)
+                    layout[b] = self._scene_to_display(sx, sy)
+                names.append(b + (f".{nodes}" if nodes else ""))
+            c, created = ops.create_element(cls, names, name=name, phases=phases)
+            return [c], layout, (cls, created)
+
+        self.place_name.clear()
+        self.ctl.edit(f"New {cls}", build, on_done=lambda info: self._after_create(*info))
+
+    def _after_create(self, cls: str, name: str) -> None:
+        self._select_object(cls, name)
+        self.explorer.reveal(cls, name)
+
+    def _on_buses_moved(self, upd: dict) -> None:
+        if self.project is None:
+            return
+        names = self.project.model.bus_names
+        layout = {names[j].lower(): self._scene_to_display(x, y) for j, (x, y) in upd.items()}
+        self.ctl.apply([], self.tr("Move %d bus(es)") % len(layout), layout=layout)
+
+    def _on_rubber(self, buses: list, branches: list) -> None:
+        self.scene.select_many(buses, branches)
+        self.statusBar().showMessage(self.tr("%d bus(es), %d branch(es) selected") % (len(buses), len(branches)),
+                                     4000)
+
+    def align(self, axis: str) -> None:
+        from ..project.operations import Operations
+
+        if self.project is None or len(self.canvas.selected_buses) < 2:
+            self.statusBar().showMessage(self.tr("Select two or more buses (drag a rectangle)"), 4000)
+            return
+        names = self.project.model.bus_names
+        pos = {names[j].lower(): self._scene_to_display(self.scene.px[j], self.scene.py[j])
+               for j in self.canvas.selected_buses}
+        self.ctl.apply([], self.tr("Align"), layout=Operations.align(pos, axis))
+
+    def delete_selected(self) -> None:
+        if self.props.current is None:
+            return
+        cls, name = self.props.current
+
+        def confirm(others: list[str]) -> bool:
+            r = QMessageBox.question(self, self.tr("Delete"),
+                                     self.tr("%s.%s is referenced by:\n%s\n\nDelete them too?")
+                                     % (cls, name, "\n".join(others[:20])))
+            return r == QMessageBox.StandardButton.Yes
+
+        self.ctl.delete_object(cls, name, confirm)
+
+    def copy_selected(self) -> None:
+        if self.props.current is not None:
+            self.clipboard = self.props.current
+            self.statusBar().showMessage(self.tr("Copied %s.%s") % self.clipboard, 3000)
+
+    def paste(self) -> None:
+        if self.clipboard is None or self.project is None:
+            return
+        cls, name = self.clipboard
+        m = self.project.model
+        elem = m.elem_index.get(f"{cls}.{name}".lower())
+        view = self.canvas.mapToScene(self.canvas.viewport().rect()).boundingRect()
+        off = 0.04 * view.width()
+        sources = [j for j in (m.elem_buses[elem] if elem is not None else []) if j >= 0]
+
+        def build(ops):
+            bus_map, layout, taken = {}, {}, set()
+            for j in sources:
+                nb = ops.unique_bus(taken)
+                taken.add(nb)
+                bus_map[m.bus_names[j].lower()] = nb
+                layout[nb] = self._scene_to_display(self.scene.px[j] + off, self.scene.py[j] + off)
+            c, created = ops.copy(cls, name, bus_map)
+            return [c], layout, (cls, created)
+
+        def repair(ops, info):
+            return ops.repair_copy(cls, name, info[1])
+
+        self.ctl.edit(self.tr("Paste %s.%s") % (cls, name), build, post=repair,
+                      on_done=lambda info: self._after_create(*info))
+
+    def split_selected(self) -> None:
+        if self.props.current is None or self.project is None or self.props.current[0].lower() != "line":
+            self.statusBar().showMessage(self.tr("Select a Line to split"), 4000)
+            return
+        name = self.props.current[1]
+        m = self.project.model
+        e = m.elem_index.get(f"line.{name}".lower())
+        ks = [k for k in range(len(m.branch_elem)) if m.branch_elem[k] == e]
+        if not ks:
+            return
+        a, b = m.branch_b1[ks[0]], m.branch_b2[ks[0]]
+        mid = ((self.scene.px[a] + self.scene.px[b]) / 2, (self.scene.py[a] + self.scene.py[b]) / 2)
+
+        def build(ops):
+            nb = ops.unique_bus(set())
+            return ops.split_line(name, nb), {nb: self._scene_to_display(*mid)}, ("Line", name)
+
+        self.ctl.edit(self.tr("Split %s") % name, build, on_done=lambda info: self._after_create(*info))
+
+    def new_dialog(self) -> None:
+        if not self._confirm_discard():
+            return
+        path, _ = QFileDialog.getSaveFileName(self, self.tr("New circuit (master file)"),
+                                              QSettings("dssdraw", "dssdraw").value("last_dir", ""),
+                                              self.tr("OpenDSS scripts (*.dss)"))
+        if path:
+            self.ctl.new_project(path)
 
     # ------------------------------------------------------------- actions
     def open_dialog(self) -> None:
@@ -160,7 +404,7 @@ class MainWindow(QMainWindow):
     def _on_project(self, p: LoadedProject) -> None:
         self.project = p
         self.vmin = self.vmax = self.loading_branch = None
-        self.scene.load(p.model)
+        self.scene.load(p.model, p.layout)
         self.canvas.fit()
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
@@ -178,7 +422,7 @@ class MainWindow(QMainWindow):
         self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
         transform = self.canvas.transform()
         center = self.canvas.mapToScene(self.canvas.viewport().rect().center())
-        self.scene.load(p.model)
+        self.scene.load(p.model, p.layout)
         self.canvas.setTransform(transform)
         self.canvas.centerOn(center)
         self.explorer.set_objects(p.objects)

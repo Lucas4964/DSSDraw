@@ -119,6 +119,11 @@ class Replayer:
             self._include(report, master, is_compile, parent=-1, parent_line=0, depth=0)
         except _Abort:
             pass
+        if profile == Profile.MODEL and self.dll.I("DSS", 0) > 0:
+            # The model profile skips solutions, which is where the engine
+            # normally (re)builds its bus list.  MakeBusList keeps kV bases and
+            # coordinates of existing buses (TDSSCircuit.RestoreBusInfo).
+            self.dll.command("MakeBusList")
         report.elapsed = time.perf_counter() - t0
         report.final_cwd = os.getcwd()
         return report

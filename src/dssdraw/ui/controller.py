@@ -42,6 +42,7 @@ from ..schema.registry import load_schema
 # Console commands that change the circuit but are session settings rather
 # than circuit content: they run on the Study engine only.
 _CONSOLE_SESSION_ONLY = {"set", "select"}
+CRLF = "\r\n"
 
 
 @dataclass
@@ -53,6 +54,7 @@ class LoadedProject:
     objects: dict[str, list[str]]
     session: ProjectSession
     revision: int = 0
+    layout: dict = None
 
     @property
     def engine(self) -> EngineProcess:
@@ -156,7 +158,8 @@ class ProjectController(QObject):
     def _snapshot(self, s: ProjectSession) -> LoadedProject:
         """Runs on the session thread: everything the UI needs after a change."""
         topo = s.engine.call("topology")
-        return LoadedProject(s.master, s.doc, s.prov, CircuitModel.from_topology(topo), s.objects, s, s.revision)
+        return LoadedProject(s.master, s.doc, s.prov, CircuitModel.from_topology(topo), s.objects, s, s.revision,
+                             dict(s.layout))
 
     def open(self, master: str | Path) -> Future:
         master = Path(master).resolve()
@@ -211,16 +214,73 @@ class ProjectController(QObject):
             self.message.emit("info", "The script runs to the end again.")
 
     # --------------------------------------------------------- transactions
-    def apply(self, intents, label: str = "") -> Future | None:
+    def apply(self, intents, label: str = "", layout: dict | None = None, merge: bool = False) -> Future | None:
         s = self.session
         if s is None:
             return None
 
         def job():
-            r = s.apply(intents, label)
+            r = s.apply(intents, label, layout=layout, merge=merge)
             return r, (self._snapshot(s) if r.ok else None)
 
         return self._run(self.session_exec, label or self.tr("Editing"), job, self._after_tx)
+
+    def edit(self, label: str, build, post=None, on_done=None) -> Future | None:
+        """Graphical edit: ``build(ops) -> (intents, layout, info)`` runs on the session
+        thread (unique names, new buses); ``post(ops, info) -> intents`` is applied
+        after the rebuild and merged into the same undo entry (e.g. copy repair)."""
+        s = self.session
+        if s is None:
+            return None
+
+        def job():
+            from ..project.operations import Operations
+
+            ops = Operations(s)
+            intents, layout, info = build(ops)
+            r = s.apply(intents, label, layout=layout)
+            if r.ok and post is not None:
+                fixes = post(ops, info)
+                if fixes:
+                    r2 = s.apply(fixes, label, merge=True)
+                    r.notes += r2.notes
+                    r.diagnostics += r2.diagnostics
+            return r, (self._snapshot(s) if r.ok else None), info
+
+        def ok(value):
+            r, snap, info = value
+            self._after_tx((r, snap))
+            if r.ok and on_done is not None:
+                on_done(info)
+
+        return self._run(self.session_exec, label, job, ok)
+
+    def delete_object(self, cls: str, name: str, confirm_cascade) -> Future | None:
+        """Delete; if other objects reference it, ``confirm_cascade(list)`` decides."""
+        s = self.session
+        if s is None:
+            return None
+
+        def closure():
+            return sorted(s.planner().dependency_closure(cls, name))
+
+        def ok(objs: list[str]) -> None:
+            from ..project.planner import Delete
+
+            others = [o for o in objs if o != f"{cls}.{name}".lower()]
+            if others and not confirm_cascade(others):
+                return
+            self.apply([Delete(cls, name, cascade=bool(others))], f"Delete {cls}.{name}")
+
+        return self._run(self.session_exec, self.tr("Checking dependencies"), closure, ok, quiet=True)
+
+    def new_project(self, master: str | Path) -> Future:
+        """Create a minimal master (``Clear`` + ``New Circuit``) and open it."""
+        master = Path(master)
+        if not master.exists():
+            name = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in master.stem) or "circuit"
+            master.write_bytes(f"Clear{CRLF}New Circuit.{name}{CRLF}".encode("ascii"))
+        return self.open(master)
 
     def _after_tx(self, value) -> None:
         r, snap = value
@@ -396,14 +456,24 @@ class ProjectController(QObject):
         return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
 
     def shutdown(self) -> None:
-        s = self.session
-        if s is not None:
-            try:
-                self.session_exec.submit(s.close).result(timeout=30)
-            except Exception:  # noqa: BLE001
-                pass
-        self._drop_study()
-        if self.engines is not None:
-            self.engines.close()
+        """Stop everything without waiting on engine calls.
+
+        Engines are killed first: any thread blocked in an engine call then
+        fails with EngineCrashed and finishes, so the worker threads (which
+        Python joins at exit) can never keep the process alive.
+        """
         self.session_exec.shutdown(wait=False, cancel_futures=True)
         self.study_exec.shutdown(wait=False, cancel_futures=True)
+        s = self.session
+        if s is not None and s.built is not None:
+            s.built.engine.kill()
+        if self.study is not None:
+            self.study.kill()
+        self._drop_study()
+        if s is not None:
+            try:
+                s.close()
+            except Exception:  # noqa: BLE001 - the engine is already gone
+                pass
+        if self.engines is not None:
+            self.engines.close()

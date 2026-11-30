@@ -28,7 +28,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..dsl.cst import SourceFile
+from ..dsl.lexer import tokenize
 from ..dsl.params import resolve_name
+from ..engine.commands import CommandCatalog
 from ..dsl.writer import format_value, reads_back
 from ..engine.textfile import PhysicalLine
 from ..schema import curated
@@ -61,6 +63,7 @@ class Create:
 class Delete:
     cls: str
     name: str
+    cascade: bool = False          # also delete every object that references it (recursively)
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,16 @@ class EditPlanner:
         data = it.text.strip().encode(self._enc(master))
         opts = [o.name.lower() for o in self.schema.options]
         vb = resolve_name(opts, "voltagebases")
+        own = tokenize(data)
+        own_cmd = own[0].value.lower() if own and not own[0].name else ""
+        names = [c.name for c in self.schema.commands]
+        own_resolved = (CommandCatalog(names).resolve(own_cmd) or "").lower() if own_cmd else ""
+        is_tail = own_resolved in TAIL_COMMANDS or (own_resolved == "set" and any(
+            t.name and resolve_name(opts, t.name) == vb for t in own[1:]))
         for i, st in enumerate(self.doc.statements):
+            if is_tail:
+                break                       # a tail command itself goes after the existing tail
+
             if st.file != 0 or st.action.value not in ("exec", "skip"):
                 continue
             cmd = st.command.lower()
@@ -316,8 +328,9 @@ class EditPlanner:
                 if r.role in (DEFINE, EDIT, MORE, ASSIGN) and r.target.split(".", 1)[0].lower() == ci.name.lower()]
         if not same:
             if ci.is_circuit_element:
-                same = [i for i, r in enumerate(self.prov.resolutions) if r.role == DEFINE and
-                        (c := self.schema.cls(r.target.split(".", 1)[0])) is not None and c.is_circuit_element]
+                # first element of its class: after every definition so far, so that the
+                # LineCodes/Geometries/Shapes it may reference are already defined
+                same = [i for i, r in enumerate(self.prov.resolutions) if r.role in (DEFINE, CIRCUIT)]
             if not same and (c := self._circuit_statement()) is not None:
                 same = [c]
         if not same:
@@ -330,6 +343,32 @@ class EditPlanner:
         obj = f"{ci.name}.{it.name}".lower()
         if it.name.lower() not in self.objects.get(ci.name.lower(), set()):
             raise PlanError(f"{ci.name}.{it.name} does not exist")
+        if it.cascade:
+            closure = self.dependency_closure(ci.name, it.name)
+            edits, notes = [], []
+            for key in closure:
+                cls, name = key.split(".", 1)
+                sub = self._delete_one(self._class(cls), name, allowed=closure)
+                edits += sub.edits
+            return Plan(edits, [f"removed {len(closure)} object(s): " + ", ".join(sorted(closure))])
+        return self._delete_one(ci, it.name, allowed={obj})
+
+    def dependency_closure(self, cls: str, name: str) -> set[str]:
+        """The object plus everything that (recursively) references it."""
+        todo, seen = [f"{cls}.{name}".lower()], set()
+        while todo:
+            key = todo.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            c, n = key.split(".", 1)
+            for dep in self.dependents(self._class(c).name, n):
+                todo.append(dep.split(" (", 1)[0])
+        return seen
+
+    def _delete_one(self, ci, name: str, allowed: set[str]) -> Plan:
+        obj = f"{ci.name}.{name}".lower()
+        it = Delete(ci.name, name)
         stmts = self.prov.by_object.get(obj, [])
         if any(self.prov.resolutions[i].role == CIRCUIT for i in stmts):
             raise PlanError(f"{ci.name}.{it.name} is created by New Circuit and cannot be deleted")
@@ -337,7 +376,7 @@ class EditPlanner:
             raise PlanError(f"{ci.name}.{it.name} has no statements of its own (engine default object)")
         if any(self.prov.resolutions[i].opaque for i in stmts):
             raise PlanError(f"{ci.name}.{it.name} is edited by statements the engine resolves differently")
-        deps = self.dependents(ci.name, it.name)
+        deps = {d for d in self.dependents(ci.name, it.name) if d.split(" (", 1)[0] not in allowed}
         if deps:
             raise PlanError(f"{ci.name}.{it.name} is referenced by: " + ", ".join(sorted(deps)[:20]))
         edits = []

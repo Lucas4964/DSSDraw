@@ -18,7 +18,8 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | **M3 Read-only vertical slice** | Done |
 | **M4 Transactions / undo** | Done |
 | **M5 Editing UI** | Done |
-| M6 Graphical editing | Next |
+| **M6 Graphical editing** | Done |
+| M7 Studies and results | Next |
 
 - **M0 (engine base)**
   - The engine runs in isolated worker processes, with a warm pool and a hang watchdog.
@@ -49,6 +50,13 @@ The app opens the master, draws the circuit, and inspects every engine property 
   - **Script tab:** syntax highlighting and per-line engine diagnostics. Edits commit as transactions after 1 s idle, on focus-out or with Ctrl+Enter. Untouched lines keep their exact bytes and line endings.
   - **Console:** commands that change the circuit are journaled into the master before the first tail command (undoable). Queries run on the study engine.
   - **Actions:** Undo/Redo/Save with dirty title and close prompt. Only new errors and abort changes are reported.
+
+- **M6 (graphical editing)**
+  - **Canvas tools:**
+    - Place elements from the Library with clicks on buses or empty space (new buses named automatically or typed); controls/meters attach to an element; definition objects are created directly.
+    - Move buses (live preview, grid and snap), rubber-band selection, align, copy/paste (the object's own tokens with buses remapped, then repaired from engine values), split line, delete with cascade confirmation.
+  - **Layout:** stored in the `<master>.dssdraw.json` sidecar, undoable and never touching the .dss files.
+  - **Tests:** the IEEE 4-bus case drawn with canvas clicks and the IEEE 13 rebuilt object by object both equal the reference scripts for the engine.
 
 ## Tests
 ```

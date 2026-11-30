@@ -34,6 +34,7 @@ from .document import Document
 from .edits import AppliedEdit, apply_edits, norm, replay_applied, undo_applied
 from .planner import EditPlanner, PlanError, RawText, SetProperty
 from .provenance import ProvenanceIndex, build_provenance
+from .sidecar import Sidecar, sidecar_path
 from .writers import PropertyWriters, build_writers
 
 
@@ -42,6 +43,8 @@ class Transaction:
     label: str
     applied: list[AppliedEdit]
     intents: tuple = ()
+    layout_before: dict = field(default_factory=dict)     # bus -> (x, y) | None (absent)
+    layout_after: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -103,6 +106,9 @@ class ProjectSession:
         self.redo_stack: list[Transaction] = []
         self.revision = 0
         self.built: _Built | None = None
+        self.sidecar_file = sidecar_path(self.master)
+        self.sidecar = Sidecar.load(self.sidecar_file)
+        self._sidecar_saved = self.sidecar.to_json() if self.sidecar_file.is_file() else Sidecar().to_json()
 
     # ---------------------------------------------------------------- state
     @property
@@ -128,8 +134,23 @@ class ProjectSession:
         return sorted(self.overlay())
 
     @property
+    def layout_dirty(self) -> bool:
+        return self.sidecar.to_json() != self._sidecar_saved
+
+    @property
     def is_dirty(self) -> bool:
-        return bool(self.overlay())
+        return bool(self.overlay()) or self.layout_dirty
+
+    @property
+    def layout(self) -> dict[str, tuple[float, float]]:
+        return self.sidecar.positions
+
+    def _set_layout(self, values: dict) -> None:
+        for bus, pos in values.items():
+            if pos is None:
+                self.sidecar.positions.pop(bus, None)
+            else:
+                self.sidecar.positions[bus] = (float(pos[0]), float(pos[1]))
 
     # ------------------------------------------------------------- building
     def open(self) -> _Built:
@@ -170,9 +191,22 @@ class ProjectSession:
         return len(b.doc.report.errors), b.doc.report.aborted
 
     # ---------------------------------------------------------- transactions
-    def apply(self, intents, label: str = "", *, rollback_on_error: bool = True) -> TxResult:
-        intents = intents if isinstance(intents, (list, tuple)) else [intents]
-        label = label or ", ".join(type(i).__name__ for i in intents)
+    def apply(self, intents, label: str = "", *, rollback_on_error: bool = True,
+              layout: dict | None = None, merge: bool = False) -> TxResult:
+        """Apply intents (and optional layout positions) as one undoable transaction.
+
+        ``layout`` maps bus names to (x, y) (None removes a position); a
+        layout-only transaction does not touch the engine.  ``merge`` folds the
+        transaction into the previous undo entry (e.g. copy + repair).
+        """
+        intents = list(intents) if isinstance(intents, (list, tuple)) else [intents]
+        label = label or ", ".join(type(i).__name__ for i in intents) or "Layout"
+        layout = {k.lower(): v for k, v in (layout or {}).items()}
+        layout_before = {k: self.sidecar.positions.get(k) for k in layout}
+        if not intents:
+            self._set_layout(layout)
+            self._push(Transaction(label, [], (), layout_before, layout), merge)
+            return TxResult(True, label)
         planner = self.planner()
         edits, notes = [], []
         for it in intents:
@@ -198,11 +232,23 @@ class ProjectSession:
             return TxResult(False, label, notes, ["rolled back: the engine rejected the edit"] + new_errors,
                             rolled_back=True)
         self._swap(built)
+        self._set_layout(layout)
         diagnostics = self._verify_intents(intents)
-        self.undo_stack.append(Transaction(label, applied, tuple(intents)))
+        self._push(Transaction(label, applied, tuple(intents), layout_before, layout), merge)
+        return TxResult(True, label, notes, diagnostics)
+
+    def _push(self, tx: Transaction, merge: bool) -> None:
+        if merge and self.undo_stack:
+            prev = self.undo_stack[-1]
+            prev.applied.extend(tx.applied)
+            prev.intents = prev.intents + tx.intents
+            for k, v in tx.layout_before.items():
+                prev.layout_before.setdefault(k, v)
+            prev.layout_after.update(tx.layout_after)
+        else:
+            self.undo_stack.append(tx)
         self.redo_stack.clear()
         self.revision += 1
-        return TxResult(True, label, notes, diagnostics)
 
     def _verify_intents(self, intents) -> list[str]:
         out = []
@@ -224,7 +270,9 @@ class ProjectSession:
             return False
         tx = self.undo_stack.pop()
         undo_applied(self.buffers, tx.applied)
-        self._swap(self._build())
+        if tx.applied:
+            self._swap(self._build())
+        self._set_layout(tx.layout_before)
         self.redo_stack.append(tx)
         self.revision += 1
         return True
@@ -234,7 +282,9 @@ class ProjectSession:
             return False
         tx = self.redo_stack.pop()
         replay_applied(self.buffers, tx.applied)
-        self._swap(self._build())
+        if tx.applied:
+            self._swap(self._build())
+        self._set_layout(tx.layout_after)
         self.undo_stack.append(tx)
         self.revision += 1
         return True
@@ -266,6 +316,10 @@ class ProjectSession:
                 os.replace(tmp, path)
                 self.disk_sha[key] = _sha(data)
                 written.append(path)
+        if self.layout_dirty:
+            self.sidecar.save(self.sidecar_file)
+            self._sidecar_saved = self.sidecar.to_json()
+            written.append(str(self.sidecar_file))
         return written
 
     def check_consistency(self) -> list[str]:

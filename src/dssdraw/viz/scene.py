@@ -7,6 +7,8 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QGraphicsScene
 
 from ..layout.coords import display_positions
+
+LAYOUT = 3          # position from the project sidecar
 from ..model.circuit import CircuitModel
 from ..results import mapping
 from .network import (S_DISABLED, S_LINE, S_OPEN, S_SERIES, S_XFMR, WIDTH_BY_PHASES, NetworkItem,
@@ -33,15 +35,34 @@ class CircuitScene(QGraphicsScene):
         self.model: CircuitModel | None = None
         self.net = NetworkItem()
         self.sel = SelectionItem()
+        self.marker = SelectionItem()
         self.addItem(self.net)
         self.addItem(self.sel)
+        self.addItem(self.marker)
         self.px = self.py = np.empty(0)
         self.pos_kind = np.empty(0, np.int8)
 
-    def load(self, model: CircuitModel) -> None:
+    def load(self, model: CircuitModel, overrides: dict[str, tuple[float, float]] | None = None) -> None:
+        """``overrides``: sidecar positions (bus -> (x, y), y up) placed over the computed ones."""
         self.model = model
         x, y, kind = display_positions(model)
+        for bus, (ox, oy) in (overrides or {}).items():
+            j = model.bus_index.get(bus)
+            if j is not None:
+                x[j], y[j], kind[j] = ox, oy, LAYOUT
         self.px, self.py, self.pos_kind = x, -y, kind            # scene y grows downwards
+        self._rebuild_geometry()
+        self.sel.set_selection([], [])
+        self.setSceneRect(self.net.boundingRect())
+
+    def move_buses(self, updates: dict[int, tuple[float, float]]) -> None:
+        """Preview a move (scene coordinates) without reloading the model."""
+        for j, (sx, sy) in updates.items():
+            self.px[j], self.py[j] = sx, sy
+        self._rebuild_geometry()
+
+    def _rebuild_geometry(self) -> None:
+        model = self.model
         b1, b2, be = model.branch_b1, model.branch_b2, model.branch_elem
         style = np.full(len(be), S_LINE, dtype=np.int8)
         width = np.empty(len(be))
@@ -65,8 +86,6 @@ class CircuitScene(QGraphicsScene):
         self.net.set_geometry(self.px[b1], self.py[b1], self.px[b2], self.py[b2], style, width, colors,
                               self.px, self.py, self.px[sb] if len(sb) else [], self.py[sb] if len(sb) else [],
                               skind)
-        self.sel.set_selection([], [])
-        self.setSceneRect(self.net.boundingRect())
 
     # --------------------------------------------------------------- overlays
     def clear_overlay(self) -> None:
@@ -94,3 +113,16 @@ class CircuitScene(QGraphicsScene):
 
     def select_bus(self, bus: int | None) -> None:
         self.sel.set_selection([], [] if bus is None else [(self.px[bus], self.py[bus])])
+
+    def select_many(self, buses: list[int], branches: list[int]) -> None:
+        segs = [(self.px[self.model.branch_b1[k]], self.py[self.model.branch_b1[k]],
+                 self.px[self.model.branch_b2[k]], self.py[self.model.branch_b2[k]]) for k in branches]
+        self.sel.set_selection(segs, [(self.px[j], self.py[j]) for j in buses])
+
+    def buses_in(self, x0: float, y0: float, x1: float, y1: float) -> list[int]:
+        lo_x, hi_x, lo_y, hi_y = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+        return np.flatnonzero((self.px >= lo_x) & (self.px <= hi_x) & (self.py >= lo_y) & (self.py <= hi_y)).tolist()
+
+    def set_marker(self, pos: tuple[float, float] | None) -> None:
+        """Temporary marker (first terminal of a two-click placement)."""
+        self.marker.set_selection([], [] if pos is None else [pos])

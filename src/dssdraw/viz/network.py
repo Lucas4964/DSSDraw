@@ -65,10 +65,14 @@ class NetworkItem(QGraphicsItem):
         self.shunt_x, self.shunt_y, self.shunt_kind = (np.asarray(a) for a in (shunt_x, shunt_y, shunt_kind))
         xs = np.concatenate([self.x1, self.x2, self.bus_x]) if len(self.bus_x) or len(self.x1) else np.zeros(1)
         ys = np.concatenate([self.y1, self.y2, self.bus_y]) if len(self.bus_y) or len(self.y1) else np.zeros(1)
-        w = max(float(xs.max() - xs.min()), 1e-9)
-        h = max(float(ys.max() - ys.min()), 1e-9)
+        w = float(xs.max() - xs.min())
+        h = float(ys.max() - ys.min())
+        if max(w, h) < 1e-6:                     # a single bus (new circuit): give the view some room
+            w = h = 10.0
+        w, h = max(w, 1e-9), max(h, 1e-9)
         m = 0.02 * max(w, h)
-        self._rect = QRectF(float(xs.min()) - m, float(ys.min()) - m, w + 2 * m, h + 2 * m)
+        cx, cy = (float(xs.max()) + float(xs.min())) / 2, (float(ys.max()) + float(ys.min())) / 2
+        self._rect = QRectF(cx - w / 2 - m, cy - h / 2 - m, w + 2 * m, h + 2 * m)
         self._rebuild()
 
     def set_overlay(self, branch_colors: list[QColor] | None, bus_colors: list[QColor] | None = None):

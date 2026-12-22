@@ -14,11 +14,17 @@ What is drawn:
   up to ``CAP_PX``; below ``MIN_PX`` only the segments remain;
 * bus markers, above a zoom threshold.
 
+What is left out when there is too much to draw (:class:`Detail`) is decided for the
+whole view, never for the part being repainted: Qt often repaints a few pixels only
+(under the pointer, a strip while panning) and they must match the rest.
+
 Picking is a vectorized search in the same order as the eye: symbol, bus
 marker, then line or wire.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import numpy as np
 from PyQt6 import sip
@@ -35,7 +41,7 @@ S_LINE, S_XFMR, S_SERIES, S_DISABLED, S_OPEN = 0, 1, 2, 3, 4
 SELECT_COLOR = QColor("#ff8c00")
 HOVER_COLOR = QColor("#4895ef")
 CAP_PX, MIN_PX = 16.0, 3.5          # symbol radius on the screen: largest, smallest drawn
-MAX_SYMBOLS, MAX_BUSES, MAX_TEXTS = 1500, 1500, 700
+MAX_SYMBOLS, MAX_BUSES, MAX_TEXTS, MAX_ARROWS = 1500, 1500, 700, 3000     # more than this in view: none drawn
 PICK_PX = 6.0
 
 
@@ -73,6 +79,28 @@ def _pen(color: int, width: float, style: int = S_LINE) -> QPen:
     return pen
 
 
+@dataclass
+class Detail:
+    """What is drawn of a view."""
+    shown: np.ndarray              # mask of the elements whose symbol is drawn (all, also outside the view)
+    symbols: bool                  # some are in view
+    crowded: bool                  # there would be too many symbols: none drawn
+    buses: bool
+    arrows: bool
+    texts: bool
+    round_caps: bool
+
+    @property
+    def key(self) -> tuple:
+        return self.symbols, self.crowded, self.buses, self.arrows, self.texts, self.round_caps
+
+
+def view_of(painter: QPainter) -> QRectF:
+    """Everything the painter's device shows, in scene coordinates (not only what is being repainted)."""
+    inverse, ok = painter.worldTransform().inverted()
+    return inverse.mapRect(QRectF(painter.viewport())) if ok else QRectF()
+
+
 class NetworkItem(QGraphicsItem):
     def __init__(self):
         super().__init__()
@@ -81,6 +109,10 @@ class NetworkItem(QGraphicsItem):
         self._rect = QRectF()
         self._groups: list = []
         self.crowded = False                     # too many symbols in the last frame: none drawn
+        self._detail: tuple | None = None        # (view and scale, its Detail)
+        self.on_screen: tuple | None = None      # Detail.key of what the window shows now
+        self._widest = 0.0                       # widest line, in pixels
+        self._box: tuple | None = None           # see _extents
         self.overlay = self.bus_color = self.overlay_width = self.arrows = None
         self._clear_arrays()
 
@@ -132,6 +164,7 @@ class NetworkItem(QGraphicsItem):
         self.attached_to = np.array([m.elem_target[i] for i in self.attached.tolist()], np.int64)
         self.inline = np.array([cls[i] in ("fuse", "relay", "recloser") for i in self.attached.tolist()], bool)
         n = len(SYMBOLS)
+        self._lettered = np.array([len(s.texts) > 0 for s in SYMBOLS])
         self._round = np.array([s.free or len(s.circles) > 0 and s.circles[0][:3] == (0, 0, 16) for s in SYMBOLS])
         self._boxed = np.array([len(s.upright) > 0 and not s.circles for s in SYMBOLS])
         self._ports = np.array([s.port_array for s in SYMBOLS]).reshape(n, 3, 2) / R
@@ -148,6 +181,7 @@ class NetworkItem(QGraphicsItem):
         quarter = self._boxed[k] | (m.elem_role == SHUNT) & ~self._round[k] if len(k) else np.zeros(0, bool)
         turned = np.where(quarter, np.round(sym_angle / (np.pi / 2)) * (np.pi / 2), sym_angle)
         self.sym_angle = np.where(m.elem_role == ATTACHED, sym_angle, turned)
+        self._detail = None
         self.sym_flip = np.ones(len(k))
         for e in np.flatnonzero(m.elem_nbus > 2).tolist():        # third winding on the side of its bus
             _a, b, c = m.elem_ends[e].tolist()
@@ -163,9 +197,36 @@ class NetworkItem(QGraphicsItem):
             self.y2 = np.where(line, bus_y[far], sym_y[s])
         else:
             self.x1 = self.y1 = self.x2 = self.y2 = np.empty(0)
+        self._box = None
         self._bound()
         self._fill_groups()
         self.update()
+
+    def _extents(self) -> None:
+        """Box of every symbol's centre with what its wire or link reaches, and the
+        largest symbol of each kind."""
+        m = self.model
+        x0, y0 = self.sym_x.copy(), self.sym_y.copy()
+        x1, y1 = x0.copy(), y0.copy()
+
+        def reach(e, x, y):
+            x0[e], x1[e] = np.fmin(x0[e], x), np.fmax(x1[e], x)
+            y0[e], y1[e] = np.fmin(y0[e], y), np.fmax(y1[e], y)
+
+        sh, a, t = self.shunts, self.attached, self.attached_to
+        if len(sh):
+            b = m.elem_ends[sh, 0]
+            reach(sh, self.bus_x[b], self.bus_y[b])
+        if len(a):
+            reach(a, self.sym_x[t], self.sym_y[t])
+            for k in (0, 1):                                          # a link may end anywhere on a line
+                b = m.elem_ends[t, k]
+                on = b >= 0
+                reach(a[on], self.bus_x[b[on]], self.bus_y[b[on]])
+        self._box = x0, y0, x1, y1
+        self._kind_size = np.zeros(len(SYMBOLS))
+        e = np.flatnonzero(self.has_symbol)
+        np.maximum.at(self._kind_size, self.kind[e], np.nan_to_num(self.sym_size[e]))
 
     def _bound(self) -> None:
         ok = ~np.isnan(self.sym_x)
@@ -218,6 +279,8 @@ class NetworkItem(QGraphicsItem):
         width = self.seg_width if self.overlay_width is None else np.asarray(self.overlay_width)[self.seg_branch]
         key = seg << 16 | np.round(width * 10).astype(np.int64) << 4 | st
         self._groups = []
+        self._detail = None
+        self._widest = float(width.max()) if len(width) else 0.0
         if len(key):
             _, at, inv = np.unique(key, return_index=True, return_inverse=True)
             order = np.argsort(inv, kind="stable")
@@ -239,6 +302,48 @@ class NetworkItem(QGraphicsItem):
     def visible_symbols(self, px: float) -> np.ndarray:
         """Mask of the elements whose symbol is big enough to draw."""
         return self.has_symbol & ~np.isnan(self.sym_x) & (self.sym_size >= MIN_PX * px)
+
+    def _symbols_in(self, r: QRectF, px: float, shown: np.ndarray) -> np.ndarray:
+        """The ``shown`` symbols of which something (wires and links too) is in ``r``."""
+        if not shown.any():
+            return np.empty(0, np.int64)
+        if self._box is None:                             # not needed while no symbol is big enough
+            self._extents()
+        x0, y0, x1, y1 = self._box
+        pad = 2.0 * CAP_PX * px
+        return np.flatnonzero(shown & (x1 >= r.left() - pad) & (x0 <= r.right() + pad)
+                              & (y1 >= r.top() - pad) & (y0 <= r.bottom() + pad))
+
+    def detail(self, view: QRectF, px: float) -> Detail:
+        """What to draw of ``view``.  Kept until the view, the positions or the colours change."""
+        at = (view.x(), view.y(), view.width(), view.height(), px)
+        if self._detail is not None and self._detail[0] == at:
+            return self._detail[1]
+        shown = self.visible_symbols(px)
+        syms = self._symbols_in(view, px, shown)
+        crowded = len(syms) > MAX_SYMBOLS
+        if crowded:
+            syms, shown = syms[:0], np.zeros(len(shown), bool)
+        lettered = self._lettered[self.kind[syms]] & (self.sym_size[syms] >= 7.0 * px)
+        arrows = self.arrows is not None and len(self.x1) and len(self._arrows_in(view)[0]) <= MAX_ARROWS
+        d = Detail(shown, bool(len(syms)), crowded, len(self._buses_in(view)) <= MAX_BUSES, bool(arrows),
+                   int(lettered.sum()) <= MAX_TEXTS, int(self._segments_in(view).sum()) <= 2000)
+        self._detail = at, d
+        return d
+
+    def _buses_in(self, r: QRectF) -> np.ndarray:
+        return np.flatnonzero((self.bus_x >= r.left()) & (self.bus_x <= r.right()) &
+                              (self.bus_y >= r.top()) & (self.bus_y <= r.bottom()))
+
+    def _segments_in(self, r: QRectF) -> np.ndarray:
+        return (np.maximum(self.x1, self.x2) >= r.left()) & (np.minimum(self.x1, self.x2) <= r.right()) & \
+               (np.maximum(self.y1, self.y2) >= r.top()) & (np.minimum(self.y1, self.y2) <= r.bottom())
+
+    def _arrows_in(self, r: QRectF) -> tuple[np.ndarray, np.ndarray]:
+        sign = np.asarray(self.arrows)[self.seg_branch] * self.seg_dir
+        mx, my = (self.x1 + self.x2) / 2, (self.y1 + self.y2) / 2
+        return np.flatnonzero((sign != 0) & (mx >= r.left()) & (mx <= r.right())
+                              & (my >= r.top()) & (my <= r.bottom())), sign
 
     def port(self, e: np.ndarray, which: np.ndarray, radius: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Where the wire of terminal ``which`` meets the symbol of element ``e``."""
@@ -262,9 +367,8 @@ class NetworkItem(QGraphicsItem):
         x, y = self.port(e, np.zeros(len(e), np.int64), np.minimum(self.sym_size[e], CAP_PX * px))
         return np.stack([self.bus_x[b], self.bus_y[b], x, y], axis=1)
 
-    def element_lines(self, e: int, px: float) -> np.ndarray:
+    def element_lines(self, e: int, px: float, shown: np.ndarray) -> np.ndarray:
         """All segments of one element as drawn (for highlighting)."""
-        shown = self.visible_symbols(px) if not self.crowded else np.zeros(len(self.kind), bool)
         if self.model.elem_role[e] == SHUNT:
             return self.shunt_wires(np.array([e]), px) if shown[e] else np.empty((0, 4))
         return self.segment_ends(np.flatnonzero(self.seg_elem == e), px, shown)
@@ -277,33 +381,33 @@ class NetworkItem(QGraphicsItem):
         if self.model is None:
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = option.exposedRect
         px = 1.0 / max(option.levelOfDetailFromTransform(painter.worldTransform()), 1e-12)   # scene units per pixel
-        shown = self.visible_symbols(px)
-        pad = 2.0 * CAP_PX * px
-        near = shown & (self.sym_x >= r.left() - pad) & (self.sym_x <= r.right() + pad) \
-            & (self.sym_y >= r.top() - pad) & (self.sym_y <= r.bottom() + pad)
-        syms = np.flatnonzero(near)
-        self.crowded = len(syms) > MAX_SYMBOLS
-        if self.crowded:
-            syms, shown = syms[:0], np.zeros(len(shown), bool)
-        ends = self._paint_segments(painter, r, px, shown, bool(len(syms)))
-        if self.arrows is not None and len(self.x1):
-            self._paint_arrows(painter, r, px, ends)
-        self._paint_buses(painter, r, px)
+        view = view_of(painter)
+        d = self.detail(view, px)
+        self.crowded = d.crowded
+        if widget is not None:
+            self.on_screen = d.key
+        # the part to repaint (outside a window Qt gives the whole circuit, also what is
+        # not in view), with what sticks out of the lines and points beside it
+        pad = (10.0 + self._widest) * px
+        r = option.exposedRect.intersected(view).adjusted(-pad, -pad, pad, pad)
+        self._paint_segments(painter, r, px, d)
+        if d.arrows:
+            self._paint_arrows(painter, r, px, d.shown)
+        if d.buses:
+            self._paint_buses(painter, r, px)
+        syms = self._symbols_in(r, px, d.shown)
         if len(syms):
-            self._paint_symbols(painter, syms, px)
+            self._paint_symbols(painter, syms, px, d.texts)
 
-    def _paint_segments(self, painter, r, px, shown, cut: bool) -> np.ndarray | None:
+    def _paint_segments(self, painter, r, px, d: Detail) -> None:
         if not len(self.x1):
-            return None
-        vis = (np.maximum(self.x1, self.x2) >= r.left()) & (np.minimum(self.x1, self.x2) <= r.right()) & \
-              (np.maximum(self.y1, self.y2) >= r.top()) & (np.minimum(self.y1, self.y2) <= r.bottom())
-        nvis = int(vis.sum())
-        cap = Qt.PenCapStyle.FlatCap if nvis > 2000 else Qt.PenCapStyle.RoundCap
-        everything = nvis == len(vis) and not cut
+            return
+        vis = self._segments_in(r)
+        cap = Qt.PenCapStyle.RoundCap if d.round_caps else Qt.PenCapStyle.FlatCap
+        everything = not d.symbols and bool(vis.all())
         for color, width, style, idx, full in self._groups:
-            pen = _pen(color, width + (1.0 if style == S_XFMR and not cut else 0.0), style)
+            pen = _pen(color, width + (1.0 if style == S_XFMR and not d.symbols else 0.0), style)
             pen.setCapStyle(cap)
             painter.setPen(pen)
             if everything:
@@ -311,14 +415,11 @@ class NetworkItem(QGraphicsItem):
                 continue
             sel = idx[vis[idx]]
             if len(sel):
-                painter.drawLines(line_array(self.segment_ends(sel, px, shown)))
-        return shown
+                painter.drawLines(line_array(self.segment_ends(sel, px, d.shown)))
 
     def _paint_arrows(self, painter: QPainter, r: QRectF, px: float, shown: np.ndarray) -> None:
-        sign = np.asarray(self.arrows)[self.seg_branch] * self.seg_dir
-        mx, my = (self.x1 + self.x2) / 2, (self.y1 + self.y2) / 2
-        idx = np.flatnonzero((sign != 0) & (mx >= r.left()) & (mx <= r.right()) & (my >= r.top()) & (my <= r.bottom()))
-        if not 0 < len(idx) <= 3000:
+        idx, sign = self._arrows_in(r)
+        if not len(idx):
             return
         xy = self.segment_ends(idx, px, shown)
         dx, dy = xy[:, 2] - xy[:, 0], xy[:, 3] - xy[:, 1]
@@ -343,10 +444,7 @@ class NetworkItem(QGraphicsItem):
         painter.fillPath(path, QBrush(QColor.fromRgba(int(color))))
 
     def _paint_buses(self, painter: QPainter, r: QRectF, px: float) -> None:
-        vis = np.flatnonzero((self.bus_x >= r.left()) & (self.bus_x <= r.right()) &
-                             (self.bus_y >= r.top()) & (self.bus_y <= r.bottom()))
-        if not 0 < len(vis) <= MAX_BUSES:                 # markers only when zoomed in enough
-            return
+        vis = self._buses_in(r)
         s = 3.0 * px
         colors = np.full(len(vis), BUS_RGBA, np.uint32) if self.bus_color is None else self.bus_color[vis]
         painter.setPen(Qt.PenStyle.NoPen)
@@ -359,7 +457,7 @@ class NetworkItem(QGraphicsItem):
             painter.drawRects(arr)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
-    def _paint_symbols(self, painter: QPainter, idx: np.ndarray, px: float) -> None:
+    def _paint_symbols(self, painter: QPainter, idx: np.ndarray, px: float, lettered: bool) -> None:
         m = self.model
         radius = np.minimum(self.sym_size, CAP_PX * px)
         # links of controls and meters to their element, under everything else
@@ -390,8 +488,9 @@ class NetworkItem(QGraphicsItem):
                     y[:, None] + f[:, None] * (s[:, None] * u + c[:, None] * v)
 
             parts = [sym.seg_array] if len(sym.seg_array) else []
+            largest = min(self._kind_size[k], CAP_PX * px)
             for u, v, r, side in sym.circle_array.tolist():
-                n = int(np.clip(4.5 * np.sqrt(r / R * radius[e].max() / px), 6, 28))
+                n = int(np.clip(4.5 * np.sqrt(r / R * largest / px), 6, 28))
                 poly = circle_points(n) * r + np.array([u, v, u, v])
                 parts.append(np.column_stack([poly, np.full(n, side)]))
             if parts:
@@ -407,12 +506,12 @@ class NetworkItem(QGraphicsItem):
             for poly in sym.fills:
                 (xa, ya) = turned([q[0] for q in poly], [q[1] for q in poly])
                 fills.append((np.stack([xa, ya], axis=2).reshape(len(e), -1), self.sym_rgba[e, 0]))
-            if sym.texts and len(texts) <= MAX_TEXTS:
+            if sym.texts and lettered:
                 big = radius[e] >= 7.0 * px
                 texts += [(sym, *q, QColor.fromRgba(int(col))) for *q, col in
                           zip(x[big].tolist(), y[big].tolist(), radius[e][big].tolist(), self.sym_rgba[e, 0][big])]
         xy, col = np.concatenate(batches or [np.empty((0, 4))]), np.concatenate(colors or [np.empty(0, np.uint32)])
-        width = 1.4 if CAP_PX * px <= self.sym_size[idx].max() * 1.6 else 1.0
+        width = 1.4 if CAP_PX * px <= self._kind_size.max() * 1.6 else 1.0
         for c in np.unique(col).tolist():
             painter.setPen(_pen(c, width))
             painter.drawLines(line_array(xy[col == c]))
@@ -420,7 +519,7 @@ class NetworkItem(QGraphicsItem):
             for c in np.unique(col).tolist():
                 self._fill_polygons(painter, pts[col == c], c)
         if texts:
-            draw_texts(painter, texts[:MAX_TEXTS])
+            draw_texts(painter, texts)
 
     def _links(self, a, t, inline, radius) -> np.ndarray:
         """Dotted links control -> target, trimmed at both symbols (none while a
@@ -550,10 +649,10 @@ class HighlightItem(QGraphicsItem):
         pen.setCosmetic(True)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
-        shown = n.visible_symbols(px) if not n.crowded else np.zeros(len(n.kind), bool)
+        shown = n.detail(view_of(painter), px).shown
         rings = []
         for e in self.elems[:3000]:
-            lines = n.element_lines(e, px)
+            lines = n.element_lines(e, px, shown)
             if len(lines):
                 painter.drawLines(line_array(lines))
             if shown[e]:

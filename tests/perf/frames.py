@@ -8,6 +8,8 @@ import numpy as np
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QImage, QPainter
 
+from dssdraw.viz.network import MAX_SYMBOLS
+
 W, H = 1600, 900
 ZOOMS = (1, 4, 8, 11, 16, 23, 32, 64, 128)
 
@@ -38,6 +40,8 @@ def measure(scene) -> dict:
         cx, cy = float(scene.px[mid]), float(scene.py[mid])
         src = full if z == 1 else QRectF(cx - w / 2, cy - h / 2, w, h)
         px = w / W
+        drawn: list[int] = []
+        net._paint_symbols = lambda p, idx, *a: (drawn.append(len(idx)), type(net)._paint_symbols(net, p, idx, *a))
 
         def frame():
             img.fill(Qt.GlobalColor.white)
@@ -59,6 +63,9 @@ def measure(scene) -> dict:
         pick = (time.perf_counter() - t) / 20
         n = int((net.visible_symbols(px) & (net.sym_x > src.left()) & (net.sym_x < src.right())
                  & (net.sym_y > src.top()) & (net.sym_y < src.bottom())).sum())
+        # a fast frame that leaves the symbols out would prove nothing
+        assert not 0 < n <= MAX_SYMBOLS or drawn and min(drawn) >= n, (z, n, drawn)
         out["detail"].append((z, n, round(f * 1000, 1), round(d * 1000, 1), round(pick * 1000, 2)))
         out["frame"], out["drag"], out["pick"] = max(out["frame"], f), max(out["drag"], d), max(out["pick"], pick)
+    del net._paint_symbols
     return out

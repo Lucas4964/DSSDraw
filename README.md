@@ -114,7 +114,8 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Drawing times:** a click takes about 3 ms to answer; OpenDSS confirms a line in 0.07-0.56 s on IEEE 13 and IEEE 123, and in 0.9-1.5 s on IEEE 8500.
   - **Properties window:** floating by default, or docked by choice. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
-  - **Speed:** the renderer hands numpy memory to Qt without conversion. On the 100k-element feeder a frame takes 24 ms and a drag step 31 ms at full view, and less when zoomed in; on IEEE 8500, 2.8 ms and 4.1 ms.
+  - **Speed:** the renderer hands numpy memory to Qt without conversion. At any zoom, a frame takes up to 25 ms and a drag step up to 33 ms on the 100k-element feeder; on IEEE 8500, up to 7 ms and 9 ms. (Earlier figures for zoomed-in views were too low: that measurement left the symbols and bus markers out.)
+  - **Repainting parts:** what is left out when there is too much to draw is decided for the whole view, so the part Qt repaints under the pointer or while panning looks like the rest. The wire of a load stays visible when its symbol is out of view.
   - **Results stay after a move:** layout-only edits no longer discard the results, the colours or the study engine.
 
 ## Known gaps and next steps

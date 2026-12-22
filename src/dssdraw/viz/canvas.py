@@ -87,6 +87,16 @@ class CanvasView(QGraphicsView):
             self._zoomed()
             self._fitted = True
 
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        """Panning moves the pixels on the screen and paints only the new strip: if the
+        new view shows more or less detail than those pixels, paint it all."""
+        super().scrollContentsBy(dx, dy)
+        net = self.circuit_scene.net if self.scene() is not None else None
+        if net is not None and net.model is not None:
+            view = self.viewportTransform().inverted()[0].mapRect(QRectF(self.viewport().rect()))
+            if net.detail(view, self.pixel()).key != net.on_screen:
+                self.viewport().update()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._fitted:                            # e.g. a panel was docked: still show everything

@@ -2,6 +2,7 @@
 
 Modes
   select : click selects (again at the same point: the next thing under it);
+           double click opens the properties, right click a menu;
            drag a symbol or a bus, or the whole selection, to move it - wires and
            lines follow, Shift carries a bus's loads and sources along; drag on
            empty space or on a line draws a selection rectangle.
@@ -34,12 +35,14 @@ _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0
 
 class CanvasView(QGraphicsView):
     picked = pyqtSignal(str, int)                   # ("element"|"bus"|"", index)
+    activated = pyqtSignal(str, int)                # double click: ("element"|"bus", index)
+    menu_requested = pyqtSignal(str, int, QPoint)   # right click on something, global position
     hovered = pyqtSignal(str, int, QPoint)
     place_pressed = pyqtSignal(float, float)        # drawing: scene x, y
     place_moved = pyqtSignal(float, float, bool)    # ... and whether the button is dragging
     place_released = pyqtSignal(float, float, bool)
     place_left = pyqtSignal()                       # the pointer left the canvas
-    finish_requested = pyqtSignal()                 # Enter or a right click
+    finish_requested = pyqtSignal()                 # Enter, or a right click with a tool
     attach_clicked = pyqtSignal(str, int)           # hit kind, hit index
     items_moved = pyqtSignal(object, object)        # {bus: (x, y)}, {element: (x, y)} in scene coordinates
     rubber_selected = pyqtSignal(object, object)    # bus indices, element indices
@@ -62,9 +65,12 @@ class CanvasView(QGraphicsView):
         self.snap = False
         self.selected_buses: list[int] = []
         self.selected_elems: list[int] = []
-        self._cycle: tuple | None = None            # last click: position, what was under it, which was taken
+        # last click: position, what was under it, which was taken, which had been taken before
+        self._cycle: tuple | None = None
         self._press: QPoint | None = None
         self._pan_from: QPoint | None = None
+        self._panned = False                        # the pan moved: not a right click
+        self._fitted = False                        # everything in view, until a pan or a zoom
         self._space = False                         # Space held: the left button pans
         self._drag: dict | None = None
         self._band: QRubberBand | None = None
@@ -79,6 +85,12 @@ class CanvasView(QGraphicsView):
         if r.isValid():
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             self._zoomed()
+            self._fitted = True
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._fitted:                            # e.g. a panel was docked: still show everything
+            self.fit()
 
     def _zoomed(self) -> None:
         self._cycle = None
@@ -108,6 +120,7 @@ class CanvasView(QGraphicsView):
     # --------------------------------------------------------- navigation
     def pan_by(self, dx: int, dy: int) -> None:
         """Move the drawing by (dx, dy) pixels."""
+        self._fitted = False
         h, v = self.horizontalScrollBar(), self.verticalScrollBar()
         h.setValue(h.value() - dx)
         v.setValue(v.value() - dy)
@@ -163,11 +176,20 @@ class CanvasView(QGraphicsView):
         if not hits:
             self._cycle = None
             return None
-        k = 0
-        if self._cycle is not None and (pos - self._cycle[0]).manhattanLength() < CLICK_PX and self._cycle[1] == hits:
-            k = (self._cycle[2] + 1) % len(hits)
-        self._cycle = (pos, hits, k)
+        k, before = 0, None
+        if self._cycled(pos) and self._cycle[1] == hits:
+            before = self._cycle[2]
+            k = (before + 1) % len(hits)
+        self._cycle = (pos, hits, k, before)
         return hits[k]
+
+    def _cycled(self, pos: QPoint) -> bool:
+        """Whether the last click was at this point (and the circuit has not changed since)."""
+        return self._cycle is not None and (pos - self._cycle[0]).manhattanLength() < CLICK_PX
+
+    def _hit_here(self, pos: QPoint):
+        """What the last click at this point selected, or else the first thing there."""
+        return self._cycle[1][self._cycle[2]] if self._cycled(pos) else self._pick_at(pos)
 
     def set_selection(self, buses=(), elems=()) -> None:
         self.selected_buses, self.selected_elems = list(buses), list(elems)
@@ -262,6 +284,7 @@ class CanvasView(QGraphicsView):
         if b in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton) or \
                 b == Qt.MouseButton.LeftButton and (self._space or self.mode == PAN):
             self._pan_from, self._pan_button, self._pan_start = pos, b, pos
+            self._panned = False
             self._update_cursor()
             return
         if b != Qt.MouseButton.LeftButton:
@@ -271,9 +294,7 @@ class CanvasView(QGraphicsView):
             p = self.mapToScene(pos)
             self.place_pressed.emit(p.x(), p.y())
         elif self.mode == SELECT:
-            hit = self._pick_at(pos)
-            if self._cycle is not None and (pos - self._cycle[0]).manhattanLength() < CLICK_PX:
-                hit = self._cycle[1][self._cycle[2]]     # what the last click here selected
+            hit = self._hit_here(pos)
             if self._grabs(hit):
                 self._start_drag(pos, hit, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             else:
@@ -282,11 +303,26 @@ class CanvasView(QGraphicsView):
                 self._band.show()
 
     def mouseDoubleClickEvent(self, event) -> None:
-        self.mousePressEvent(event)                      # the second press of two quick clicks
+        pos = event.position().toPoint()
+        if self.mode != SELECT or self._space or event.button() != Qt.MouseButton.LeftButton:
+            self.mousePressEvent(event)                  # the second press of two quick clicks
+            return
+        if self._pan_from is not None or self._press is not None:
+            return
+        if self._cycled(pos) and self._cycle[3] is not None:
+            # the first of the two clicks went on to the next thing under the pointer:
+            # open what was selected before it
+            _pos, hits, _k, before = self._cycle
+            self._cycle = (pos, hits, before, None)
+            self.picked.emit(*hits[before])
+        hit = self._hit_here(pos)
+        if hit is not None:
+            self.activated.emit(*hit)
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint()
         if self._pan_from is not None:
+            self._panned = self._panned or (pos - self._pan_start).manhattanLength() >= CLICK_PX
             d = pos - self._pan_from
             self._pan_from = pos
             self.pan_by(d.x(), d.y())
@@ -336,9 +372,12 @@ class CanvasView(QGraphicsView):
             if event.button() == self._pan_button:
                 self._pan_from = None
                 self._update_cursor()
-                if self._pan_button == Qt.MouseButton.RightButton and \
+                if self._pan_button == Qt.MouseButton.RightButton and not self._panned and \
                         (pos - self._pan_start).manhattanLength() < CLICK_PX:
-                    self.finish_requested.emit()
+                    if self.mode != SELECT:
+                        self.finish_requested.emit()
+                    elif (hit := self._hit_here(pos)) is not None:
+                        self.menu_requested.emit(*hit, event.globalPosition().toPoint())
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)

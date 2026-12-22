@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QSettings, QSize, Qt
-from PyQt6.QtGui import QAction, QKeySequence, QPalette
-from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-                             QProgressBar, QTabWidget, QToolBar, QToolTip)
+from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt
+from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette
+from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMenu,
+                             QMessageBox, QProgressBar, QTabWidget, QToolBar, QToolTip)
 
 from ..model.circuit import LINE, SERIES, SHUNT
 from ..project.planner import RawText, SetProperty
@@ -16,6 +16,7 @@ from ..results import mapping
 from ..viz import symbols
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
+from . import settings
 from .controller import LoadedProject, ProjectController
 from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
 from .place_tool import PlaceTool
@@ -23,6 +24,8 @@ from .results_panel import ResultsPanel
 from .study_dialog import StudyDialog
 from .property_panel import PropertyPanel
 from .script_editor import ScriptEditor
+
+PROPS_SIZE = QSize(460, 620)             # properties window, the first time
 
 COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE = range(6)
 
@@ -53,15 +56,17 @@ class MainWindow(QMainWindow):
         self.results = ResultsPanel()
         left = self._dock(self.tr("Library"), self.library, Qt.DockWidgetArea.LeftDockWidgetArea)
         self._dock(self.tr("Explorer"), self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
-        right = self._dock(self.tr("Properties"), self.props, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.props_dock = self._dock(self.tr("Properties"), self.props, Qt.DockWidgetArea.RightDockWidgetArea)
         bottom = QTabWidget()
         bottom.addTab(self.messages, self.tr("Messages"))
         bottom.addTab(self.console, self.tr("Console"))
         bottom.addTab(self.results, self.tr("Results"))
         self.bottom_tabs = bottom
         out = self._dock(self.tr("Output"), bottom, Qt.DockWidgetArea.BottomDockWidgetArea)
-        self.resizeDocks([left, right], [260, 460], Qt.Orientation.Horizontal)
+        self.resizeDocks([left, self.props_dock], [260, PROPS_SIZE.width()], Qt.Orientation.Horizontal)
         self.resizeDocks([out], [220], Qt.Orientation.Vertical)
+
+        self._setup_properties_window()
 
         self._toolbar()
         self.status_engine = QLabel()
@@ -82,6 +87,8 @@ class MainWindow(QMainWindow):
         c.message.connect(self.messages.add)
         c.busy.connect(self._on_busy)
         self.canvas.picked.connect(self._on_pick)
+        self.canvas.activated.connect(lambda *_: self.open_properties())
+        self.canvas.menu_requested.connect(self._on_canvas_menu)
         self.canvas.hovered.connect(self._on_hover)
         self.canvas.attach_clicked.connect(self._on_attach_click)
         self.tool = PlaceTool(self)
@@ -98,7 +105,12 @@ class MainWindow(QMainWindow):
         self.library.itemDoubleClicked.connect(lambda item, _c: self.start_place(item.text(0)))
         self.placing: str | None = None                       # class being drawn or attached
         self.clipboard: tuple[str, str] | None = None
+        self.selected: tuple[str, str] | None = None          # class, name - at once, before the engine answers
+        self.selected_bus: str | None = None
+        self.menu: QMenu | None = None
         self.explorer.object_selected.connect(self._select_object)
+        self.explorer.object_activated.connect(self._on_explorer_activated)
+        self.explorer.object_menu.connect(self._on_explorer_menu)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
         self.props.edit_requested.connect(self._edit_property)
         self.script.commit_requested.connect(self._commit_script)
@@ -113,6 +125,115 @@ class MainWindow(QMainWindow):
         self.addDockWidget(area, d)
         return d
 
+    # -------------------------------------------------- properties window
+    def _setup_properties_window(self) -> None:
+        """The properties are a floating window, opened on demand; the user can dock
+        them at the right side instead.  The choice, place and size are remembered."""
+        s, d = settings.store(), self.props_dock
+        g = s.value("properties/geometry")
+        self._props_geometry: QRect | None = g if isinstance(g, QRect) and g.isValid() else None
+        docked = str(s.value("properties/docked", "false")).lower() == "true"
+        d.topLevelChanged.connect(self._on_props_floating)
+        if docked:
+            self._on_props_floating(False)
+        else:
+            d.setFloating(True)
+            self._on_props_floating(True)
+            d.hide()
+        self.props.dock_requested.connect(self._toggle_props_dock)
+        self.props.close_requested.connect(d.close)
+        d.visibilityChanged.connect(self._on_props_visible)
+        d.installEventFilter(self)
+
+    def _on_props_floating(self, floating: bool) -> None:
+        # while floating only the button docks it: not a drag that ends near a side,
+        # nor a double click on the title bar (see eventFilter)
+        areas = Qt.DockWidgetArea
+        self.props_dock.setAllowedAreas(areas.NoDockWidgetArea if floating else
+                                        areas.LeftDockWidgetArea | areas.RightDockWidgetArea)
+        self.props.set_floating(floating)
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.NonClientAreaMouseButtonDblClick and obj is self.props_dock:
+            return True
+        return super().eventFilter(obj, event)
+
+    def _on_props_visible(self, visible: bool) -> None:
+        if not visible and self.props_dock.isFloating():             # closed: it opens there again
+            self._props_geometry = self.props_dock.geometry()
+
+    def _toggle_props_dock(self) -> None:
+        d = self.props_dock
+        if d.isFloating():
+            self._props_geometry = d.geometry()
+            d.setFloating(False)
+            d.show()
+            self.resizeDocks([d], [PROPS_SIZE.width()], Qt.Orientation.Horizontal)
+        else:
+            d.setFloating(True)
+            self._place_props()
+            d.show()
+
+    def _place_props(self) -> None:
+        """Put the floating window where it was last, or over the right side of the diagram."""
+        g = self._props_geometry
+        # its title bar must be reachable on some screen (one may have been unplugged)
+        if g is None or not any(s.availableGeometry().intersected(QRect(g.x(), g.y() - 30, g.width(), 60)).width() >= 80
+                                for s in QGuiApplication.screens()):
+            size = PROPS_SIZE.boundedTo(QSize(PROPS_SIZE.width(), max(self.center.height() - 90, 300)))
+            corner = self.center.mapToGlobal(QPoint(self.center.width() - size.width() - 20, 70))
+            g = QRect(corner, size)
+        self.props_dock.setGeometry(g)
+
+    def open_properties(self) -> None:
+        """Show the properties of the selected element or bus."""
+        d = self.props_dock
+        if not d.isVisible():
+            if self.selected is not None and self.props.current != self.selected:
+                self.props.clear_object("%s.%s" % self.selected)       # until the engine answers
+            if d.isFloating():
+                self._place_props()
+            d.show()
+        d.raise_()
+        d.activateWindow()
+        self.props.table.setFocus()
+
+    def _save_props_window(self) -> None:
+        d, s = self.props_dock, settings.store()
+        s.setValue("properties/docked", not d.isFloating())
+        if d.isFloating() and d.isVisible():
+            self._props_geometry = d.geometry()
+        if self._props_geometry is not None:
+            s.setValue("properties/geometry", self._props_geometry)
+
+    # -------------------------------------------------------------- menus
+    def _on_canvas_menu(self, kind: str, index: int, pos: QPoint) -> None:
+        self._on_pick(kind, index)
+        self._show_menu(pos)
+
+    def _on_explorer_activated(self, cls: str, name: str) -> None:
+        self._select_object(cls, name)
+        self.open_properties()
+
+    def _on_explorer_menu(self, cls: str, name: str, pos: QPoint) -> None:
+        self._select_object(cls, name)
+        self._show_menu(pos)
+
+    def _show_menu(self, pos: QPoint) -> None:
+        """What can be done with the selected element or bus."""
+        m = QMenu(self)
+        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        m.setDefaultAction(m.addAction(self.tr("Properties"), self.open_properties))
+        if self.selected is not None:
+            m.addSeparator()
+            m.addAction(self.act_copy)
+            m.addAction(self.act_delete)
+            if self.selected[0].lower() == "line":
+                m.addAction(self.act_split)
+        self.menu = m
+        m.popup(pos)
+
+    # ------------------------------------------------------------ toolbars
     def _toolbar(self) -> None:
         tb = QToolBar(self.tr("Main"), self)
         tb.setObjectName("main-toolbar")
@@ -345,6 +466,12 @@ class MainWindow(QMainWindow):
         self.ctl.apply([], self.tr("Move %d item(s)") % (len(buses) + len(elems)), layout=self.scene.drop(buses, elems))
 
     def _on_rubber(self, buses: list, elems: list) -> None:
+        if len(buses) + len(elems) == 1:
+            self._on_pick(*(("bus", buses[0]) if buses else ("element", elems[0])))
+        else:                                             # a group: Copy and Delete act on one element
+            self.selected = self.selected_bus = None
+            self.props.clear_object()
+            self.explorer.clear_current()
         self.statusBar().showMessage(self.tr("%d bus(es), %d element(s) selected") % (len(buses), len(elems)), 4000)
 
     def align(self, axis: str) -> None:
@@ -361,9 +488,10 @@ class MainWindow(QMainWindow):
                              {k: v for (what, k), v in new.items() if what == "element"})
 
     def delete_selected(self) -> None:
-        if self.props.current is None:
+        if self.selected is None:
+            self.statusBar().showMessage(self.tr("Select one element"), 4000)
             return
-        cls, name = self.props.current
+        cls, name = self.selected
 
         def confirm(others: list[str]) -> bool:
             r = QMessageBox.question(self, self.tr("Delete"),
@@ -374,8 +502,8 @@ class MainWindow(QMainWindow):
         self.ctl.delete_object(cls, name, confirm)
 
     def copy_selected(self) -> None:
-        if self.props.current is not None:
-            self.clipboard = self.props.current
+        if self.selected is not None:
+            self.clipboard = self.selected
             self.statusBar().showMessage(self.tr("Copied %s.%s") % self.clipboard, 3000)
 
     def paste(self) -> None:
@@ -409,10 +537,10 @@ class MainWindow(QMainWindow):
                       on_done=lambda info: self._after_create(*info))
 
     def split_selected(self) -> None:
-        if self.props.current is None or self.project is None or self.props.current[0].lower() != "line":
+        if self.selected is None or self.project is None or self.selected[0].lower() != "line":
             self.statusBar().showMessage(self.tr("Select a Line to split"), 4000)
             return
-        name = self.props.current[1]
+        name = self.selected[1]
         m = self.project.model
         e = m.elem_index.get(f"line.{name}".lower())
         ks = [k for k in range(len(m.branch_elem)) if m.branch_elem[k] == e]
@@ -436,7 +564,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             return
         path, _ = QFileDialog.getSaveFileName(self, self.tr("New circuit (master file)"),
-                                              QSettings("dssdraw", "dssdraw").value("last_dir", ""),
+                                              settings.store().value("last_dir", ""),
                                               self.tr("OpenDSS scripts (*.dss)"))
         if path:
             self.ctl.new_project(path)
@@ -445,11 +573,11 @@ class MainWindow(QMainWindow):
     def open_dialog(self) -> None:
         if not self._confirm_discard():
             return
-        last = QSettings("dssdraw", "dssdraw").value("last_dir", "")
+        last = settings.store().value("last_dir", "")
         path, _ = QFileDialog.getOpenFileName(self, self.tr("Open OpenDSS master file"), last,
                                               self.tr("OpenDSS scripts (*.dss *.DSS);;All files (*)"))
         if path:
-            QSettings("dssdraw", "dssdraw").setValue("last_dir", str(Path(path).parent))
+            settings.store().setValue("last_dir", str(Path(path).parent))
             self.ctl.open(path)
 
     def save(self) -> None:
@@ -482,6 +610,7 @@ class MainWindow(QMainWindow):
         self.tool.reset()
         if self.placing is not None:
             self._use_mode("select")
+        self.selected = self.selected_bus = None
         self.canvas.set_selection()
         self.scene.load(p.model, p.layout, unit=p.unit)
         self.canvas.fit()
@@ -516,13 +645,21 @@ class MainWindow(QMainWindow):
         if not same_circuit and self.color_mode.currentIndex() != COLOR_LEVELS:
             self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
-        if self.props.current is not None and not same_circuit:
-            cls, name = self.props.current
+        if not same_circuit:
+            self._refresh_selected()
+
+    def _refresh_selected(self) -> None:
+        """Show the current values of what is selected, if it still exists."""
+        p = self.project
+        if self.selected is not None:
+            cls, name = self.selected
             if name.lower() in (n.lower() for n in p.objects.get(cls, [])):
                 self._select_object(cls, name)
             else:
-                self.props.clear_object()
-                self.canvas.set_selection()
+                self._on_pick("", -1)
+        elif self.selected_bus is not None:
+            j = p.model.bus_index.get(self.selected_bus.lower())
+            self._on_pick(*(("", -1) if j is None else ("bus", j)))
 
     def _on_dirty(self, dirty: bool) -> None:
         self.dirty = dirty
@@ -531,8 +668,7 @@ class MainWindow(QMainWindow):
     def _on_tx(self, r) -> None:
         if not r.ok:
             self.statusBar().showMessage(f"{r.label}: " + "; ".join(r.diagnostics)[:300], 8000)
-            if self.props.current is not None:          # show the value the engine kept
-                self._select_object(*self.props.current)
+            self._refresh_selected()                    # show the value the engine kept
 
     def _on_script_pending(self, pending: bool) -> None:
         why = self.tr("The script has uncommitted edits (Ctrl+Enter, or wait a second)")
@@ -567,6 +703,7 @@ class MainWindow(QMainWindow):
             self.color_mode.setCurrentIndex(COLOR_VOLTAGE)
         else:
             self._apply_coloring()
+        self._refresh_selected()                        # operating values, bus voltage
 
     def _apply_coloring(self) -> None:
         mode = self.color_mode.currentIndex()
@@ -596,29 +733,33 @@ class MainWindow(QMainWindow):
             self.explorer.reveal(cls, name)
         elif kind == "bus":
             self.canvas.set_selection([index])
-            self.props.clear_object()
+            self.explorer.clear_current()
             bus = p.model.bus_names[index]
+            self.selected, self.selected_bus = None, bus
             here = [p.model.elem_names[e] for e in p.model.elements_at_bus(index)]
-            self.props.title.setText(f"Bus {bus}")
             info = f"kV base {p.model.bus_kvbase[index]:.4g}, nodes {p.model.bus_nodes[index]}"
             if self.vmin is not None and not np.isnan(self.vmin[index]):
                 info += f", V {self.vmin[index]:.4f}-{self.vmax[index]:.4f} pu"
-            self.props.where.setText(info + "\n" + ", ".join(here[:30]))
+            self.props.clear_object(f"Bus {bus}", info + "\n" + ", ".join(here[:30]))
         else:
+            self.selected = self.selected_bus = None
             self.canvas.set_selection()
+            self.explorer.clear_current()
+            self.props.clear_object()
 
     def _select_object(self, cls: str, name: str) -> None:
         p = self.project
         if p is None:
             return
+        self.selected, self.selected_bus = (cls, name), None
         elem = p.model.elem_index.get(f"{cls}.{name}".lower())
         self.canvas.set_selection([], [] if elem is None else [elem])
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
         rev = p.revision
 
         def show(defined, operating, locs):
-            if self.project is None or self.project.revision != rev:
-                return                                         # a newer change will refresh
+            if self.project is None or self.project.revision != rev or self.selected != (cls, name):
+                return                                         # a newer change will refresh, or it is not selected now
             self.props.show_object(ci, cls, name, defined, operating, locs)
 
         self.ctl.request_properties(cls, name, show)
@@ -658,5 +799,6 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             event.ignore()
             return
+        self._save_props_window()
         self.ctl.shutdown()
         super().closeEvent(event)

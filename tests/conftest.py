@@ -47,6 +47,12 @@ def corpus_available() -> bool:
     return DISTRIB.is_dir()
 
 
+@pytest.fixture(autouse=True)
+def _own_settings(tmp_path, monkeypatch):
+    """The tests never read or change the user's preferences."""
+    monkeypatch.setenv("DSSDRAW_SETTINGS", str(tmp_path / "settings.ini"))
+
+
 @pytest.fixture
 def case_copy(tmp_path):
     """Copy a corpus case folder to a temp dir and return its master path.

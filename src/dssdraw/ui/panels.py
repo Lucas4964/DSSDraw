@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                              QPlainTextEdit, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
@@ -53,6 +53,8 @@ class ExplorerPanel(QWidget):
     """Hierarchical explorer: classes -> objects (children created on expand)."""
 
     object_selected = pyqtSignal(str, str)
+    object_activated = pyqtSignal(str, str)              # double click
+    object_menu = pyqtSignal(str, str, QPoint)           # right click, global position
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -67,6 +69,10 @@ class ExplorerPanel(QWidget):
         self._objects: dict[str, list[str]] = {}
         self.tree.itemExpanded.connect(self._fill)
         self.tree.currentItemChanged.connect(self._current)
+        self.tree.itemDoubleClicked.connect(lambda item, _c: self._emit(item, self.object_activated))
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(
+            lambda p: self._emit(self.tree.itemAt(p), self.object_menu, self.tree.viewport().mapToGlobal(p)))
         self.filter.textChanged.connect(self._refilter)
 
     def set_objects(self, objects: dict[str, list[str]]) -> None:
@@ -100,9 +106,18 @@ class ExplorerPanel(QWidget):
             item.addChild(ch)
 
     def _current(self, cur: QTreeWidgetItem, _prev) -> None:
-        data = cur.data(0, Qt.ItemDataRole.UserRole) if cur else None
+        self._emit(cur, self.object_selected)
+
+    @staticmethod
+    def _emit(item: QTreeWidgetItem | None, signal, *args) -> None:
+        data = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         if data and data[0] == "object":
-            self.object_selected.emit(data[1], data[2])
+            signal.emit(data[1], data[2], *args)
+
+    def clear_current(self) -> None:
+        self.tree.blockSignals(True)
+        self.tree.setCurrentItem(None)
+        self.tree.blockSignals(False)
 
     def reveal(self, cls: str, name: str) -> None:
         for i in range(self.tree.topLevelItemCount()):

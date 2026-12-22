@@ -11,10 +11,10 @@ from __future__ import annotations
 import re
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont
+from PyQt6.QtGui import QBrush, QColor, QFont, QPalette
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                              QPlainTextEdit, QSpinBox, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
-                             QVBoxLayout, QWidget)
+                             QToolButton, QVBoxLayout, QWidget)
 
 from ..schema import curated
 from ..schema import model as sm
@@ -80,6 +80,8 @@ class _Delegate(QStyledItemDelegate):
 
 class PropertyPanel(QWidget):
     edit_requested = pyqtSignal(str, str, str, str, object)   # cls, name, prop, value, winding|None
+    dock_requested = pyqtSignal()                             # the dock / float button
+    close_requested = pyqtSignal()                            # Esc
 
     COLS = ["Property", "Defined", "Operating", "Default", "Unit", "Type"]
 
@@ -91,6 +93,11 @@ class PropertyPanel(QWidget):
         f = self.title.font()
         f.setBold(True)
         self.title.setFont(f)
+        self.dock_button = QToolButton()
+        self.dock_button.clicked.connect(self.dock_requested)
+        head = QHBoxLayout()
+        head.addWidget(self.title, 1)
+        head.addWidget(self.dock_button)
         self.where = QLabel()
         self.where.setWordWrap(True)
         self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -116,7 +123,7 @@ class PropertyPanel(QWidget):
         hh.setStretchLastSection(True)
         self.help = QPlainTextEdit(readOnly=True)
         self.help.setMaximumHeight(110)
-        lay.addWidget(self.title)
+        lay.addLayout(head)
         lay.addWidget(self.where)
         lay.addLayout(wrow)
         lay.addWidget(self.table, 1)
@@ -131,8 +138,21 @@ class PropertyPanel(QWidget):
         self.objects: dict[str, list[str]] = {}
         self.read_only = False
         self._set_winding_visible(False)
+        self.set_floating(True)
 
     # -------------------------------------------------------------- state
+    def set_floating(self, floating: bool) -> None:
+        self.floating = floating
+        self.dock_button.setText(self.tr("Dock on the right") if floating else self.tr("Float"))
+        self.dock_button.setToolTip(self.tr("Keep the properties at the right side of the main window") if floating
+                                    else self.tr("Show the properties in a window of their own"))
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape and self.floating:       # (an open cell editor takes its own Esc)
+            self.close_requested.emit()
+            return
+        super().keyPressEvent(event)
+
     def set_objects(self, objects: dict[str, list[str]]) -> None:
         self.objects = objects
 
@@ -141,11 +161,12 @@ class PropertyPanel(QWidget):
         self.table.setToolTip(why if on else "")
         self._refill()
 
-    def clear_object(self) -> None:
+    def clear_object(self, title: str = "", where: str = "") -> None:
+        """No table: nothing is selected, or a bus (``title`` and ``where`` describe it)."""
         self.current = None
         self._defined = self._operating = None
-        self.title.setText(self.tr("No selection"))
-        self.where.clear()
+        self.title.setText(title or self.tr("No selection"))
+        self.where.setText(where)
         self.table.setRowCount(0)
         self.help.clear()
         self._set_winding_visible(False)
@@ -205,6 +226,9 @@ class PropertyPanel(QWidget):
         self._infos = []
         bold = QFont()
         bold.setBold(True)
+        italic = QFont()
+        italic.setItalic(True)
+        faint = QBrush(self.palette().color(QPalette.ColorRole.PlaceholderText))      # follows the theme
         for r, (n, v) in enumerate(zip(names, values)):
             info = ci.properties[r] if ci and r < len(ci.properties) and ci.properties[r].name == n else None
             self._infos.append(info)
@@ -231,8 +255,9 @@ class PropertyPanel(QWidget):
                 self.table.setItem(r, c, it)
             if info is not None and dk == sm.STATIC and v.strip() != default.strip() and not per_w:
                 self.table.item(r, COL_DEFINED).setFont(bold)
+            self.table.item(r, COL_DEFAULT).setForeground(faint)
             if info is not None and dk != sm.STATIC:
-                self.table.item(r, COL_DEFAULT).setForeground(QBrush(QColor("#888888")))
+                self.table.item(r, COL_DEFAULT).setFont(italic)
                 self.table.item(r, COL_DEFAULT).setToolTip(self.tr("Default is %s (not a fixed value)") % dk)
             if ops is not None and op != v:
                 self.table.item(r, COL_OPERATING).setForeground(QBrush(QColor("#c1121f")))

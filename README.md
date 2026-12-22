@@ -16,6 +16,7 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | Zoom | Mouse wheel, at the cursor |
 | See everything | **F** or the **Fit** button |
 | Select | Click a symbol, a bus or a line; the pointer highlights what a click takes. Click again at the same point for the next thing under it |
+| See and edit properties | Double click a symbol, a line or a bus, or right click it and choose **Properties**. Objects that are not on the diagram (LineCode, LoadShape...) open the same way from the Explorer |
 | Move | Drag a symbol or a bus: the wires follow. Shift + drag a bus carries its loads and sources along |
 | Move a group | Drag a rectangle from an empty place, then drag any of the selected symbols |
 | Draw lines | **L** or the **Line** button, then click bus after bus (or empty space, for a new bus): each line starts at the end of the last one. Right click or Enter ends the sequence, Esc leaves the tool. Dragging from bus to bus also works |
@@ -23,6 +24,8 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | Draw a load, generator, capacitor or reactor | **O**, **G**, **C** or **R**, then click a bus. Press on the bus and drag to choose where the symbol goes |
 | Any other class | Double click it in the Library |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
+
+The properties are one floating window that follows the selection; Esc closes it, and it opens again where it was left. **Dock on the right** keeps it at the side of the main window instead, and **Float** undoes that; the choice is remembered. The right-click menu also has Copy, Delete and, for lines, Split line.
 
 While drawing, the nearest bus attracts the pointer and a label tells whether a click uses it or creates a new one. Dashed orange elements are waiting for OpenDSS; drawing can go on meanwhile. The one-letter shortcuts work while the diagram has the focus (**S** selects, **H** pans).
 
@@ -109,6 +112,8 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Symbols in IEC 60617 style** (`viz/symbols.py`): transformers with 2 and 3 windings, autotransformer, regulator, switch (in its actual state), fuse, breaker/recloser, sources, machines, PV, storage, wind, converter, load, capacitor, reactor, fault, meters and controls. Any other class gets a box with its name. They follow common usage and were not checked against the paid standard.
   - **Fluid drawing** (`ui/place_tool.py`, `viz/ghost.py`): preview, a 14 px magnet, lines in sequence, and provisional elements while the engine confirms. New bus names are resolved on the session thread, so a line can start at a bus that is still being created. If OpenDSS refuses an element, it disappears, with a message, and so do the ones that started from its new bus.
   - **Drawing times:** a click takes about 3 ms to answer; OpenDSS confirms a line in 0.07-0.56 s on IEEE 13 and IEEE 123, and in 0.9-1.5 s on IEEE 8500.
+  - **Properties window:** floating by default, or docked by choice. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
+  - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
   - **Speed:** the renderer hands numpy memory to Qt without conversion. On the 100k-element feeder a frame takes 24 ms and a drag step 31 ms at full view, and less when zoomed in; on IEEE 8500, 2.8 ms and 4.1 ms.
   - **Results stay after a move:** layout-only edits no longer discard the results, the colours or the study engine.
 

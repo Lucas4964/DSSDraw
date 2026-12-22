@@ -17,17 +17,16 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-import numpy as np
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..layout.elements import SYMBOL, free_spot
 from ..model.circuit import SERIES, SHUNT
+from ..project import connection
 from ..project.operations import terminal_count
 from ..project.planner import PlanError
+from ..viz.canvas import MAGNET_PX
 from ..viz.ghost import Shape
 from ..viz.symbols import kind_for_class
-
-MAGNET_PX = 14.0
 
 
 class NewBus:
@@ -121,14 +120,10 @@ class PlaceTool(QObject):
     # -------------------------------------------------------------- pointer
     def _target(self, x: float, y: float) -> Terminal:
         """The bus that attracts the pointer, or a new one at the (snapped) point."""
-        reach = MAGNET_PX * self.w.canvas.pixel()
-        sc = self.scene
-        best, found = reach, None
-        if len(sc.px):
-            d = np.hypot(sc.px - x, sc.py - y)
-            j = int(np.argmin(d))
-            if d[j] <= best:
-                best, found = float(d[j]), Terminal(float(sc.px[j]), float(sc.py[j]), bus=sc.model.bus_names[j])
+        best, found, sc = MAGNET_PX * self.w.canvas.pixel(), None, self.scene
+        if (j := sc.bus_near(x, y, best)) is not None:
+            found = Terminal(float(sc.px[j]), float(sc.py[j]), bus=sc.model.bus_names[j])
+            best = math.hypot(found.x - x, found.y - y)
         waiting = [t for p in self.pending for t in p.buses]
         for t in waiting + ([self.first] if self.first is not None else []):
             d = math.hypot(t.x - x, t.y - y)
@@ -262,7 +257,7 @@ class PlaceTool(QObject):
     # ------------------------------------------------------------- creating
     def _create(self, terminals: list[Terminal], spot: tuple[float, float] | None) -> None:
         w, cls = self.w, self.cls
-        name, phases, nodes, wanted = w.take_place_options()
+        name, letters, wanted = w.take_place_options()
         s = w.ctl.session
         owned = [t for t in terminals if t.new is not None and not t.new.sent]       # the buses this edit creates
         for t in owned:
@@ -282,8 +277,9 @@ class PlaceTool(QObject):
                     taken.add(bus)
                     t.new.name = bus
                     layout[bus] = (float(t.x), float(-t.y))
-                names.append(bus + (f".{nodes}" if nodes else ""))
-            c, created = ops.create_element(cls, names, name=name, phases=phases)
+                names.append(bus)
+            phases, specs, extra = connection.for_new(ops.s.schema.cls(cls), letters, names)
+            c, created = ops.create_element(cls, specs, name=name, phases=phases, extra=extra)
             if spot is not None:
                 layout[f"{cls}.{created}"] = (float(spot[0]), float(-spot[1]))
             return [c], layout, (cls, created)

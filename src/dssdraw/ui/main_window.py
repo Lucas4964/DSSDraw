@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxL
                              QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from ..model.circuit import LINE, SERIES, SHUNT
-from ..project import circuit
+from ..project import circuit, connection
 from ..project.planner import RawText, SetProperty
 from ..results import mapping
 from ..viz import symbols
@@ -20,6 +20,7 @@ from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from . import errors, settings
 from .circuit_dialog import CircuitDialog
+from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
 from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
 from .place_tool import PlaceTool
@@ -130,6 +131,7 @@ class MainWindow(QMainWindow):
         c.outside_changed.connect(self._on_outside_changed)
         c.save_failed.connect(self._on_save_failed)
         c.recovery_found.connect(self._on_recovery_found)
+        c.confirm_expression = self._confirm_expression
         self._asking = False
         QGuiApplication.instance().applicationStateChanged.connect(self._on_app_state)
         self.canvas.picked.connect(self._on_pick)
@@ -146,6 +148,8 @@ class MainWindow(QMainWindow):
         self.tool.created.connect(self._after_create)
         self.tool.prompt.connect(self.statusBar().showMessage)
         self.canvas.items_moved.connect(self._on_items_moved)
+        self.canvas.reconnected.connect(self._on_reconnected)
+        self.canvas.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
         self.canvas.rubber_selected.connect(self._on_rubber)
         self.canvas.mode_cancelled.connect(self._cancel_place)
         self.library.itemDoubleClicked.connect(lambda item, _c: self.start_place(item.text(0)))
@@ -279,6 +283,8 @@ class MainWindow(QMainWindow):
             m.addAction(self.act_delete)
             if self.selected[0].lower() == "line":
                 m.addAction(self.act_split)
+            if connection.has_buses(self.ctl.schema.cls(self.selected[0])):
+                m.insertAction(self.act_copy, self.act_connection)
         self.menu = m
         m.popup(pos)
 
@@ -383,6 +389,7 @@ class MainWindow(QMainWindow):
         self.act_paste = QAction(self.tr("Paste"), self, shortcut=QKeySequence.StandardKey.Paste,
                                  triggered=self.paste)
         self.act_split = QAction(self.tr("Split line"), self, triggered=self.split_selected)
+        self.act_connection = QAction(self.tr("Connection..."), self, triggered=self.connection_dialog)
         self.act_export = QAction(self.tr("Export (OpenDSS Save Circuit)..."), self, triggered=self.export_dialog)
         self.act_align_h = QAction(self.tr("Align H"), self, triggered=lambda: self.align("h"))
         self.act_align_v = QAction(self.tr("Align V"), self, triggered=lambda: self.align("v"))
@@ -399,12 +406,13 @@ class MainWindow(QMainWindow):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addWidget(QLabel(self.tr(" Phases: ")))
-        self.place_phases = QComboBox()
-        self.place_phases.addItems([self.tr("default"), "1", "2", "3"])
-        tb.addWidget(self.place_phases)
-        tb.addWidget(QLabel(self.tr(" Nodes: ")))
-        self.place_nodes = QLineEdit(placeholderText=self.tr("e.g. 1.2 (default: OpenDSS)"), maximumWidth=150)
-        tb.addWidget(self.place_nodes)
+        self.phase_buttons: dict[str, QToolButton] = {}
+        for c in "ABCN":
+            b = self.phase_buttons[c] = QToolButton(text=c, checkable=True, checked=c != "N")
+            b.setToolTip(self.tr("Neutral conductor (node 4) of the next elements") if c == "N" else
+                         self.tr("Phase %s of the next elements. Two phases without N: between the two") % c)
+            b.clicked.connect(lambda on, c=c: self._on_phase_button(c, on))
+            tb.addWidget(b)
         tb.addWidget(QLabel(self.tr(" Name: ")))
         self.place_name = QLineEdit(placeholderText=self.tr("automatic"), maximumWidth=140)
         tb.addWidget(self.place_name)
@@ -454,14 +462,18 @@ class MainWindow(QMainWindow):
         self.tool.start(ci.name)
         self._sync_tools()
 
-    def take_place_options(self) -> tuple[str | None, int | None, str, list[str]]:
-        """Name, phases, nodes and new bus names typed in the toolbar; names are used once."""
+    def _on_phase_button(self, c: str, on: bool) -> None:
+        if not on and not any(self.phase_buttons[p].isChecked() for p in "ABC"):
+            self.phase_buttons[c].setChecked(True)                  # an element has one phase at least
+
+    def take_place_options(self) -> tuple[str | None, str, list[str]]:
+        """Name, phases ("ABC", "AN"...) and new bus names chosen in the toolbar; names are used once."""
         name = self.place_name.text().strip() or None
-        nodes = self.place_nodes.text().strip().strip(".")
+        letters = "".join(c for c, b in self.phase_buttons.items() if b.isChecked())
         buses = [b.strip() for b in self.place_bus.text().split(",") if b.strip()]
         self.place_name.clear()
         self.place_bus.clear()
-        return name, self._phases(), nodes, buses
+        return name, letters, buses
 
     def _on_finish(self) -> None:
         """Enter or right click: end the sequence of lines, or leave the tool if there is none."""
@@ -490,10 +502,6 @@ class MainWindow(QMainWindow):
         self.tool.stop()
         self._sync_tools()
         self.statusBar().clearMessage()
-
-    def _phases(self) -> int | None:
-        t = self.place_phases.currentText()
-        return int(t) if t.isdigit() else None
 
     def _on_attach_click(self, kind: str, index: int) -> None:
         if self.project is None or self.placing is None:
@@ -689,6 +697,47 @@ class MainWindow(QMainWindow):
             d.open()
 
         self.ctl.request_circuit(show)
+
+    def connection_dialog(self) -> None:
+        """Buses, phases, wye or delta of the selected element; OK makes them one undoable edit."""
+        if self.selected is None:
+            return
+        self._commit_typed()
+
+        def show(c) -> None:
+            d = ConnectionDialog(c, list(self.project.model.bus_names), self)
+
+            def submit() -> None:
+                intents = connection.changes(c, d.value)
+                if intents:
+                    d.setEnabled(False)
+                    self._apply_edits(self.tr("Connection of %s.%s") % (c.cls, c.name), intents, answer)
+                else:
+                    d.finish(True)
+
+            def answer(taken: bool, error: str) -> None:
+                d.setEnabled(True)
+                d.finish(taken, error or self.tr("OpenDSS did not take this connection"))
+
+            d.submitted.connect(submit)
+            d.open()
+
+        self.ctl.request_connection(*self.selected, show)
+
+    def _on_reconnected(self, elem: int, old: int, new: int) -> None:
+        """A terminal was dragged to another bus."""
+        m = self.project.model
+        cls, name = m.elem_names[elem].split(".", 1)
+        if m.elem_role[elem] != SHUNT and {new if b == old else b for b in m.elem_buses[elem]} == {new}:
+            self.statusBar().showMessage(self.tr("Not reconnected: both ends would be on the same bus"), 6000)
+            return
+        a, b = m.bus_names[old], m.bus_names[new]
+        self.ctl.edit(self.tr("%s.%s from %s to %s") % (cls, name, a, b),
+                      lambda ops: (connection.reconnect(ops.s, cls, name, a, b), None, None))
+
+    def _confirm_expression(self, what: str) -> bool:
+        text = self.tr("%s.\n\nPut the new value in its place? The rest of the script does not change.") % what
+        return self._ask(self.tr("Replace an expression"), text, [self.tr("Replace"), self.tr("Cancel")]) == 0
 
     # ------------------------------------------------------------- actions
     def open_dialog(self) -> None:

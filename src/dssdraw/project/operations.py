@@ -86,16 +86,17 @@ class Operations:
         else:
             for k, b in enumerate(buses[:2]):
                 props.append((f"bus{k + 1}", b))
-        return Create(ci.name, name, tuple(props) + tuple(extra) + self._rated_kv(ci, buses, phases)), name
+        return Create(ci.name, name, tuple(props) + tuple(extra) + self._rated_kv(ci, buses, phases, extra)), name
 
-    def _rated_kv(self, ci, buses: list[str], phases: int | None) -> tuple:
+    def _rated_kv(self, ci, buses: list[str], phases: int | None, extra: tuple = ()) -> tuple:
         """The kV of a new element is the one of its bus, not the 12.47 of OpenDSS.
         Nothing where the bus has no voltage base."""
         names = {p.name.lower(): p.name for p in ci.properties}
         if "kv" not in names or not buses:
             return ()
         n = phases or int(float(ci.resolve("phases").default or 3))
-        volts = [f"{v:.6g}" if v > 0 else None for v in self.s.engine.call("bus_kv", [(b, n, "") for b in buses[:2]])]
+        conn = dict(extra).get("conn", "")
+        volts = [f"{v:.6g}" if v > 0 else None for v in self.s.engine.call("bus_kv", [(b, n, conn) for b in buses[:2]])]
         if ci.name.lower() in curated.per_winding():
             return tuple(p for k, v in enumerate(volts, 1) if v for p in (("wdg", str(k)), (names["kv"], v)))
         return ((names["kv"], volts[0]),) if volts[0] else ()

@@ -97,6 +97,10 @@ class PlanError(ValueError):
     pass
 
 
+class NeedsConfirmation(PlanError):
+    """The value to replace is a variable or an expression: ``SetProperty(force=True)`` does it."""
+
+
 @dataclass
 class Plan:
     edits: list[TextEdit] = field(default_factory=list)
@@ -202,8 +206,8 @@ class EditPlanner:
         tok = sf.tokens(self.doc.statements[i].line)[k]
         old = tok.value
         if not force and (old.startswith("@") or (tok.quote == "(" and numeric and not (listed and _PLAIN_LIST.match(old)))):
-            raise PlanError(f"{self.doc.location(self.doc.statements[i])}: value {old!r} is an expression "
-                            f"(@variable or RPN); replacing it needs confirmation (force=True)")
+            raise NeedsConfirmation(f"{self.doc.location(self.doc.statements[i])}: the value is written as {old!r}, "
+                                    f"a variable or an expression")
         enc = self._enc(sf)
         bracketed = format_value(value) == value and engine_value(value) != value      # brings its own brackets
         if tok.quoted and tok.value_span[1] > tok.inner_span[1] and not bracketed:

@@ -12,7 +12,8 @@ What is drawn:
 * *symbols* (:mod:`.symbols`) with the wires of single-bus elements, when they
   are big enough on the screen and not too many.  Their size follows the drawing
   up to ``CAP_PX``; below ``MIN_PX`` only the segments remain;
-* bus markers, above a zoom threshold.
+* bus markers, above a zoom threshold;
+* texts beside them (:mod:`.labels`), where they fit.
 
 What is left out when there is too much to draw (:class:`Detail`) is decided for the
 whole view, never for the part being repainted: Qt often repaints a few pixels only
@@ -33,6 +34,7 @@ from PyQt6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QGraphicsItem, QStyleOptionGraphicsItem
 
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
+from . import labels
 from .symbols import R, SYMBOLS, circle_points, draw_texts, symbol_kinds
 
 # Segment styles
@@ -42,6 +44,7 @@ SELECT_COLOR = QColor("#ff8c00")
 HOVER_COLOR = QColor("#4895ef")
 CAP_PX, MIN_PX = 16.0, 3.5          # symbol radius on the screen: largest, smallest drawn
 MAX_SYMBOLS, MAX_BUSES, MAX_TEXTS, MAX_ARROWS = 1500, 1500, 700, 3000     # more than this in view: none drawn
+SIGN_PX = 11.0                      # smallest radius with wye and delta in it
 PICK_PX = 6.0
 
 
@@ -89,10 +92,12 @@ class Detail:
     arrows: bool
     texts: bool
     round_caps: bool
+    labels: list                   # labels.Label
+    places: int                    # Labels.serial: which choice of places they come from
 
     @property
     def key(self) -> tuple:
-        return self.symbols, self.crowded, self.buses, self.arrows, self.texts, self.round_caps
+        return self.symbols, self.crowded, self.buses, self.arrows, self.texts, self.round_caps, self.places
 
 
 def view_of(painter: QPainter) -> QRectF:
@@ -114,6 +119,7 @@ class NetworkItem(QGraphicsItem):
         self._widest = 0.0                       # widest line, in pixels
         self._box: tuple | None = None           # see _extents
         self.overlay = self.bus_color = self.overlay_width = self.arrows = None
+        self.labels = labels.Labels()
         self._clear_arrays()
 
     def _clear_arrays(self) -> None:
@@ -168,11 +174,17 @@ class NetworkItem(QGraphicsItem):
         self._round = np.array([s.free or len(s.circles) > 0 and s.circles[0][:3] == (0, 0, 16) for s in SYMBOLS])
         self._boxed = np.array([len(s.upright) > 0 and not s.circles for s in SYMBOLS])
         self._ports = np.array([s.port_array for s in SYMBOLS]).reshape(n, 3, 2) / R
-        self._reach = np.array([s.reach for s in SYMBOLS])
+        self.reach = np.array([s.reach for s in SYMBOLS])
         self.bus_level = kv_rgba(np.asarray(m.bus_kvbase, float)) if m.n_buses else np.empty(0, np.uint32)
         self._colorize()
 
-    def set_positions(self, bus_x, bus_y, sym_x, sym_y, sym_size, sym_angle) -> None:
+    def set_labels(self, bus: list[str] | None, elem: list[str] | None, short: list[str] | None = None) -> None:
+        """Texts of the buses and elements (see ``Labels.set_texts``)."""
+        self.labels.set_texts(bus, elem, short)
+        self._detail = None
+        self.update()
+
+    def set_positions(self, bus_x, bus_y, sym_x, sym_y, sym_size, sym_angle, dragging: bool = False) -> None:
         """Positions in scene coordinates (the arrays are kept, not copied)."""
         self.prepareGeometryChange()
         m = self.model
@@ -197,6 +209,10 @@ class NetworkItem(QGraphicsItem):
             self.y2 = np.where(line, bus_y[far], sym_y[s])
         else:
             self.x1 = self.y1 = self.x2 = self.y2 = np.empty(0)
+        if dragging:
+            self.labels.follow(self)
+        else:
+            self.labels.forget()
         self._box = None
         self._bound()
         self._fill_groups()
@@ -326,8 +342,10 @@ class NetworkItem(QGraphicsItem):
             syms, shown = syms[:0], np.zeros(len(shown), bool)
         lettered = self._lettered[self.kind[syms]] & (self.sym_size[syms] >= 7.0 * px)
         arrows = self.arrows is not None and len(self.x1) and len(self._arrows_in(view)[0]) <= MAX_ARROWS
-        d = Detail(shown, bool(len(syms)), crowded, len(self._buses_in(view)) <= MAX_BUSES, bool(arrows),
-                   int(lettered.sum()) <= MAX_TEXTS, int(self._segments_in(view).sum()) <= 2000)
+        buses = len(self._buses_in(view)) <= MAX_BUSES
+        d = Detail(shown, bool(len(syms)), crowded, buses, bool(arrows),
+                   int(lettered.sum()) <= MAX_TEXTS, int(self._segments_in(view).sum()) <= 2000,
+                   self.labels.place(self, view, px, shown, crowded, buses), self.labels.serial)
         self._detail = at, d
         return d
 
@@ -399,6 +417,7 @@ class NetworkItem(QGraphicsItem):
         syms = self._symbols_in(r, px, d.shown)
         if len(syms):
             self._paint_symbols(painter, syms, px, d.texts)
+        self.labels.paint(painter, d.labels, r)
 
     def _paint_segments(self, painter, r, px, d: Detail) -> None:
         if not len(self.x1):
@@ -498,11 +517,12 @@ class NetworkItem(QGraphicsItem):
                 (xa, ya), (xb, yb) = turned(p[:, 0], p[:, 1]), turned(p[:, 2], p[:, 3])
                 batches.append(np.stack([xa, ya, xb, yb], axis=2).reshape(-1, 4))
                 colors.append(self.sym_rgba[e][:, p[:, 4].astype(int)].reshape(-1))
-            if len(sym.up_array):
-                p = sym.up_array
-                batches.append((np.stack([x, y, x, y], axis=1)[:, None, :] + f[:, None, None] * p[None, :, :4])
-                               .reshape(-1, 4))
-                colors.append(self.sym_rgba[e][:, p[:, 4].astype(int)].reshape(-1))
+            for p, big in ((sym.up_array, slice(None)), (sym.sign_array, radius[e] >= SIGN_PX * px)):
+                if len(p):                                # upright, at a point that turns with the symbol
+                    ax, ay = turned(p[:, 0], p[:, 1])
+                    at = np.stack([ax, ay, ax, ay], axis=2) + f[:, None, None] * p[None, :, 2:6]
+                    batches.append(at[big].reshape(-1, 4))
+                    colors.append(self.sym_rgba[e][:, p[:, 6].astype(int)][big].reshape(-1))
             for poly in sym.fills:
                 (xa, ya) = turned([q[0] for q in poly], [q[1] for q in poly])
                 fills.append((np.stack([xa, ya], axis=2).reshape(len(e), -1), self.sym_rgba[e, 0]))
@@ -556,7 +576,7 @@ class NetworkItem(QGraphicsItem):
             dx, dy = x - self.sym_x[cand], y - self.sym_y[cand]
             d = np.hypot(dx, dy)
             c, s = np.cos(self.sym_angle[cand]), np.sin(self.sym_angle[cand])
-            reach = self._reach[self.kind[cand]]
+            reach = self.reach[self.kind[cand]]
             u, v = np.abs(c * dx + s * dy), np.abs(-s * dx + c * dy)
             wide = np.where(m.elem_nbus[cand] > 2, 1.6, 1.0)
             pad = 2.0 * px
@@ -656,7 +676,7 @@ class HighlightItem(QGraphicsItem):
             if len(lines):
                 painter.drawLines(line_array(lines))
             if shown[e]:
-                rings.append((e, float(min(n.sym_size[e], CAP_PX * px)) * (1.15 * n._reach[n.kind[e]]) + 3 * px))
+                rings.append((e, float(min(n.sym_size[e], CAP_PX * px)) * (1.15 * n.reach[n.kind[e]]) + 3 * px))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(self.color))
         for e, r in rings:

@@ -30,14 +30,16 @@ def topology(dll: DirectDLL) -> dict:
         bus, _, node = name.rpartition(".")
         per_bus.setdefault(bus.lower(), []).append(int(node) if node.isdigit() else 0)
     nodes = [tuple(per_bus.get(b.lower(), ())) for b in buses]
-    elements, switches, targets = [], [], []
+    elements, switches, targets, conns = [], [], [], {}
     props: dict[str, tuple] = {}                       # class -> what to read from its objects
     for i, full in enumerate(d.V("Circuit", 6)):       # AllElementNames
         d.S("Circuit", 3, full)
         cls = full.partition(".")[0].lower()
         if cls not in props:
-            props[cls] = _attachment_props(d)
-        switch, attached = props[cls]
+            props[cls] = _props_to_read(d, cls)
+        switch, attached, windings = props[cls]
+        if windings:
+            conns[i] = tuple(_items(d.prop(2, windings)))
         if switch and d.prop(2, switch)[:1].lower() in ("y", "t"):
             switches.append(i)
         for index, ref in attached:
@@ -50,7 +52,7 @@ def topology(dll: DirectDLL) -> dict:
         open_terms = tuple(t for t in range(1, nterm + 1) if d.I("CktElement", 5, t)) if enabled else ()
         elements.append((full, tuple(d.V("CktElement", 0)), d.I("CktElement", 2), enabled, open_terms))
     return {"bus_names": buses, "bus_x": bx, "bus_y": by, "bus_defined": defined, "bus_kvbase": kv,
-            "bus_nodes": nodes, "elements": elements, "switches": switches, "targets": targets}
+            "bus_nodes": nodes, "elements": elements, "switches": switches, "targets": targets, "conns": conns}
 
 
 # Properties that name the element a control or meter acts on, best first, and
@@ -60,13 +62,14 @@ _TARGET_PROPS = (("transformer", "Transformer"), ("capacitor", "Capacitor"), ("s
                  ("pvsystemlist", "PVSystem"), ("upfclist", "UPFC"))
 
 
-def _attachment_props(d: DirectDLL) -> tuple[str, tuple]:
+def _props_to_read(d: DirectDLL, cls: str) -> tuple[str, tuple, str]:
     """For the class of the active object: (index of ``switch``, ((index, class), ...) of
-    the target properties).  Only classes without buses of their own have a target."""
+    the target properties, index of the wye or delta that the diagram shows).  Only classes
+    without buses of their own have a target."""
     names = {p.lower(): str(k) for k, p in enumerate(d.V("DSSElement", 0), 1)}
     if "bus1" in names or "buses" in names:
-        return names.get("switch", ""), ()
-    return "", tuple((names[p], ref) for p, ref in _TARGET_PROPS if p in names)
+        return names.get("switch", ""), (), names.get("conn" if cls in ("capacitor", "reactor") else "conns", "")
+    return "", tuple((names[p], ref) for p, ref in _TARGET_PROPS if p in names), ""
 
 
 def _first_item(value: str) -> str:
@@ -147,7 +150,7 @@ def object_properties(dll: DirectDLL, cls: str, name: str, per_winding: tuple[st
     return out
 
 
-def _to_ground(bus: str, phases: int, conn: str) -> bool:
+def to_ground(bus: str, phases: int, conn: str) -> bool:
     """The kV of a terminal is measured from phase to ground (else between phases): the
     convention of OpenDSS for one phase, unless it is in delta or on two phase nodes."""
     nodes = bus.split(".")[1:3]
@@ -172,7 +175,7 @@ def voltage_levels(dll: DirectDLL) -> list[tuple[str, float]]:
             else:
                 rows = zip(*(_items(d.prop(2, at[p])) for p in ("buses", "conns", "kvs")))
             for bus, conn, kv in rows:
-                one = _to_ground(bus, phases, conn)
+                one = to_ground(bus, phases, conn)
                 try:
                     v = float(kv) * (3 ** 0.5 if one else 1.0)
                 except ValueError:
@@ -200,7 +203,7 @@ def bus_kv(dll: DirectDLL, specs: list[tuple[str, int, str]]) -> list[float]:
         name = spec.split(".", 1)[0]
         dll.S("Circuit", 4, name)                      # SetActiveBus
         base = dll.F("Bus", 0) if dll.S("Bus", 0).lower() == name.lower() else 0.0
-        out.append(base if _to_ground(spec, phases, conn) else base * 3 ** 0.5)
+        out.append(base if to_ground(spec, phases, conn) else base * 3 ** 0.5)
     return out
 
 

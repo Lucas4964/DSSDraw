@@ -22,7 +22,7 @@ import sys
 import time
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PyQt6 import sip
@@ -36,8 +36,8 @@ from ..layout.coords import displayed, pinned_positions, same_topology
 from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
 from ..project.document import Document
-from ..project import circuit
-from ..project.planner import ConsoleStmt, Delete, PlanError
+from ..project import circuit, connection
+from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
 from ..project.provenance import ProvenanceIndex
 from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
 from ..project.tables import read_table
@@ -145,8 +145,10 @@ class ProjectController(QObject):
         self._recovery_timer.timeout.connect(self._write_recovery)
 
     # ------------------------------------------------------------ helpers
-    def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False, on_end=None) -> Future:
-        """``on_ok(value)`` when the job succeeds; ``on_end()`` in any case, last."""
+    def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False, on_end=None,
+             on_error=None) -> Future:
+        """``on_ok(value)`` when the job succeeds; ``on_end()`` in any case, last.
+        ``on_error(exception)``: True if there is nothing more to say about it."""
         if not quiet:
             self.busy.emit(True, label)
         fut = executor.submit(job)
@@ -168,6 +170,8 @@ class ProjectController(QObject):
             try:
                 value = f.result()
             except PlanError as e:
+                if on_error is not None and on_error(e):
+                    return
                 self.message.emit("error", f"{label}: {e}")
                 self.tx_done.emit(TxResult(False, label, diagnostics=[str(e)]))
                 return
@@ -180,7 +184,7 @@ class ProjectController(QObject):
         self.bridge.watch(fut, done)
         return fut
 
-    def _run_edit(self, label: str, job, on_ok, on_end=None, quiet: bool = False) -> Future:
+    def _run_edit(self, label: str, job, on_ok, on_end=None, quiet: bool = False, on_error=None) -> Future:
         """An edit of the circuit; ``wait_for_edits`` knows about it."""
         self.edits_running += 1
 
@@ -189,7 +193,7 @@ class ProjectController(QObject):
             if on_end is not None:
                 on_end()
 
-        return self._run(self.session_exec, label, job, on_ok, quiet, end)
+        return self._run(self.session_exec, label, job, on_ok, quiet, end, on_error)
 
     def wait_for_edits(self) -> None:
         """Return once every edit sent so far was taken or refused and the window knows it.
@@ -399,7 +403,10 @@ class ProjectController(QObject):
 
         return self._run_edit(label or self.tr("Editing"), job, self._after_tx)
 
-    def edit(self, label: str, build, post=None, on_done=None, on_end=None) -> Future | None:
+    # Asked before a variable or an expression of the script is replaced by a value: text -> bool
+    confirm_expression = None
+
+    def edit(self, label: str, build, post=None, on_done=None, on_end=None, force: bool = False) -> Future | None:
         """Graphical edit: ``build(ops) -> (intents, layout, info)`` runs on the session
         thread (unique names, new buses); ``post(ops, info) -> intents`` is applied
         after the rebuild and merged into the same undo entry (e.g. copy repair).
@@ -407,12 +414,15 @@ class ProjectController(QObject):
         s = self.session
         if s is None:
             return None
+        again = []
 
         def job():
             from ..project.operations import Operations
 
             ops = Operations(s)
             intents, layout, info = build(ops)
+            if force:
+                intents = [replace(i, force=True) if isinstance(i, SetProperty) else i for i in intents]
             r = self._transact(s, intents, label, layout=layout)
             if r.ok and post is not None:
                 fixes = post(ops, info)
@@ -428,7 +438,14 @@ class ProjectController(QObject):
             if r.ok and on_done is not None:
                 on_done(info)
 
-        return self._run_edit(label, job, ok, on_end)
+        def failed(e: Exception) -> bool:
+            if force or not isinstance(e, NeedsConfirmation) or self.confirm_expression is None or \
+                    not self.confirm_expression(str(e)):
+                return False
+            again.append(self.edit(label, build, post, on_done, on_end, force=True))
+            return True
+
+        return self._run_edit(label, job, ok, lambda: on_end() if on_end and not again else None, on_error=failed)
 
     def delete_object(self, cls: str, name: str, confirm_cascade) -> Future | None:
         """Delete; if other objects reference it, ``confirm_cascade(list)`` decides."""
@@ -583,6 +600,12 @@ class ProjectController(QObject):
     def _overlay_and_revision(self) -> tuple[dict[str, bytes], int]:
         s = self.session
         return self.session_exec.submit(lambda: (s.overlay(), s.model_revision)).result()
+
+    def request_connection(self, cls: str, name: str, on_result) -> Future | None:
+        """How an element is connected (``Connection``)."""
+        s = self.session
+        return None if s is None else self._run(self.session_exec, self.tr("Reading the connection"),
+                                                lambda: connection.read(s, cls, name), on_result)
 
     @staticmethod
     def _missing_bases(study: EngineProcess) -> list[tuple[str, float]]:

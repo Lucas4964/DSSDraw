@@ -3,8 +3,9 @@
 Every symbol is drawn on a grid where its radius is 16 and the scene's y grows
 downwards.  Its axis is x: terminal 1 enters at the left, further terminals at
 the right, so a symbol is turned to face its buses.  ``upright`` parts (letters,
-sine waves) keep their orientation.  Each part belongs to a side (terminal),
-which gives it the colour of that side's voltage level.
+sine waves) keep their orientation, and so do the ``signs`` (wye, delta), whose
+place turns with the symbol.  Each part belongs to a side (terminal), which gives
+it the colour of that side's voltage level.
 
 The set covers the common classes; any other class gets a box with its name, so
 that no class of the engine is missing from the diagram.
@@ -19,7 +20,7 @@ import numpy as np
 from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
-from ..model.circuit import ATTACHED, LINE, NO_ROLE, SHUNT, CircuitModel
+from ..model.circuit import ATTACHED, LINE, NO_ROLE, SHUNT, CircuitModel, nodes_of
 
 R = 16.0
 
@@ -32,13 +33,15 @@ class Symbol:
     upright: list = field(default_factory=list)       # like segs, not turned
     fills: list = field(default_factory=list)         # [(x, y), ...] filled polygons, side 0
     texts: list = field(default_factory=list)         # (text, x, y, height), upright
+    signs: list = field(default_factory=list)         # (u, v, x1, y1, x2, y2, side): upright, at the point (u, v)
     ports: tuple = ((-R, 0.0), (R, 0.0))              # where the wires of the terminals end
     reach: float = 1.0                                # half length along the axis, in radii
     free: bool = False                                # turns to any angle beside a bus (else by quarters)
 
     def __post_init__(self):
         self.seg_array = np.array(self.segs, float).reshape(-1, 5)
-        self.up_array = np.array(self.upright, float).reshape(-1, 5)
+        self.up_array = np.array([(0, 0, *s) for s in self.upright], float).reshape(-1, 7)
+        self.sign_array = np.array(self.signs, float).reshape(-1, 7)
         self.circle_array = np.array(self.circles, float).reshape(-1, 4)
         self.port_array = np.array([*self.ports, self.ports[-1]][:3], float)
 
@@ -71,9 +74,23 @@ def _box(name, label, w=22.0, h=14.0, size=13.0):
                   ports=((-w, 0), (w, 0)), reach=w / R)
 
 
+def _wye(u, v, side=0):
+    return [(u, v, 0, 0, x, y, side) for x, y in ((-4.8, -4), (4.8, -4), (0, 6))]
+
+
+def _wye_ground(u, v, side=0):
+    return _wye(u, v - 3, side) + [(u, v - 3, -w, y, w, y, side) for w, y in ((5, 6), (3, 8.5), (1, 11))]
+
+
+def _delta(u, v, side=0):
+    return [(u, v, *a, *b, side) for a, b in (((0, -6), (5.5, 3.5)), ((5.5, 3.5), (-5.5, 3.5)), ((-5.5, 3.5), (0, -6)))]
+
+
+_SIGNS = {"y": _wye, "g": _wye_ground, "d": _delta}
 _GROUND = [(-12, 14, 12, 14, 0), (-8, 19, 8, 19, 0), (-4, 24, 4, 24, 0)]
 _VARY = [(-20, 24, 20, -24, 0), (12, -21, 20, -24, 0), (19, -15, 20, -24, 0)]     # adjustable: arrow across
 _BEZIER = [(28, 0), (27, -9), (23, -17), (16, -22), (8, -21), (0, -15)]
+_PLATES = [(-17, -4, 17, -4, 0), (-17, 4, 17, 4, 0), (0, 4, 0, 14, 0)]
 _COIL_HANG = [s for k in range(3) for s in _arc(0, -18 + 6 + 12 * k, 6, -math.pi / 2, math.pi / 2)]
 _COIL_AXIS = [s for k in range(3) for s in _arc(-12 + 12 * k, 0, 6, math.pi, 2 * math.pi)]
 
@@ -106,12 +123,13 @@ _ALL = [
                                                          (-13, -6, -4, -6, 0)] + _wave(8, 9, 12, 3),
            ports=((-17, 0), (17, 0))),
     Symbol("load", fills=[[(-2, 8.5), (-2, -8.5), (16, 0)]], ports=((-2, 0), (16, 0)), free=True),
-    Symbol("cap_shunt", segs=_hang([(-17, -4, 17, -4, 0), (-17, 4, 17, 4, 0), (0, 4, 0, 14, 0)] + _GROUND, 10),
-           ports=((-14, 0), (14, 0))),
+    Symbol("cap_shunt", segs=_hang(_PLATES + _GROUND, 10), ports=((-14, 0), (14, 0))),
+    Symbol("cap_open", segs=_hang(_PLATES, 10), ports=((-14, 0), (14, 0))),            # not to the ground
     Symbol("cap_series", segs=[(-4, -16, -4, 16, 0), (4, -16, 4, 16, 1)], ports=((-4, 0), (4, 0))),
     Symbol("reactor_shunt", segs=_hang(_COIL_HANG + [(0, 18, 0, 22, 0)]
                                        + [(a, b + 8, c, d + 8, s) for a, b, c, d, s in _GROUND], 4),
            ports=((-22, 0), (28, 0)), reach=1.7),
+    Symbol("reactor_open", segs=_hang(_COIL_HANG + [(0, 18, 0, 22, 0)], 4), ports=((-22, 0), (28, 0)), reach=1.7),
     Symbol("reactor_series", segs=_COIL_AXIS, ports=((-18, 0), (18, 0)), reach=1.15),
     Symbol("fault", segs=_hang(_path([(0, -16), (-9, 3), (7, -1), (-3, 18)]) + [(-8, 11, -3, 18, 0), (4, 14, -3, 18, 0)]),
            ports=((-16, 0), (18, 0)), free=True),
@@ -139,11 +157,53 @@ def _named(name: str, make) -> int:
     return INDEX[name]
 
 
+# Where each symbol shows the connection of its terminals
+_SIGN_AT = {"xfmr2": ((-15, 0), (15, 0)), "xfmr3": ((-15, 0), (12, -13), (12, 12)),
+            "xfmr3j": ((-15, 0), (12, -13), (12, 12)), "cap_open": ((10, 0),), "reactor_open": ((25, 0),)}
+
+
+def _signed(base: str, signs: str) -> int:
+    """The symbol with the connection of each terminal: "d" delta, "y" wye, "g" wye with the
+    neutral to the ground, " " nothing to show."""
+    b = SYMBOLS[INDEX[base]]
+    if not signs.strip() or base not in _SIGN_AT:
+        return INDEX[base]
+    name = f"{base}:{signs.replace(' ', '-')}"
+    return _named(name, lambda: Symbol(
+        name, b.segs, b.circles, b.upright, b.fills, b.texts,
+        [s for (u, v), k, side in zip(_SIGN_AT[base], signs, range(3)) if k in _SIGNS
+         for s in _SIGNS[k](u, v, min(side, len(b.ports) - 1))], b.ports, b.reach))
+
+
+def _connection(m: CircuitModel, i: int) -> str:
+    """The signs of an element for :func:`_signed`."""
+    phases, specs, conns = int(m.elem_phases[i]), m.elem_specs[i], m.elem_conns.get(i, ())
+    out = ""
+    for k, conn in enumerate(conns):
+        if phases < 2 or k >= len(specs):
+            out += " "                                     # the letters of its phases say it all
+        elif conn[:1].lower() == "d" or conn.lower() == "ll":
+            out += "d"
+        else:
+            neutral = nodes_of(specs[k], phases)[phases:phases + 1]
+            out += "g" if neutral in ([], ["0"]) else "y"
+    return out
+
+
+def _shunt_kind(m: CircuitModel, i: int, base: str) -> int:
+    """A capacitor or a reactor on one bus: to the ground, in delta or with its own neutral."""
+    conn, specs = m.elem_conns.get(i, ("",))[0], m.elem_specs[i]
+    delta = len(specs) < 2 or conn[:1].lower() == "d"
+    if not delta and set(nodes_of(specs[1], int(m.elem_phases[i]))) == {"0"}:
+        return INDEX[base + "_shunt"]
+    return _signed(base + "_open", " " if m.elem_phases[i] < 2 else "d" if delta else "y")
+
+
 def _varying(base: str) -> int:
     """The symbol with an arrow across it: a transformer whose tap a RegControl moves."""
     b = SYMBOLS[INDEX[base]]
     return _named(base + "+reg", lambda: Symbol(base + "+reg", b.segs + _VARY, b.circles, b.upright, b.fills, b.texts,
-                                                b.ports, b.reach))
+                                                b.signs, b.ports, b.reach))
 
 
 def kind_for_class(cls: str, role: int, terminals: int = 2, buses: int = 1) -> int:
@@ -173,9 +233,14 @@ def symbol_kinds(m: CircuitModel) -> np.ndarray:
                                                      m.elem_nbus.tolist())):
         if role in (NO_ROLE, LINE):
             continue
-        key = (cls, role, len(specs), nbus)
+        low = cls.lower()
+        if role == SHUNT and low in ("capacitor", "reactor"):
+            out[i] = _shunt_kind(m, i, "cap" if low == "capacitor" else low)
+            continue
+        signs = _connection(m, i) if i in m.elem_conns else ""
+        key = (cls, role, len(specs), nbus, signs)
         if key not in cache:
-            cache[key] = kind_for_class(cls, role, len(specs), nbus)
+            cache[key] = _signed(SYMBOLS[kind_for_class(cls, role, len(specs), nbus)].name, signs)
         out[i] = cache[key]
     for i in np.flatnonzero(m.elem_switch & (m.elem_role == LINE)).tolist():
         out[i] = INDEX["switch_open" if m.elem_open[i] else "switch"]
@@ -184,7 +249,7 @@ def symbol_kinds(m: CircuitModel) -> np.ndarray:
             out[i] = kind_for_class(m.elem_class[i], ATTACHED)
         if m.elem_class[i].lower() == "regcontrol" and out[t] >= 0:
             base = SYMBOLS[out[t]].name
-            if base in ("xfmr2", "xfmr3", "xfmr3j", "auto"):
+            if base.partition(":")[0] in ("xfmr2", "xfmr3", "xfmr3j", "auto"):
                 out[t] = _varying(base)
     return out
 

@@ -26,6 +26,24 @@ def bus_of(spec: str) -> str:
     return (spec[:dot] if dot >= 0 else spec).lower()
 
 
+PHASE_LETTERS = {1: "A", 2: "B", 3: "C", 4: "N"}
+
+
+def nodes_of(spec: str, phases: int) -> list[str]:
+    """The nodes of a terminal.  Without them OpenDSS takes 1, 2, 3... as many as the phases
+    (and the ground for the neutral, also in a single-phase delta)."""
+    return [n.strip() for n in spec.split(".")[1:] if n.strip()] or [str(k) for k in range(1, phases + 1)]
+
+
+def phase_names(spec: str, phases: int) -> str:
+    """The phases a connection uses: "646.2.3" -> "B C"."""
+    if not spec.strip():
+        return ""
+    nodes = [int(n) for n in nodes_of(spec, phases) if n.isdigit()]
+    letters = PHASE_LETTERS if phases <= 4 and max(nodes, default=0) <= 4 else {}
+    return " ".join(dict.fromkeys("gnd" if n == 0 else letters.get(n, str(n)) for n in nodes))
+
+
 @dataclass
 class CircuitModel:
     bus_names: list[str]
@@ -54,6 +72,7 @@ class CircuitModel:
     elem_nbus: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))       # number of distinct buses
     elem_switch: np.ndarray = field(default_factory=lambda: np.empty(0, bool))         # Line with switch=yes
     elem_target: dict[int, int] = field(default_factory=dict)                          # control/meter -> element
+    elem_conns: dict[int, tuple[str, ...]] = field(default_factory=dict)               # wye/delta of windings
 
     @classmethod
     def from_topology(cls, t: dict) -> "CircuitModel":
@@ -69,6 +88,7 @@ class CircuitModel:
         m._index()
         m.elem_switch = np.zeros(len(elems), bool)
         m.elem_switch[t.get("switches", [])] = True
+        m.elem_conns = dict(t.get("conns", {}))
         for i, name in t.get("targets", []):
             j = m.elem_index.get(name.lower())
             if j is not None and j != i:

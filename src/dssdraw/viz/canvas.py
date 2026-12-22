@@ -5,7 +5,8 @@ Modes
            double click opens the properties, right click a menu;
            drag a symbol or a bus, or the whole selection, to move it - wires and
            lines follow, Shift carries a bus's loads and sources along; drag on
-           empty space or on a line draws a selection rectangle.
+           empty space or on a line draws a selection rectangle.  The terminals of the
+           selected element have handles: drag one to another bus to reconnect it.
   place  : clicks, drags and moves go to the drawing tool (see ui/place_tool.py).
   attach : click an element (controls/meters attach to an element).
   pan    : drag with the left button to pan (the "Pan" tool).
@@ -23,9 +24,12 @@ from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsView, QRubberBand, QToolTip
 
+from .ghost import Shape
+from .handles import Handle
 from .scene import CircuitScene
 
 SELECT, PLACE, ATTACH, PAN = "select", "place", "attach", "pan"
+MAGNET_PX = 14.0           # a bus this near attracts the pointer
 CLICK_PX = 4               # a press that moves less than this is a click
 DRAW_PX = 10               # ... and while drawing (a fast click may slip a little)
 MAX_EXTENT_PX = 1e9        # largest zoomed scene (the scroll bars hold 32-bit integers)
@@ -46,6 +50,8 @@ class CanvasView(QGraphicsView):
     attach_clicked = pyqtSignal(str, int)           # hit kind, hit index
     items_moved = pyqtSignal(object, object)        # {bus: (x, y)}, {element: (x, y)} in scene coordinates
     rubber_selected = pyqtSignal(object, object)    # bus indices, element indices
+    reconnected = pyqtSignal(int, int, int)         # element, the bus it was at, the bus its terminal was dropped on
+    message = pyqtSignal(str)
     mode_changed = pyqtSignal(str)
     mode_cancelled = pyqtSignal()
 
@@ -73,6 +79,8 @@ class CanvasView(QGraphicsView):
         self._fitted = False                        # everything in view, until a pan or a zoom
         self._space = False                         # Space held: the left button pans
         self._drag: dict | None = None
+        self._wire: Handle | None = None            # the terminal being dragged to another bus
+        self._over_handle = False
         self._band: QRubberBand | None = None
 
     @property
@@ -93,8 +101,7 @@ class CanvasView(QGraphicsView):
         super().scrollContentsBy(dx, dy)
         net = self.circuit_scene.net if self.scene() is not None else None
         if net is not None and net.model is not None:
-            view = self.viewportTransform().inverted()[0].mapRect(QRectF(self.viewport().rect()))
-            if net.detail(view, self.pixel()).key != net.on_screen:
+            if net.detail(self.view_rect(), self.pixel()).key != net.on_screen:
                 self.viewport().update()
 
     def resizeEvent(self, event) -> None:
@@ -105,6 +112,10 @@ class CanvasView(QGraphicsView):
     def _zoomed(self) -> None:
         self._cycle = None
         self.circuit_scene.set_pixel(self.pixel())
+
+    def view_rect(self) -> QRectF:
+        """What the window shows, in scene coordinates."""
+        return self.viewportTransform().inverted()[0].mapRect(QRectF(self.viewport().rect()))
 
     def pixel(self) -> float:
         """Scene units per pixel."""
@@ -123,6 +134,8 @@ class CanvasView(QGraphicsView):
             shape = c.ClosedHandCursor
         elif self._space or self.mode == PAN:
             shape = c.OpenHandCursor
+        elif self._over_handle and self.mode == SELECT:
+            shape = c.PointingHandCursor
         else:
             shape = c.ArrowCursor if self.mode == SELECT else c.CrossCursor
         self.viewport().setCursor(shape)
@@ -219,6 +232,23 @@ class CanvasView(QGraphicsView):
                       "buses": {j: (float(sc.px[j]), float(sc.py[j])) for j in buses},
                       "elems": {e: sc.symbol_pos(e) for e in elems}}
 
+    def _handle_at(self, pos: QPoint) -> Handle | None:
+        p = self.mapToScene(pos)
+        return self.circuit_scene.handles.at(p.x(), p.y(), self.view_rect(), self.pixel()) if self.mode == SELECT else None
+
+    def _pull_wire(self, pos: QPoint) -> int | None:
+        """The terminal follows the pointer; the bus that attracts it."""
+        sc, h, p = self.circuit_scene, self._wire, self.mapToScene(pos)
+        j = sc.bus_near(p.x(), p.y(), MAGNET_PX * self.pixel())
+        end = (p.x(), p.y()) if j is None else (float(sc.px[j]), float(sc.py[j]))
+        text = self.tr("drop it on a bus") if j is None else self.tr("bus %s") % sc.model.bus_names[j]
+        sc.ghost.set_shapes([Shape([(*h.far, *end)], ring=None if j is None else end, label=(text, p.x(), p.y()))])
+        return j
+
+    def _drop_wire(self) -> None:
+        self._wire = self._press = self._cycle = None
+        self.circuit_scene.ghost.set_shapes([])
+
     def _grabs(self, hit) -> bool:
         """Whether pressing on ``hit`` drags it (a line has no position of its own)."""
         if hit is None:
@@ -267,6 +297,9 @@ class CanvasView(QGraphicsView):
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish_requested.emit()
             return
+        if key == Qt.Key.Key_Escape and self._wire is not None:
+            self._drop_wire()
+            return
         if key == Qt.Key.Key_Escape:
             self.set_mode(SELECT)
             self.mode_cancelled.emit()
@@ -305,7 +338,10 @@ class CanvasView(QGraphicsView):
             self.place_pressed.emit(p.x(), p.y())
         elif self.mode == SELECT:
             hit = self._hit_here(pos)
-            if self._grabs(hit):
+            if (handle := self._handle_at(pos)) is not None:
+                self._wire = handle
+                self.circuit_scene.hover.set_items([], [])
+            elif self._grabs(hit):
                 self._start_drag(pos, hit, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             else:
                 self._band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
@@ -341,6 +377,10 @@ class CanvasView(QGraphicsView):
             p = self.mapToScene(pos)
             self.place_moved.emit(p.x(), p.y(), self._drawing(pos))
             return
+        if self._wire is not None:
+            if (pos - self._press).manhattanLength() >= CLICK_PX:
+                self._pull_wire(pos)
+            return
         if self._drag is not None and (pos - self._press).manhattanLength() >= CLICK_PX:
             p = self.mapToScene(pos)
             d = self._drag
@@ -359,6 +399,14 @@ class CanvasView(QGraphicsView):
             self._band.setGeometry(QRect(self._press, pos).normalized())
             return
         if not event.buttons():
+            over = self._handle_at(pos) is not None
+            if over != self._over_handle:
+                self._over_handle = over
+                self._update_cursor()
+            if over:
+                self.circuit_scene.hover.set_items([], [])
+                QToolTip.showText(event.globalPosition().toPoint(), self.tr("Drag to another bus to reconnect"), self)
+                return
             hit = self._pick_at(pos)
             self.circuit_scene.hover.set_items(*(([], []) if hit is None else ([hit[1]], []) if hit[0] == "bus"
                                                  else ([], [hit[1]])))
@@ -396,6 +444,15 @@ class CanvasView(QGraphicsView):
             if pressed:
                 p = self.mapToScene(pos)
                 self.place_released.emit(p.x(), p.y(), drawing)
+            return
+        if self._wire is not None:
+            h, moved = self._wire, (pos - self._press).manhattanLength() >= CLICK_PX
+            j = self._pull_wire(pos) if moved else None
+            self._drop_wire()
+            if j is not None and j != h.bus:
+                self.reconnected.emit(h.elem, h.bus, j)
+            elif moved and j is None:
+                self.message.emit(self.tr("Not reconnected: drop the terminal on a bus"))
             return
         click = self._press is not None and (pos - self._press).manhattanLength() < CLICK_PX
         if self._drag is not None:

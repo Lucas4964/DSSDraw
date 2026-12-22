@@ -14,6 +14,8 @@ from ..layout.elements import Placement, place, place_attached
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
 from ..results import mapping
 from .ghost import GhostItem
+from .handles import HandleItem
+from .labels import phase_marks
 from .network import HOVER_COLOR, SELECT_COLOR, HighlightItem, NetworkItem, rgba
 
 GREY = rgba("#c9c9c9")
@@ -45,8 +47,10 @@ class CircuitScene(QGraphicsScene):
         self.hover = HighlightItem(self.net, HOVER_COLOR, z=-2, width=8.0, alpha=95)
         self.ghost = GhostItem(z=5, alpha=235)                     # what a click would create
         self.provisional = GhostItem(z=4, alpha=170)               # sent to the engine, not confirmed yet
-        for it in (self.net, self.sel, self.hover, self.ghost, self.provisional):
+        self.handles = HandleItem(self.net)
+        for it in (self.net, self.sel, self.hover, self.ghost, self.provisional, self.handles):
             self.addItem(it)
+        self.sceneRectChanged.connect(self.handles.set_area)
         self.sceneRectChanged.connect(self.ghost.set_area)
         self.sceneRectChanged.connect(self.provisional.set_area)
         self.px = self.py = np.empty(0)
@@ -66,7 +70,9 @@ class CircuitScene(QGraphicsScene):
             self._computed = display_positions(model)
             self.sel.set_items([], [])
             self.hover.set_items([], [])
+            self.handles.set_element(None)
             self.net.set_model(model)
+            self.net.set_labels(None, phase_marks(model))
         if unit is None:
             from ..layout.elements import typical_unit
 
@@ -94,9 +100,9 @@ class CircuitScene(QGraphicsScene):
         if area != self.sceneRect():
             self.setSceneRect(area)
 
-    def _show(self) -> None:
+    def _show(self, dragging: bool = False) -> None:
         s = self.sym
-        self.net.set_positions(self.px, self.py, s.x, -s.y, s.size, -s.angle)
+        self.net.set_positions(self.px, self.py, s.x, -s.y, s.size, -s.angle, dragging)
         for it in (self.sel, self.hover):
             it.refresh()
 
@@ -127,7 +133,7 @@ class CircuitScene(QGraphicsScene):
         targets = set(t.tolist())
         keep = {i: (s.x[i], s.y[i]) for i, tg in m.elem_target.items() if tg in targets and (s.stored[i] or i in elems)}
         place_attached(m, s, self.px, by, self.unit, keep, only=targets)
-        self._show()
+        self._show(dragging=True)
 
     def drop(self, buses: dict[int, tuple[float, float]], elems: dict[int, tuple[float, float]]) -> dict:
         """Layout entries for a finished move.  Symbols that were at a computed position
@@ -141,6 +147,14 @@ class CircuitScene(QGraphicsScene):
             x, y = elems.get(e, (s.x[e], -s.y[e]))
             out[m.elem_names[e].lower()] = (float(x), float(-y))
         return out
+
+    def bus_near(self, x: float, y: float, reach: float) -> int | None:
+        """The bus nearest to a point, if it is within ``reach``."""
+        if not len(self.px):
+            return None
+        d = np.hypot(self.px - x, self.py - y)
+        j = int(np.argmin(d))
+        return j if d[j] <= reach else None
 
     def movable(self, e: int) -> bool:
         return self.sym is not None and not np.isnan(self.sym.x[e]) and not self.sym.fixed[e]
@@ -177,6 +191,7 @@ class CircuitScene(QGraphicsScene):
     # -------------------------------------------------------------- selection
     def select(self, buses=(), elems=()) -> None:
         self.sel.set_items(buses, elems)
+        self.handles.set_element(elems[0] if len(elems) == 1 and not len(buses) else None)
 
     def items_in(self, x0: float, y0: float, x1: float, y1: float) -> tuple[list[int], list[int]]:
         """Buses, and elements whose symbol (or both ends of a line) are inside."""

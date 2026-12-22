@@ -117,14 +117,14 @@ def test_right_click_menu(qtbot, window, case_copy):  # noqa: F811
     win, view, dock = window, window.canvas, window.props_dock
     _open(qtbot, win, case_copy("ieee13"))
     mouse.click(view, _sym_px(win, "Load.671"), mouse.RIGHT)
-    assert _menu(win) == ["Properties", "Copy", "Delete"] and win.selected == ("Load", "671")
+    assert _menu(win) == ["Properties", "Connection...", "Copy", "Delete"] and win.selected == ("Load", "671")
     assert not dock.isVisible()
     win.menu.actions()[0].trigger()
     win.menu.close()
     assert dock.isVisible()
     _shows(qtbot, win, "Load", "671")
     mouse.click(view, _line_px(win, "632", "645"), mouse.RIGHT)
-    assert _menu(win) == ["Properties", "Copy", "Delete", "Split line"]
+    assert _menu(win) == ["Properties", "Connection...", "Copy", "Delete", "Split line"]
     win.menu.close()
     mouse.click(view, _bus_px(win, "645"), mouse.RIGHT)
     assert _menu(win) == ["Properties"] and win.selected_bus == "645"

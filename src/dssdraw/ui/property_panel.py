@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QBoxLayou
                              QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStyle,
                              QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
+from ..model.circuit import phase_names
 from ..project.tables import number
 from ..schema import curated
 from ..schema import model as sm
@@ -37,27 +38,6 @@ _YES, _NO = ("yes", "true", "y", "t"), ("no", "false", "n", "f")
 def split_array(value: str) -> list[str]:
     inner = value.strip().strip("[](){}\"'")
     return [x for x in re.split(r"[\s,]+", inner) if x]
-
-
-def phase_names(bus: str, phases: str, delta: bool = False) -> str:
-    """The phases a connection uses: "646.2.3" -> "B C".  Without nodes OpenDSS takes the
-    first ones, as many as the phases (two for a single-phase delta)."""
-    if not bus.strip():
-        return ""
-    nodes = [int(n) for n in bus.split(".")[1:] if n.strip().isdigit()]
-    try:
-        count = int(float(phases))
-    except ValueError:
-        count = 0
-    if not nodes:
-        nodes = list(range(1, (2 if delta and count == 1 else count) + 1))
-    letters = {1: "A", 2: "B", 3: "C", 4: "N"} if count <= 3 and max(nodes, default=0) <= 4 else {}
-    out: list[str] = []
-    for n in nodes:
-        t = "gnd" if n == 0 else letters.get(n, str(n))
-        if t != "gnd" or t not in out:
-            out.append(t)
-    return " ".join(out)
 
 
 def same_value(info: sm.PropertyInfo, a: str, b: str) -> bool:
@@ -788,10 +768,12 @@ class PropertyPanel(QWidget):
         if self.terminals.isHidden():
             return
         has = {p.name.lower() for p in self._ci.properties}
-        phases = self.value("phases") if "phases" in has else ""
+        try:
+            phases = int(float(self.value("phases"))) if "phases" in has else 0
+        except ValueError:
+            phases = 0
         for r, (_label, info, w) in enumerate(self._ends):
-            delta = "conn" in has and self.value("conn", w).strip()[:1].lower() in ("d", "l")
-            self.terminals.item(r, TERM_PHASES).setText(phase_names(self.value(info.name, w), phases, delta))
+            self.terminals.item(r, TERM_PHASES).setText(phase_names(self.value(info.name, w), phases))
 
     def show_help(self, table: _Table) -> None:
         cell = table.cells.get((table.currentRow(), table.currentColumn()))

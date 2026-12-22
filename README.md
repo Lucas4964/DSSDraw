@@ -30,6 +30,9 @@ If a bus has no voltage base, or a transformer has a voltage that is not among t
 | Draw lines | **L** or the **Line** button, then click bus after bus (or empty space, for a new bus): each line starts at the end of the last one. Right click or Enter ends the sequence, Esc leaves the tool. Dragging from bus to bus also works |
 | Draw a transformer | **T**, then click two buses, or drag from one to the other |
 | Draw a load, generator, capacitor or reactor | **O**, **G**, **C** or **R**, then click a bus. Press on the bus and drag to choose where the symbol goes |
+| Choose the phases | **A**, **B**, **C** and **N** in the toolbar, before drawing. A line gets one conductor for each letter. For the other elements, one phase goes to the ground, two are one phase between them (such as B-C), and N connects to the neutral conductor instead of the ground |
+| Change a connection | Right click the element and choose **Connection...**: bus, phases, wye or delta and kV of each terminal or winding. OK is one step to undo |
+| Reconnect | Select an element and drag the small square at one of its terminals to another bus. It keeps its phases |
 | Any other class | Double click it in the **Library**, with a circuit open. Data (WireData, LineCode, LoadShape...) is not on the diagram: it is created at once and its properties open, to be filled in |
 | Change values | In the properties, click a white cell and type; Enter goes to the next one. **OK** puts everything in the circuit as one step to undo, **Cancel** (or Esc) drops it |
 | Fill in a curve or a matrix | Open its properties and click **Edit values...** (LoadShape, PriceShape, TShape, XYcurve, TCC_Curve, Spectrum and LineCode) |
@@ -44,6 +47,10 @@ The window follows the selection and opens again where it was left. **Dock on th
 **Edit values...** opens a grid that works like a spreadsheet: type, Enter goes down, Ctrl+C / Ctrl+V to and from Excel (a decimal comma is fine), Ctrl+Z. **Import CSV...** takes a column of values, or the hour and the values. The curve is drawn beside it, and only **OK** changes the circuit, as a single step to undo. For a LoadShape, the interval is the time between rows; with 0, each row has its own hour.
 
 While drawing, the nearest bus attracts the pointer and a label tells whether a click uses it or creates a new one. Dashed orange elements are waiting for OpenDSS; drawing can go on meanwhile. The one-letter shortcuts work while the diagram has the focus (**S** selects, **H** pans).
+
+The diagram shows how things are connected: the letters beside a line or a symbol are the phases it uses (three phases have no letters), thicker lines have more phases, and transformer windings with two or more phases carry the wye or delta sign, with the ground when the neutral goes to it. `A/AB` is a transformer with phase A on one side and A-B on the other. Letters and signs that do not fit are left out; zoom in to see them.
+
+If a value in the script is a variable (`@kw`) or an expression, dssdraw asks before putting a plain value in its place.
 
 Moving things never changes the `.dss` files: positions are stored in `<master>.dssdraw.json`.
 
@@ -137,6 +144,8 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Properties window** (`ui/property_panel.py`): floating by default, or docked by choice. Two tables driven by the schema serve every class; the short lists of **Essentials** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
   - **Nothing is lost** (`project/session.py`, `ui/recovery.py`, `ui/errors.py`): the document is what is in memory, and a file that another program changed goes to the engine from there until the user decides. If the engine stops during an edit, an undo or a redo, the text and the history go back together and another engine is built. The recovery copy is written 1.5 s after a change (less often on large circuits), in `%LOCALAPPDATA%\dssdraw\recovery`; a lock keeps two windows with the same circuit from sharing it. `DSSDRAW_DATA` names another folder for the log and the copies.
   - **New circuit and Circuit settings** (`project/circuit.py`, `ui/circuit_dialog.py`): the file is a plain script (`Set DefaultBaseFrequency`, `New Circuit`, `Set VoltageBases`, `CalcVoltageBases`, `Solve`), and new elements go in before the bases. In an open circuit, the frequency is written before `New Circuit` and `CalcVoltageBases` before the final `Solve`. An existing file is never replaced.
+  - **Connections** (`project/connection.py`, `ui/connection_dialog.py`, `viz/handles.py`): a connection is only a bus specification (`bus.1.2.3`), and what its nodes mean depends on the class: conductors of a line, conductors with the return in the same terminal (loads, windings, capacitors in delta), or a second terminal for the return (sources, faults, capacitors in wye). Nodes are written only when they differ from what OpenDSS does by itself, and a kV that was from phase to phase becomes phase to ground, or the opposite, when the connection changes so. The rules were checked against the node order of the engine for each choice of phases.
+  - **Signs and letters** (`viz/symbols.py`, `viz/labels.py`): wye, delta and ground come from the engine with the topology. A capacitor or a reactor shows the ground only if it is connected to it. For loads, wye or delta is in the properties, not on the diagram.
   - **Voltages in pu:** OpenDSS gives volts where a bus has no base; those buses are now unknown (grey), not an overvoltage. The levels of the circuit (sources and transformer windings, line to line) are compared with the bases after each solution, with a tolerance of 5%.
   - **Decimal comma:** the number cells of the properties take `0,38`. OpenDSS itself would read 38.
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
@@ -164,6 +173,7 @@ python tools/capi_hints.py             # regenerate the DSS C-API type hints
 - **Bad numeric arrays:** a non-numeric element in a numeric array or matrix is undefined behaviour. The native run sometimes aborts silently and sometimes hangs. dssdraw never sends such a value to the engine.
 - **How lines are read:** only LF ends a line, and a lone CR does not. Ctrl+Z at the start of a line ends the file. A UTF-8 BOM is not stripped.
 - **Engine crashes:** `New ESPVLControl.x` always crashes the engine. `NodeOrder` of a disabled element is an access violation.
+- **One-phase capacitor on two phases:** `bus1=b.1.2 phases=1` connects phase 1 to the ground and ignores node 2, unless `conn=delta` is there. A load on the same nodes does go between the two.
 - **Registry:** the engine writes `HKCU\Software\OpenDSS\MainSect` during `Compile` and at unload. Workers restore it after every call and exit without DLL finalization.
 
 `OpenDSS-master/` and `dss_capi-master/` are read-only references and are not part of the project.

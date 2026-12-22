@@ -92,10 +92,10 @@ class EngineSession:
     def bus_names(self) -> list[str]:
         return self.dll.V("Circuit", 7) if self.dll.I("DSS", 0) else []
 
-    def object_properties(self, cls: str, name: str) -> dict | None:
+    def object_properties(self, cls: str, name: str, per_winding: tuple[str, ...] = ()) -> dict | None:
         from .queries import object_properties
 
-        return object_properties(self.dll, cls, name)
+        return object_properties(self.dll, cls, name, per_winding)
 
     def study_results(self, what: tuple[str, ...], pd_prefixes: tuple[str, ...] = ()) -> dict:
         """Batched result tables (one RPC): 'elements', 'sequence', 'faults', 'meters',

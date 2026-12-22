@@ -23,10 +23,15 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | Draw a transformer | **T**, then click two buses, or drag from one to the other |
 | Draw a load, generator, capacitor or reactor | **O**, **G**, **C** or **R**, then click a bus. Press on the bus and drag to choose where the symbol goes |
 | Any other class | Double click it in the **Library**, with a circuit open. Data (WireData, LineCode, LoadShape...) is not on the diagram: it is created at once and its properties open, to be filled in |
+| Change values | In the properties, click a white cell and type; Enter goes to the next one. **OK** puts everything in the circuit as one step to undo, **Cancel** (or Esc) drops it |
 | Fill in a curve or a matrix | Open its properties and click **Edit values...** (LoadShape, PriceShape, TShape, XYcurve, TCC_Curve, Spectrum and LineCode) |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 
-The properties are one floating window that follows the selection; Esc closes it, and it opens again where it was left. **Dock on the right** keeps it at the side of the main window instead, and **Float** undoes that; the choice is remembered. The right-click menu also has Copy, Delete and, for lines, Split line.
+The properties are one floating window, laid out like the component dialog of ATPDraw: the data on the left, the connections (terminal or winding, phases, bus) on the right, with one value column per winding for transformers. **Essentials** shows the main properties of the class and those the script sets; **All** shows every property and its default. After a solve, an **Operating** column appears if some value is not the one defined (a regulator moved a tap, for example). Hover the title to see the file and line where the object is defined.
+
+Typed values wait in the window, in blue, until **OK**. Going to another element, solving, saving or closing the circuit takes them first, so they are not lost; Ctrl+Z takes back the last one. If OpenDSS refuses them, nothing changes and the window says why, with the values still there.
+
+The window follows the selection and opens again where it was left. **Dock on the right** keeps it at the side of the main window instead, and **Float** undoes that; the choice is remembered. The right-click menu also has Copy, Delete and, for lines, Split line.
 
 **Edit values...** opens a grid that works like a spreadsheet: type, Enter goes down, Ctrl+C / Ctrl+V to and from Excel (a decimal comma is fine), Ctrl+Z. **Import CSV...** takes a column of values, or the hour and the values. The curve is drawn beside it, and only **OK** changes the circuit, as a single step to undo. For a LoadShape, the interval is the time between rows; with 0, each row has its own hour.
 
@@ -73,7 +78,7 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - Undo/redo replay exact bytes.
   - Tested on random edits: the saved files reproduce the Model engine state and run identically in a native Compile, and undoing everything restores bytes and state.
 - **M5 (editing UI)**
-  - **Property panel:** editable generic panel with editors chosen by type (enum, Yes/No, references to objects, text for buses, arrays and numbers) and a winding selector for per-winding properties. Edits rejected by the engine are rolled back.
+  - **Property panel:** editable generic panel with editors chosen by type (enum, Yes/No, references to objects, text for buses, arrays and numbers). Edits rejected by the engine are rolled back.
   - **Script tab:** syntax highlighting and per-line engine diagnostics. Edits commit as transactions after 1 s idle, on focus-out or with Ctrl+Enter. Untouched lines keep their exact bytes and line endings.
   - **Console:** commands that change the circuit are journaled into the master before the first tail command (undoable). Queries run on the study engine.
   - **Actions:** Undo/Redo/Save with dirty title and close prompt. Only new errors and abort changes are reported.
@@ -115,7 +120,7 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Symbols in IEC 60617 style** (`viz/symbols.py`): transformers with 2 and 3 windings, autotransformer, regulator, switch (in its actual state), fuse, breaker/recloser, sources, machines, PV, storage, wind, converter, load, capacitor, reactor, fault, meters and controls. Any other class gets a box with its name. They follow common usage and were not checked against the paid standard.
   - **Fluid drawing** (`ui/place_tool.py`, `viz/ghost.py`): preview, a 14 px magnet, lines in sequence, and provisional elements while the engine confirms. New bus names are resolved on the session thread, so a line can start at a bus that is still being created. If OpenDSS refuses an element, it disappears, with a message, and so do the ones that started from its new bus.
   - **Drawing times:** a click takes about 3 ms to answer; OpenDSS confirms a line in 0.07-0.56 s on IEEE 13 and IEEE 123, and in 0.9-1.5 s on IEEE 8500.
-  - **Properties window:** floating by default, or docked by choice. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
+  - **Properties window** (`ui/property_panel.py`): floating by default, or docked by choice. Two tables driven by the schema serve every class; the short lists of **Essentials** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
   - **Speed:** the renderer hands numpy memory to Qt without conversion. At any zoom, a frame takes up to 25 ms and a drag step up to 33 ms on the 100k-element feeder; on IEEE 8500, up to 7 ms and 9 ms. (Earlier figures for zoomed-in views were too low: that measurement left the symbols and bus markers out.)
   - **Repainting parts:** what is left out when there is too much to draw is decided for the whole view, so the part Qt repaints under the pointer or while panning looks like the rest. The wire of a load stays visible when its symbol is out of view.

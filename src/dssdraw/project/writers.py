@@ -125,6 +125,29 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
     return out
 
 
+def written_props(doc: Document, prov: ProvenanceIndex, schema: Schema, cls: str, name: str) -> set[str]:
+    """Lower-case names of the properties the script sets for one object (reads only its own
+    statements: the whole ``PropertyWriters`` takes long on a large circuit)."""
+    ci = schema.cls(cls)
+    out: set[str] = set()
+    if ci is None or not ci.properties:
+        return out
+    names = [p.name.lower() for p in ci.properties]
+    exact: dict[str, int] = {}
+    for j, n in enumerate(names):
+        exact.setdefault(n, j + 1)
+    for i in prov.statements_of(cls, name):
+        st = doc.statements[i]
+        if st.action != Action.EXEC:
+            continue
+        if prov.resolutions[i].role == STATE:
+            out |= {"enabled"} if st.command.lower() in ("enable", "disable") else set()
+            continue
+        params = edit_params(st.command.lower(), doc.tokens(st))
+        out |= {names[idx - 1] for _k, _tok, idx in map_params(params, names, exact)} if params else set()
+    return out - {"like"}
+
+
 def _batch_targets(names: list[str], pattern: str) -> list[str]:
     try:
         rx = re.compile(pattern, re.IGNORECASE)

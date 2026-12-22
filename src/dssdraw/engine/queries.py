@@ -113,7 +113,9 @@ def long_lists(dll: DirectDLL, cls: str, name: str, names: list[str]) -> dict[in
     return out
 
 
-def object_properties(dll: DirectDLL, cls: str, name: str) -> dict | None:
+def object_properties(dll: DirectDLL, cls: str, name: str, per_winding: tuple[str, ...] = ()) -> dict | None:
+    """Every property of an object.  ``per_winding`` (lower case): also the value of these for
+    each winding, moving the ``wdg`` selector over them and back (Model engine only)."""
     d = dll
     d.S("Circuit", 5, cls)                             # SetActiveClass
     d.S("ActiveClass", 1, name)                        # make <name> the active object
@@ -127,7 +129,22 @@ def object_properties(dll: DirectDLL, cls: str, name: str) -> dict | None:
             values.append(long[k] if k in long else d.prop(2, str(k)))
         except OSError:
             values.append("<read-fault>")
-    return {"names": names, "values": values}
+    out = {"names": names, "values": values}
+    low = [n.lower() for n in names]
+    if per_winding and "wdg" in low and "windings" in low:
+        at = {p: low.index(p) + 1 for p in per_winding if p in low}
+        got: dict[str, list[str]] = {p: [] for p in at}
+        try:
+            count = int(float(values[low.index("windings")]))
+        except ValueError:
+            count = 0
+        for w in [*range(1, count + 1), values[low.index("wdg")]]:
+            d.command(f'Edit "{cls}.{name}" wdg={w}')
+            if isinstance(w, int):
+                for p, k in at.items():
+                    got[p].append(d.prop(2, str(k)))
+        out["windings"] = got
+    return out
 
 
 def solution_results(dll: DirectDLL, pd_prefixes: tuple[str, ...]) -> dict:

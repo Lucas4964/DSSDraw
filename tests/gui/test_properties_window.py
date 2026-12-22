@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import threading
 
+import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit
+from PyQt6.QtWidgets import QApplication, QComboBox, QMessageBox
 
 import mouse
 from dssdraw.ui.main_window import MainWindow
-from dssdraw.ui.property_panel import COL_DEFAULT, COL_DEFINED, COL_OPERATING
+from dssdraw.ui.property_panel import COL_NAME, COL_UNIT, COL_VALUE
 from test_navigation import T, _bus_px, _near, _open, window  # noqa: F401
 from test_symbols import _sym_px
 
@@ -51,11 +52,6 @@ def _shows(qtbot, win, cls, name):
 
 def _line_px(win, bus1, bus2):
     return _bus_px(win, bus1) * 0.35 + _bus_px(win, bus2) * 0.65
-
-
-def _row(win, prop):
-    t = win.props.table
-    return next(r for r in range(t.rowCount()) if t.item(r, 0).text().split()[0].lower() == prop.lower())
 
 
 def _menu(win) -> list[str]:
@@ -208,32 +204,308 @@ def test_delete_takes_what_was_clicked(qtbot, window, case_copy):  # noqa: F811
     assert win.props.title.text() == "Bus 645" and win.props.current is None
 
 
+def _cell(win, prop, winding=None):
+    """The row and column of a value, and the table it is in."""
+    for t in (win.props.table, win.props.terminals):
+        for (r, c), cell in t.cells.items():
+            if cell.info.name.lower() == prop.lower() and cell.winding == winding:
+                return t, r, c
+    raise AssertionError(f"no cell for {prop}")
+
+
+def _type(win, prop, text, winding=None, key=Qt.Key.Key_Return):
+    """Click the cell, type over it, and leave it with a key (None: leave the editor open)."""
+    t, r, c = _cell(win, prop, winding)
+    t.scrollToItem(t.item(r, c))
+    QTest.mouseClick(t.viewport(), mouse.LEFT, pos=t.visualItemRect(t.item(r, c)).center())
+    editor = t.editor
+    if isinstance(editor, QComboBox):
+        editor.setCurrentText(text)
+    else:
+        editor.setText("")
+        QTest.keyClicks(editor, text)
+    if key is not None:
+        QTest.keyClick(editor, key)
+        QApplication.processEvents()                                # the editor closes from the event queue
+
+
+def _engine(win, prop, winding=None):
+    """A value that came from the engine, not one just typed."""
+    return None if win.props.pending or win.props._sent else win.props.value(prop, winding)
+
+
+def _visible(win) -> list[str]:
+    t = win.props.table
+    return [t.item(r, COL_NAME).text() for r in range(t.rowCount()) if not t.isRowHidden(r)]
+
+
+def _file(win) -> bytes:
+    s = win.project.session
+    return win.ctl.session_exec.submit(lambda: next(iter(s.buffers.values()))).result(timeout=20)
+
+
+def _choose(qtbot, win, cls, name):
+    win._select_object(cls, name)
+    _shows(qtbot, win, cls, name)
+
+
 def test_edit_in_the_window(qtbot, window, case_copy):  # noqa: F811
     win, view, dock = window, window.canvas, window.props_dock
     _open(qtbot, win, case_copy("ieee13"))
     _double_click(view, _sym_px(win, "Load.671"))
     _shows(qtbot, win, "Load", "671")
-    t = win.props.table
-    # the default column stands back, in the theme's secondary colour
-    row = _row(win, "kW")
-    default, defined = t.item(row, COL_DEFAULT), t.item(row, COL_DEFINED)
-    assert default.foreground().color() == win.palette().color(win.palette().ColorRole.PlaceholderText)
-    assert default.foreground().color() != t.palette().color(t.palette().ColorRole.Text)
-    assert defined.foreground().style() == Qt.BrushStyle.NoBrush                     # the normal text colour
+    props, t = win.props, win.props.table
+    before = _file(win)
 
-    old = defined.text()
-    t.setCurrentCell(row, COL_DEFINED)
-    t.editItem(defined)
-    editor = t.findChild(QLineEdit)
-    QTest.keyClick(editor, Qt.Key.Key_Escape)                      # leaves the cell, not the window
-    assert dock.isVisible()
-    t.editItem(t.item(row, COL_DEFINED))
-    editor = [e for e in t.findChildren(QLineEdit) if e.isVisible()][-1]
-    editor.setText("1200")
+    # the data on the left, the connection on the right; only the values can be typed
+    x = props.terminals
+    assert [x.item(0, c).text() for c in range(3)] == ["1", "A B C", "671.1.2.3"]
+    assert "bus1" not in [n.lower() for n in _visible(win)]
+    _t, row, col = _cell(win, "kW")
+    assert t.item(row, col).background().style() == Qt.BrushStyle.NoBrush
+    for c in (COL_NAME, COL_UNIT):
+        assert t.item(row, c).background().color() == props.fixed_color
+        assert not t.item(row, c).flags() & Qt.ItemFlag.ItemIsEditable
+    QTest.mouseClick(t.viewport(), mouse.LEFT, pos=t.visualItemRect(t.item(row, COL_NAME)).center())
+    assert (t.currentRow(), t.currentColumn()) == (row, col) and "kW" in props.help.toPlainText()
+
+    # Esc leaves the cell, not the window; Enter goes to the next value; nothing reaches the circuit
+    _type(win, "kW", "999", key=Qt.Key.Key_Escape)
+    assert dock.isVisible() and not props.pending
+    old = props.value("kW")
+    _type(win, "kW", "1200")
+    assert props.value("kW") == "1200" and t.item(row, col).text() == "1200" and t.currentRow() == row + 1
+    _type(win, "conn", "wye")
+    _type(win, "kvar", "700")
+    assert [e[:2] for e in props.pending] == [("kW", "1200"), ("conn", "wye"), ("kvar", "700")]
+    assert _file(win) == before and win.project.revision == 0
+
+    # Ctrl+Z takes back what was typed; typing the value it had is no change
+    win.act_undo.trigger()
+    assert [e[0] for e in props.pending] == ["kW", "conn"]
+    _type(win, "conn", "delta")
+    assert [e[0] for e in props.pending] == ["kW"]
+    _type(win, "kvar", "700", key=None)                             # still open in its cell
+
+    # OK: all of it in one step, and the window closes
     with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
-        QTest.keyClick(editor, Qt.Key.Key_Return)
-    qtbot.waitUntil(lambda: t.rowCount() > 0 and t.item(_row(win, "kW"), COL_DEFINED).text() == "1200", timeout=T)
-    assert dock.isVisible() and win.selected == ("Load", "671")
+        QTest.mouseClick(props.ok_button, mouse.LEFT)
+    qtbot.waitUntil(lambda: _engine(win, "kW") == "1200" and _engine(win, "kvar") == "700", timeout=T)
+    assert not dock.isVisible() and win.selected == ("Load", "671")
+    assert b"kW=1200 kvar=700" in _file(win)
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.act_undo.trigger()
+    assert _file(win) == before
+    qtbot.waitUntil(lambda: _engine(win, "kW") == old, timeout=T)
+
+    # Cancel, Esc and the X of the window drop what was typed
+    for leave in (lambda: QTest.mouseClick(props.cancel_button, mouse.LEFT),
+                  lambda: QTest.keyClick(t, Qt.Key.Key_Escape), dock.close):
+        win.open_properties()
+        _type(win, "kW", "5")
+        leave()
+        assert not dock.isVisible() and not props.has_pending() and props.value("kW") == old
+    assert _file(win) == before and not win.dirty
+
+    # Enabled is a property like the others
+    win.open_properties()
+    assert props.enabled.isChecked()
+    props.enabled.click()
+    assert props.pending == [("enabled", "No", None)]
+    props.enabled.click()
+    assert not props.pending
+
+    # the default column stands back, in the theme's secondary colour
+    props.all_button.click()
+    c = t.columnCount() - 1
+    default = t.item(_cell(win, "kW")[1], c)
+    assert t.horizontalHeaderItem(c).text() == "Default" and not t.isColumnHidden(c) and default.text() == "10"
+    assert default.foreground().color() == win.palette().color(win.palette().ColorRole.PlaceholderText)
+
+
+def test_typed_values_are_not_lost(qtbot, window, case_copy, monkeypatch):  # noqa: F811
+    """Going to another element, solving, saving and closing take the typed values first."""
+    win, view, props = window, window.canvas, window.props
+    master = case_copy("ieee13")
+    _open(qtbot, win, master)
+    _double_click(view, _sym_px(win, "Load.671"))
+    _shows(qtbot, win, "Load", "671")
+
+    # another element
+    _type(win, "kW", "1111", key=None)
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        mouse.click(view, _sym_px(win, "Load.692"))
+    _shows(qtbot, win, "Load", "692")
+    assert b"kW=1111" in _file(win) and win.props_dock.isVisible() and not props.pending
+    # a bus
+    _type(win, "kW", "222")
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        mouse.click(view, _bus_px(win, "645"))
+    assert b"kW=222 " in _file(win) and win.selected_bus == "645"
+
+    # F5: the study has the typed value
+    _choose(qtbot, win, "Load", "692")
+    _type(win, "kW", "333")
+    with qtbot.waitSignal(win.ctl.solved, timeout=T):
+        win.act_solve.trigger()
+    study = win.ctl.study
+    assert float(win.ctl.study_exec.submit(study.call, "object_properties", "Load", "692").result(timeout=T)["values"][3]) == 333
+
+    # save
+    _type(win, "kW", "444")
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.act_save.trigger()
+    qtbot.waitUntil(lambda: b"kW=444 " in master.read_bytes(), timeout=T)
+    qtbot.waitUntil(lambda: not win.dirty, timeout=T)
+
+    # closing asks, even when the edit has not reached the engine yet
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(1) or QMessageBox.StandardButton.Cancel)
+    _type(win, "kW", "555", key=None)
+    assert MainWindow._confirm_discard(win) is False and asked == [1]
+    assert b"kW=555 " in _file(win) and win.dirty
+
+    # the script editor is locked out while it has text of its own; the window says so
+    assert not props.read_only
+
+
+def test_refused_values_stay_in_the_window(qtbot, window, case_copy, monkeypatch):  # noqa: F811
+    win, view, props = window, window.canvas, window.props
+    _open(qtbot, win, case_copy("ieee13"))
+    before = _file(win)
+    _double_click(view, _sym_px(win, "Load.671"))
+    _shows(qtbot, win, "Load", "671")
+    _type(win, "kW", "1200")
+    _type(win, "phases", "x")
+    with qtbot.waitSignal(win.ctl.tx_done, timeout=T):
+        props.ok()
+    qtbot.waitUntil(lambda: not props.status.isHidden(), timeout=T)
+    assert win.props_dock.isVisible() and props.status.text() and _file(win) == before
+    assert props.value("kW") == "1200" and props.value("phases") == "x" and props.table.isEnabled()
+
+    # refused after the window went on: it comes back with the values
+    with qtbot.waitSignal(win.ctl.tx_done, timeout=T):
+        mouse.click(view, _sym_px(win, "Load.692"))
+    qtbot.waitUntil(lambda: props.current == ("Load", "671") and len(props.pending) == 2, timeout=T)
+    assert win.selected == ("Load", "671") and not props.status.isHidden() and _file(win) == before
+
+    # neither does the program close over them
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: pytest.fail("nothing to save"))
+    assert MainWindow._confirm_discard(win) is False and len(props.pending) == 2
+
+    # corrected, it goes in
+    _type(win, "phases", "3")
+    assert props.status.isHidden() and [e[0] for e in props.pending] == ["kW"]
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        props.ok()
+    assert b"kW=1200" in _file(win)
+
+
+def test_essentials_and_all(qtbot, window, case_copy):  # noqa: F811
+    win, props, t = window, window.props, window.props.table
+    master = case_copy("ieee13")
+    master.write_bytes(master.read_bytes().replace(b"New Load.692 ", b"New Load.692 vminpu=0.8 "))
+    _open(qtbot, win, master)
+
+    # the short list; what the script sets is there even if the list does not have it
+    _choose(qtbot, win, "Load", "671")
+    short = ["phases", "kV", "kW", "pf", "model", "yearly", "daily", "conn", "kvar", "status"]
+    assert _visible(win) == short and props.count.text() == "11 of 42"
+    assert t.isColumnHidden(t.columnCount() - 1)                                     # no Default here
+    _choose(qtbot, win, "Load", "692")
+    assert "Vminpu" in _visible(win) and props.count.text() == "12 of 42"
+
+    # all of them, and back; what was typed stays
+    _type(win, "kW", "171")
+    props.all_button.click()
+    assert props.count.text() == "42 of 42" and len(_visible(win)) == 41 and props.terminals.rowCount() == 1
+    assert props.value("kW") == "171"
+    props.discard()
+
+    # a class without a list shows everything, with nothing to choose
+    _choose(qtbot, win, "Spectrum", "defaultload")
+    props.essentials_button.click()
+    n = len(win.ctl.schema.cls("Spectrum").properties)
+    assert len(_visible(win)) == n and props.essentials_button.isHidden() and props.count.isHidden()
+    assert props.terminals.isHidden() and props.enabled.isHidden()
+
+    # the choice is kept
+    props.all_button.click()
+    w = MainWindow()
+    qtbot.addWidget(w)
+    assert w.props.show_all and w.props.all_button.isChecked()
+    w.props.essentials_button.click()
+    w.close()
+    w = MainWindow()
+    qtbot.addWidget(w)
+    assert not w.props.show_all and w.props.essentials_button.isChecked()
+    w.close()
+
+
+TWO_WAYS = b"""clear
+new circuit.w basekv=12.47
+new transformer.one phases=3 windings=2 wdg=1 bus=sourcebus conn=delta kv=12.47 kva=500 wdg=2 bus=a conn=wye kv=0.48 kva=500
+new transformer.two phases=3 windings=3 buses=[sourcebus b c] conns=[delta wye wye] kvs=[12.47 0.48 0.24] kvas=[500 500 500]
+new load.one bus1=a.2 phases=1 kv=0.277 kw=5
+new load.two bus1=b.3.1 phases=1 conn=delta kv=0.48 kw=5
+new load.three bus1=c phases=1 kv=0.12 kw=5
+"""
+
+
+def test_windings_side_by_side(qtbot, window, tmp_path):  # noqa: F811
+    win, props, t, x = window, window.props, window.props.table, window.props.terminals
+    master = tmp_path / "w.dss"
+    master.write_bytes(TWO_WAYS)
+    _open(qtbot, win, master)
+
+    def edit(prop, value, winding):
+        win.open_properties()
+        _type(win, prop, value, winding)
+        with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+            props.ok()
+        qtbot.waitUntil(lambda: _engine(win, prop, winding) == value, timeout=T)
+
+    for name, n in (("one", 2), ("two", 3)):                       # written with wdg= and with lists
+        _choose(qtbot, win, "Transformer", name)
+        props.essentials_button.click()
+        assert [t.horizontalHeaderItem(COL_VALUE + k).text() for k in range(n)] == [f"Winding {k + 1}" for k in range(n)]
+        row = _cell(win, "XHL")[1]
+        assert t.columnSpan(row, COL_VALUE) == n and t.columnSpan(_cell(win, "kV", 1)[1], COL_VALUE) == 1
+        assert not {"wdg", "buses", "kVs", "kVAs", "conns"} & set(_visible(win))
+        assert x.rowCount() == n and x.horizontalHeaderItem(0).text() == "Winding"
+        assert [props.value("kV", w) for w in (1, 2)] == ["12.47", "0.48"]
+        old = [props.value("tap", w) for w in range(1, n + 1)]
+        edit("tap", "1.025", 2)
+        assert [props.value("tap", w) for w in range(1, n + 1)] == [old[0], "1.025", *old[2:]]
+        first = props.value("bus", 1)
+        edit("bus", f"new{name}.1.2.3.0", 2)
+        assert props.value("bus", 1) == first and x.item(1, 1).text() == "A B C gnd"
+        props.all_button.click()
+        assert "?" not in [props.value("Rneut", w) for w in range(1, n + 1)]
+        # reading the windings one by one leaves the model as the script says
+        assert win.ctl.session_exec.submit(win.project.session.check_consistency).result(timeout=T) == []
+
+    # one winding at a time where the engine has no list
+    edit("Rneut", "7", 1)
+    assert props.value("Rneut", 1) == "7" and props.value("Rneut", 2) != "7"
+    props.essentials_button.click()
+    assert "Rneut" in _visible(win)                                 # the script sets it now
+
+    # the phases a connection uses, as written or as OpenDSS takes them
+    for name, phases in (("one", "B"), ("two", "C A"), ("three", "A")):
+        _choose(qtbot, win, "Load", name)
+        assert x.item(0, 1).text() == phases
+
+
+def test_operating_values_only_if_they_differ(qtbot, window, case_copy):  # noqa: F811
+    win, dock, t = window, window.props_dock, window.props.table
+    _open(qtbot, win, case_copy("ieee13"))
+    _choose(qtbot, win, "Transformer", "reg1")
+    win.open_properties()
+
+    def column():
+        c = next(c for c in range(t.columnCount()) if t.horizontalHeaderItem(c).text() == "Operating")
+        return None if t.isColumnHidden(c) else c
 
     # the shortcuts work from the window (Qt delivers them only to the window in front)
     def press(key, mods, action, signal):
@@ -243,11 +515,19 @@ def test_edit_in_the_window(qtbot, window, case_copy):  # noqa: F811
         with qtbot.waitSignal(signal, timeout=T):
             QTest.keyClick(t, key, mods) if in_front else action.trigger()
 
-    press(Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier, win.act_undo, win.ctl.model_changed)
-    qtbot.waitUntil(lambda: t.rowCount() > 0 and t.item(_row(win, "kW"), COL_DEFINED).text() == old, timeout=T)
-    assert t.isColumnHidden(COL_OPERATING)
+    assert column() is None
     press(Qt.Key.Key_F5, Qt.KeyboardModifier.NoModifier, win.act_solve, win.ctl.solved)
-    qtbot.waitUntil(lambda: not t.isColumnHidden(COL_OPERATING), timeout=T)          # operating values at once
+    qtbot.waitUntil(lambda: column() is not None, timeout=T)        # the regulator moved its tap
+    row = _cell(win, "tap", 2)[1]
+    assert t.item(row, column()).text().split(", ")[1] != win.props.value("tap", 2)
+    _choose(qtbot, win, "Load", "671")
+    assert column() is None                                         # nothing to tell
+    _type(win, "kW", "1200")
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.props.flush()
+    qtbot.waitUntil(lambda: _engine(win, "kW") == "1200", timeout=T)
+    press(Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier, win.act_undo, win.ctl.model_changed)
+    qtbot.waitUntil(lambda: _engine(win, "kW") == "1155", timeout=T)
 
 
 def test_docking_keeps_the_circuit_in_view(qtbot, window, case_copy):  # noqa: F811

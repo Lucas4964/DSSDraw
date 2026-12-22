@@ -66,6 +66,18 @@ def test_typed_layers(schema):
     assert tr.resolve("wdg").roles == ["winding-selector"]
 
 
+def test_essentials_exist_in_engine(schema):
+    """The short lists are written by hand: every name must be one of the engine's, letter by letter."""
+    entries = curated.load("properties")["essentials"]
+    assert len(entries) == len(curated.essentials()) >= 21
+    for e in entries:
+        ci = schema.cls(e["class"])
+        assert ci is not None and ci.name == e["class"], f"essentials: class {e['class']} unknown to the engine"
+        names = {p.name for p in ci.properties}
+        missing = [n for n in e["names"] if n not in names]
+        assert not missing and len(set(e["names"])) == len(e["names"]), f"essentials of {ci.name}: {missing}"
+
+
 def test_curated_entries_exist_in_engine(schema):
     for e in curated.load("properties").get("property", []):
         ci = schema.cls(e["class"])

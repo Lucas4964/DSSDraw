@@ -99,8 +99,7 @@ def test_type_a_new_curve(qtbot, window, tmp_path):  # noqa: F811
     assert "New LoadShape.day npts=3 mult=(0.5 0.75 1)" in _script(win)
     assert same_value("0.5 0.75 1", _value(win, "LoadShape", "day", "mult"))
     # the properties show it, and one Ctrl+Z undoes it
-    table = win.props.table
-    qtbot.waitUntil(lambda: any(table.item(r, 1).text() == "[ 0.5 0.75 1]" for r in range(table.rowCount())), timeout=T)
+    qtbot.waitUntil(lambda: win.props.value("mult") == "[ 0.5 0.75 1]", timeout=T)
     with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
         win.ctl.undo()
     assert _script(win) == before

@@ -58,16 +58,11 @@ def _empty_point(win, near_bus, dx_px=160):
 def _set(qtbot, win, cls, name, props, winding=None):
     win._select_object(cls, name)
     qtbot.waitUntil(lambda: win.props.current == (cls, name) and win.props.table.rowCount() > 0, timeout=T)
-    if winding:
-        win.props.winding.setValue(winding)
     for prop, value in props:
-        t = win.props.table
-        row = next(r for r in range(t.rowCount()) if t.item(r, 0).text().split()[0].lower() == prop.lower())
-        if t.item(row, 1).text() == value:
-            continue                          # already the engine's value: the panel sends nothing
-        _wait_change(qtbot, win, lambda: win.props.commit_edit(row, value))
-        qtbot.waitUntil(lambda: win.props.current == (cls, name) and win.props.table.rowCount() > 0
-                        and (not winding or win.props.winding.value() == winding), timeout=T)
+        win.props.set_value(prop, value, winding)
+    if win.props.pending:                     # (nothing to send if these are the engine's values already)
+        _wait_change(qtbot, win, win.props.ok)
+        qtbot.waitUntil(lambda: not win.props.pending, timeout=T)
 
 
 def _place(qtbot, win, cls, name, clicks, new_bus=""):

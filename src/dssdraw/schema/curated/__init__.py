@@ -46,6 +46,11 @@ def tables() -> dict[str, dict]:
     return {e["class"].lower(): e for e in load("properties").get("table", [])}
 
 
+def essentials() -> dict[str, list[str]]:
+    """class (lower) -> the properties shown first, in Essentials; no entry: all of them."""
+    return {e["class"].lower(): e["names"] for e in load("properties").get("essentials", [])}
+
+
 def copied_at_assignment() -> set[str]:
     """Classes (lower case) whose objects are copied by the objects referencing them."""
     return {c.lower() for c in load("properties").get("copied_at_assignment", [])}

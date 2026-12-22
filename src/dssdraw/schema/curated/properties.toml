@@ -144,3 +144,90 @@ plot = "bars"
 class = "LineCode"
 order = "nphases"
 matrices = ["rmatrix", "xmatrix", "cmatrix"]
+
+# What the properties window shows first ("Essentials"); "All" shows the rest.  This only
+# picks: names, values, help, defaults and their order come from the engine.  Whatever the
+# script sets for an object is shown too, and a class without an entry shows everything.
+[[essentials]]
+class = "Vsource"
+names = ["bus1", "basekv", "pu", "angle", "phases", "frequency", "MVAsc3", "MVAsc1"]
+
+[[essentials]]
+class = "Line"
+names = ["bus1", "bus2", "phases", "length", "units", "linecode", "geometry", "r1", "x1", "r0", "x0", "normamps", "Switch"]
+
+[[essentials]]
+class = "Transformer"
+names = ["phases", "windings", "XHL", "bus", "conn", "kV", "kVA", "tap", "%R", "%loadloss", "%noloadloss", "XfmrCode"]
+
+[[essentials]]
+class = "AutoTrans"
+names = ["phases", "windings", "XHX", "bus", "conn", "kV", "kVA", "tap", "%R"]
+
+[[essentials]]
+class = "Load"
+names = ["bus1", "phases", "conn", "kV", "kW", "pf", "kvar", "model", "daily", "yearly", "status"]
+
+[[essentials]]
+class = "Generator"
+names = ["bus1", "phases", "conn", "kv", "kW", "pf", "kvar", "model", "daily", "yearly"]
+
+[[essentials]]
+class = "PVSystem"
+names = ["bus1", "phases", "conn", "kv", "kVA", "Pmpp", "irradiance", "pf", "kvar", "daily"]
+
+[[essentials]]
+class = "Storage"
+names = ["bus1", "phases", "conn", "kv", "kVA", "kWrated", "kWhrated", "%stored", "State", "DispMode", "daily"]
+
+[[essentials]]
+class = "Capacitor"
+names = ["bus1", "bus2", "phases", "conn", "kv", "kvar", "Numsteps", "states"]
+
+[[essentials]]
+class = "Reactor"
+names = ["bus1", "bus2", "phases", "conn", "kv", "kvar", "R", "X"]
+
+[[essentials]]
+class = "Fault"
+names = ["bus1", "bus2", "phases", "r", "ONtime", "temporary"]
+
+[[essentials]]
+class = "LineCode"
+names = ["nphases", "r1", "x1", "r0", "x0", "C1", "C0", "units", "normamps", "emergamps"]
+
+[[essentials]]
+class = "WireData"
+names = ["Rac", "Runits", "GMRac", "GMRunits", "diam", "radunits", "normamps"]
+
+[[essentials]]
+class = "LoadShape"
+names = ["npts", "interval", "mult"]
+
+[[essentials]]
+class = "RegControl"
+names = ["transformer", "winding", "vreg", "band", "ptratio", "CTprim", "R", "X", "delay"]
+
+[[essentials]]
+class = "CapControl"
+names = ["element", "terminal", "capacitor", "type", "ONsetting", "OFFsetting", "PTratio", "CTratio", "Delay"]
+
+[[essentials]]
+class = "EnergyMeter"
+names = ["element", "terminal"]
+
+[[essentials]]
+class = "Monitor"
+names = ["element", "terminal", "mode", "PPolar", "VIPolar"]
+
+[[essentials]]
+class = "Fuse"
+names = ["MonitoredObj", "MonitoredTerm", "SwitchedObj", "SwitchedTerm", "FuseCurve", "RatedCurrent"]
+
+[[essentials]]
+class = "Relay"
+names = ["MonitoredObj", "MonitoredTerm", "SwitchedObj", "SwitchedTerm", "type", "PhCurve", "OC_GndCurve", "PhPickup", "OC_GndPickup"]
+
+[[essentials]]
+class = "Recloser"
+names = ["MonitoredObj", "MonitoredTerm", "SwitchedObj", "SwitchedTerm", "PhFastCurve", "PhSlowCurve", "PhFastPickup", "Shots"]

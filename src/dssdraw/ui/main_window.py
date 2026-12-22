@@ -26,7 +26,8 @@ from .property_panel import PropertyPanel
 from .script_editor import ScriptEditor
 from .table_dialog import TableDialog
 
-PROPS_SIZE = QSize(460, 620)             # properties window, the first time
+PROPS_SIZE = QSize(700, 430)             # properties window, the first time
+PROPS_DOCKED = 380                       # its width at the side of the main window
 
 COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE = range(6)
 
@@ -64,7 +65,7 @@ class MainWindow(QMainWindow):
         bottom.addTab(self.results, self.tr("Results"))
         self.bottom_tabs = bottom
         out = self._dock(self.tr("Output"), bottom, Qt.DockWidgetArea.BottomDockWidgetArea)
-        self.resizeDocks([left, self.props_dock], [260, PROPS_SIZE.width()], Qt.Orientation.Horizontal)
+        self.resizeDocks([left, self.props_dock], [260, PROPS_DOCKED], Qt.Orientation.Horizontal)
         self.resizeDocks([out], [220], Qt.Orientation.Vertical)
 
         self._setup_properties_window()
@@ -113,7 +114,7 @@ class MainWindow(QMainWindow):
         self.explorer.object_activated.connect(self._on_explorer_activated)
         self.explorer.object_menu.connect(self._on_explorer_menu)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
-        self.props.edit_requested.connect(self._edit_property)
+        self.props.edit_requested.connect(self._edit_properties)
         self.props.values_requested.connect(lambda cls, name: c.request_table(cls, name, self._open_table))
         self.script.commit_requested.connect(self._commit_script)
         self.script.pending_changed.connect(self._on_script_pending)
@@ -132,7 +133,7 @@ class MainWindow(QMainWindow):
         """The properties are a floating window, opened on demand; the user can dock
         them at the right side instead.  The choice, place and size are remembered."""
         s, d = settings.store(), self.props_dock
-        g = s.value("properties/geometry")
+        g = s.value("properties/place")
         self._props_geometry: QRect | None = g if isinstance(g, QRect) and g.isValid() else None
         docked = str(s.value("properties/docked", "false")).lower() == "true"
         d.topLevelChanged.connect(self._on_props_floating)
@@ -158,6 +159,8 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.NonClientAreaMouseButtonDblClick and obj is self.props_dock:
             return True
+        if event.type() == QEvent.Type.Close and obj is self.props_dock:
+            self.props.discard()                                     # the X of the window is Cancel
         return super().eventFilter(obj, event)
 
     def _on_props_visible(self, visible: bool) -> None:
@@ -170,7 +173,7 @@ class MainWindow(QMainWindow):
             self._props_geometry = d.geometry()
             d.setFloating(False)
             d.show()
-            self.resizeDocks([d], [PROPS_SIZE.width()], Qt.Orientation.Horizontal)
+            self.resizeDocks([d], [PROPS_DOCKED], Qt.Orientation.Horizontal)
         else:
             d.setFloating(True)
             self._place_props()
@@ -192,7 +195,7 @@ class MainWindow(QMainWindow):
         d = self.props_dock
         if not d.isVisible():
             if self.selected is not None and self.props.current != self.selected:
-                self.props.clear_object("%s.%s" % self.selected)       # until the engine answers
+                self.props.clear_object("%s: %s" % self.selected)      # until the engine answers
             if d.isFloating():
                 self._place_props()
             d.show()
@@ -206,7 +209,7 @@ class MainWindow(QMainWindow):
         if d.isFloating() and d.isVisible():
             self._props_geometry = d.geometry()
         if self._props_geometry is not None:
-            s.setValue("properties/geometry", self._props_geometry)
+            s.setValue("properties/place", self._props_geometry)
 
     # -------------------------------------------------------------- menus
     def _on_canvas_menu(self, kind: str, index: int, pos: QPoint) -> None:
@@ -245,9 +248,9 @@ class MainWindow(QMainWindow):
                                 triggered=self.open_dialog)
         self.act_save = QAction(self.tr("Save"), self, shortcut=QKeySequence.StandardKey.Save,
                                 triggered=self.save)
-        self.act_undo = QAction(self.tr("Undo"), self, shortcut=QKeySequence.StandardKey.Undo, triggered=self.ctl.undo)
+        self.act_undo = QAction(self.tr("Undo"), self, shortcut=QKeySequence.StandardKey.Undo, triggered=self.undo)
         self.act_redo = QAction(self.tr("Redo"), self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.ctl.redo)
-        self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.ctl.solve)
+        self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.solve)
         self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
         self.act_study = QAction(self.tr("Study..."), self, shortcut=QKeySequence("Ctrl+F5"), triggered=self.study_dialog)
         self.act_cancel = QAction(self.tr("Cancel study"), self, triggered=self.ctl.cancel_study)
@@ -518,6 +521,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(self.tr("Select one element"), 4000)
             return
         cls, name = self.selected
+        if self.props.current == self.selected:
+            self.props.discard()
 
         def confirm(others: list[str]) -> bool:
             r = QMessageBox.question(self, self.tr("Delete"),
@@ -607,12 +612,38 @@ class MainWindow(QMainWindow):
             self.ctl.open(path)
 
     def save(self) -> None:
-        self.script.commit()
+        self._commit_typed()
         self.ctl.save()
 
-    def _edit_property(self, cls: str, name: str, prop: str, value: str, winding) -> None:
-        label = f"{cls}.{name}.{prop}" + (f" [w{winding}]" if winding else "") + f" = {value}"
-        self.ctl.apply(SetProperty(cls, name, prop, value, winding=winding), label)
+    def solve(self) -> None:
+        self._commit_typed()
+        self.ctl.solve()
+
+    def undo(self) -> None:
+        """The last value typed in the properties, or the last change of the circuit."""
+        if self.props.has_pending():
+            self.props.undo_typing()
+        else:
+            self.ctl.undo()
+
+    def _commit_typed(self) -> None:
+        """What was typed in the properties or in the script goes to the circuit before it is used."""
+        self.props.flush()
+        self.script.commit()
+
+    def _edit_properties(self, cls: str, name: str, edits: list) -> None:
+        """The values of the properties window, as one undoable edit."""
+        what = [p + (f" [w{w}]" if w else "") for p, _v, w in edits]
+        label = f"{cls}.{name}." + (f"{what[0]} = {edits[0][1]}" if len(edits) == 1 else ", ".join(what))
+
+        def answer(ok: bool, error: str) -> None:
+            error = "" if ok else error or self.tr("OpenDSS did not take these values")
+            if not self.props.finished(cls, name, edits, error, self.selected != (cls, name)):
+                self._select_object(cls, name)                       # refused after the window went on: back to it
+                self.explorer.reveal(cls, name)
+                self.open_properties()
+
+        self._apply_edits(label, [SetProperty(cls, name, p, v, winding=w) for p, v, w in edits], answer)
 
     def _open_table(self, table) -> None:
         if table is not None:
@@ -622,6 +653,10 @@ class MainWindow(QMainWindow):
 
     def _save_table(self, d: TableDialog, edits: list) -> None:
         """One undoable edit; the grid stays open if OpenDSS refuses it."""
+        self._apply_edits(self.tr("Values of %s.%s") % (d.table.cls, d.table.name), edits, d.finish)
+
+    def _apply_edits(self, label: str, intents: list, answer) -> None:
+        """One undoable edit; ``answer(taken, error)`` when OpenDSS took or refused it."""
         taken, errors = [], []
 
         def heard(level: str, text: str) -> None:
@@ -630,11 +665,11 @@ class MainWindow(QMainWindow):
 
         def end() -> None:
             self.ctl.message.disconnect(heard)
-            d.finish(bool(taken), errors[-1] if errors else "")
+            answer(bool(taken), errors[-1].removeprefix(label + ": ") if errors else "")
 
         self.ctl.message.connect(heard)
-        if self.ctl.edit(self.tr("Values of %s.%s") % (d.table.cls, d.table.name), lambda _ops: (edits, None, None),
-                         on_done=lambda _info: taken.append(True), on_end=end) is None:
+        if self.ctl.edit(label, lambda _ops: (intents, None, None), on_done=lambda _info: taken.append(True),
+                         on_end=end) is None:
             end()
 
     def _commit_script(self, path: str, start: int, end: int, data: bytes) -> None:
@@ -665,6 +700,7 @@ class MainWindow(QMainWindow):
         self.canvas.fit()
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
+        self.props.discard()                            # typed for the circuit that was open
         self.props.clear_object()
         self.script.set_document(p.doc)
         for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study,
@@ -729,6 +765,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"dssdraw - {name}{' *' if self.dirty else ''}")
 
     def study_dialog(self) -> None:
+        self._commit_typed()
         dlg = StudyDialog(self, getattr(self, "_last_spec", None))
         if dlg.exec():
             self._last_spec = dlg.spec()
@@ -800,16 +837,18 @@ class MainWindow(QMainWindow):
         p = self.project
         if p is None:
             return
+        if self.props.current != (cls, name):
+            self.props.flush()                                       # typed for the previous one: it goes in first
         self.selected, self.selected_bus = (cls, name), None
         elem = p.model.elem_index.get(f"{cls}.{name}".lower())
         self.canvas.set_selection([], [] if elem is None else [elem])
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
         rev = p.revision
 
-        def show(defined, operating, locs):
+        def show(defined, operating, locs, written):
             if self.project is None or self.project.revision != rev or self.selected != (cls, name):
                 return                                         # a newer change will refresh, or it is not selected now
-            self.props.show_object(ci, cls, name, defined, operating, locs)
+            self.props.show_object(ci, cls, name, defined, operating, locs, written)
 
         self.ctl.request_properties(cls, name, show)
 
@@ -830,7 +869,11 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- close
     def _confirm_discard(self) -> bool:
-        self.script.commit()
+        self._commit_typed()
+        self.ctl.wait_for_edits()
+        if self.props.has_pending():                    # refused: the window shows why
+            self.open_properties()
+            return False
         if not self.dirty:
             return True
         r = QMessageBox.question(

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QEventLoop, QObject, pyqtSignal
 
 from ..engine import EngineProcess, Profile
 from ..engine.commands import CommandCatalog
@@ -39,6 +39,7 @@ from ..project.planner import ConsoleStmt, Delete, PlanError
 from ..project.provenance import ProvenanceIndex
 from ..project.session import ProjectSession, TxResult
 from ..project.tables import read_table
+from ..project.writers import written_props
 from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PD, Schema
@@ -128,6 +129,7 @@ class ProjectController(QObject):
         self.study_running = False
         self._catalog: CommandCatalog | None = None
         self._closed = False
+        self.edits_running = 0               # sent to the session thread, not answered in the GUI yet
         # the model of the session's current state and the (session, build) it was
         # read from; used on the session thread only (``project`` lags behind while
         # transactions are queued)
@@ -168,6 +170,25 @@ class ProjectController(QObject):
 
         self.bridge.watch(fut, done)
         return fut
+
+    def _run_edit(self, label: str, job, on_ok, on_end=None, quiet: bool = False) -> Future:
+        """An edit of the circuit; ``wait_for_edits`` knows about it."""
+        self.edits_running += 1
+
+        def end() -> None:
+            self.edits_running -= 1
+            if on_end is not None:
+                on_end()
+
+        return self._run(self.session_exec, label, job, on_ok, quiet, end)
+
+    def wait_for_edits(self) -> None:
+        """Return once every edit sent so far was taken or refused and the window knows it.
+        The program keeps painting meanwhile, but takes no clicks or keys."""
+        while self.edits_running and not self._closed:
+            loop = QEventLoop()
+            self.bridge.watch(self.session_exec.submit(lambda: None), lambda _f: loop.quit())
+            loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
 
     def _pool(self) -> EnginePool:
         if self.engines is None:
@@ -316,7 +337,7 @@ class ProjectController(QObject):
             r = self._transact(s, intents, label, layout=layout, merge=merge)
             return r, (self._snapshot(s) if r.ok else None)
 
-        return self._run(self.session_exec, label or self.tr("Editing"), job, self._after_tx)
+        return self._run_edit(label or self.tr("Editing"), job, self._after_tx)
 
     def edit(self, label: str, build, post=None, on_done=None, on_end=None) -> Future | None:
         """Graphical edit: ``build(ops) -> (intents, layout, info)`` runs on the session
@@ -347,7 +368,7 @@ class ProjectController(QObject):
             if r.ok and on_done is not None:
                 on_done(info)
 
-        return self._run(self.session_exec, label, job, ok, on_end=on_end)
+        return self._run_edit(label, job, ok, on_end)
 
     def delete_object(self, cls: str, name: str, confirm_cascade) -> Future | None:
         """Delete; if other objects reference it, ``confirm_cascade(list)`` decides."""
@@ -364,7 +385,7 @@ class ProjectController(QObject):
                 return
             self.apply([Delete(cls, name, cascade=bool(others))], f"Delete {cls}.{name}")
 
-        return self._run(self.session_exec, self.tr("Checking dependencies"), closure, ok, quiet=True)
+        return self._run_edit(self.tr("Checking dependencies"), closure, ok, quiet=True)
 
     def export_native(self, out_dir: str | Path) -> Future | None:
         s = self.session
@@ -415,7 +436,7 @@ class ProjectController(QObject):
                 return
             self._changed(snap)
 
-        return self._run(self.session_exec, self.tr("Redo") if forward else self.tr("Undo"), job, ok)
+        return self._run_edit(self.tr("Redo") if forward else self.tr("Undo"), job, ok)
 
     def undo(self) -> Future | None:
         return self._history(False)
@@ -594,17 +615,19 @@ class ProjectController(QObject):
 
     # ------------------------------------------------------------ queries
     def request_properties(self, cls: str, name: str, on_result) -> Future | None:
-        """Defined (Model engine) and operating (Study engine, if solved) values."""
+        """Defined (Model engine) and operating (Study engine, if solved) values, where the
+        object is defined, and the names (lower case) of the properties its script sets."""
         s = self.session
         if s is None:
             return None
         study = self.study if self.results is not None else None
 
         def job():
-            defined = s.engine.call("object_properties", cls, name, timeout=30)
+            pw = curated.per_winding().get(cls.lower())
+            defined = s.engine.call("object_properties", cls, name, tuple(sorted(pw["names"])) if pw else (), timeout=30)
             operating = study.call("object_properties", cls, name, timeout=30) if study is not None else None
             locs = [s.doc.location(s.doc.statements[i]) for i in s.prov.statements_of(cls, name)]
-            return defined, operating, locs
+            return defined, operating, locs, written_props(s.doc, s.prov, s.schema, cls, name)
 
         return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
 

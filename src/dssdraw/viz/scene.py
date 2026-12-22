@@ -58,6 +58,7 @@ class CircuitScene(QGraphicsScene):
         self.sym: Placement | None = None                         # y up, like the layout
         self.grid_step = 1.0
         self.unit = 1.0
+        self.marks: list[str] = []                                # the phases of each element, "" for the three
 
     # ------------------------------------------------------------- positions
     def load(self, model: CircuitModel, overrides: dict[str, tuple[float, float]] | None = None,
@@ -72,7 +73,8 @@ class CircuitScene(QGraphicsScene):
             self.hover.set_items([], [])
             self.handles.set_element(None)
             self.net.set_model(model)
-            self.net.set_labels(None, phase_marks(model))
+            self.net.set_labels(None, None)                       # (the texts of the other one)
+            self.marks = phase_marks(model)
         if unit is None:
             from ..layout.elements import typical_unit
 

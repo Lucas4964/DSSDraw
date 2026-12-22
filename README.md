@@ -23,6 +23,8 @@ If a bus has no voltage base, or a transformer has a voltage that is not among t
 | Pan | Drag with the right or middle button, hold Space and drag, or use the **Pan** button or the arrow keys |
 | Zoom | Mouse wheel, at the cursor |
 | See everything | **F** or the **Fit** button |
+| Read the diagram | **Labels** in the toolbar: **Names**; **Values** (after **Solve**, F5: voltage in pu, power and loading); **Phases**; **None** |
+| Find an element | Choose it in the **Explorer**: the diagram goes to it, and comes nearer if it is too small to be seen |
 | Select | Click a symbol, a bus or a line; the pointer highlights what a click takes. Click again at the same point for the next thing under it |
 | See and edit properties | Double click a symbol, a line or a bus, or right click it and choose **Properties**. Objects that are not on the diagram (LineCode, LoadShape...) open the same way from the Explorer |
 | Move | Drag a symbol or a bus: the wires follow. Shift + drag a bus carries its loads and sources along |
@@ -48,7 +50,9 @@ The window follows the selection and opens again where it was left. **Dock on th
 
 While drawing, the nearest bus attracts the pointer and a label tells whether a click uses it or creates a new one. Dashed orange elements are waiting for OpenDSS; drawing can go on meanwhile. The one-letter shortcuts work while the diagram has the focus (**S** selects, **H** pans).
 
-The diagram shows how things are connected: the letters beside a line or a symbol are the phases it uses (three phases have no letters), thicker lines have more phases, and transformer windings with two or more phases carry the wye or delta sign, with the ground when the neutral goes to it. `A/AB` is a transformer with phase A on one side and A-B on the other. Letters and signs that do not fit are left out; zoom in to see them.
+The diagram shows how things are connected: the letters beside a line or a symbol are the phases it uses (three phases have no letters), thicker lines have more phases, and transformer windings with two or more phases carry the wye or delta sign, with the ground when the neutral goes to it. `A/AB` is a transformer with phase A on one side and A-B on the other. With **Names**, the phases come after the name: `646 (BC)`.
+
+With **Values**, a bus shows its voltage, or the lowest and the highest phase if they differ (`0.965–1.040 pu`). A line or a transformer shows the power that enters it and how loaded it is, a load what it takes, a source or a generator what it gives, and a capacitor its kvar. An edit takes the values away until the next solution. Texts and signs that do not fit are left out; zoom in to see them.
 
 If a value in the script is a variable (`@kw`) or an expression, dssdraw asks before putting a plain value in its place.
 
@@ -146,6 +150,7 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **New circuit and Circuit settings** (`project/circuit.py`, `ui/circuit_dialog.py`): the file is a plain script (`Set DefaultBaseFrequency`, `New Circuit`, `Set VoltageBases`, `CalcVoltageBases`, `Solve`), and new elements go in before the bases. In an open circuit, the frequency is written before `New Circuit` and `CalcVoltageBases` before the final `Solve`. An existing file is never replaced.
   - **Connections** (`project/connection.py`, `ui/connection_dialog.py`, `viz/handles.py`): a connection is only a bus specification (`bus.1.2.3`), and what its nodes mean depends on the class: conductors of a line, conductors with the return in the same terminal (loads, windings, capacitors in delta), or a second terminal for the return (sources, faults, capacitors in wye). Nodes are written only when they differ from what OpenDSS does by itself, and a kV that was from phase to phase becomes phase to ground, or the opposite, when the connection changes so. The rules were checked against the node order of the engine for each choice of phases.
   - **Signs and letters** (`viz/symbols.py`, `viz/labels.py`): wye, delta and ground come from the engine with the topology. A capacitor or a reactor shows the ground only if it is connected to it. For loads, wye or delta is in the properties, not on the diagram.
+  - **Labels** (`viz/labels.py`): each text takes the first free place around what it names, not over a symbol, a bus or another text, and over a line only if there is no other place. The places are chosen for the view and a margin around it, and kept while panning and dragging. On IEEE 8500, choosing them takes up to about 40 ms, at a zoom step or when the view leaves that margin.
   - **Voltages in pu:** OpenDSS gives volts where a bus has no base; those buses are now unknown (grey), not an overvoltage. The levels of the circuit (sources and transformer windings, line to line) are compared with the bases after each solution, with a tolerance of 5%.
   - **Decimal comma:** the number cells of the properties take `0,38`. OpenDSS itself would read 38.
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.

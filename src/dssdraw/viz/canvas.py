@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsView, QRubberBand, QToolTip
@@ -32,6 +33,7 @@ SELECT, PLACE, ATTACH, PAN = "select", "place", "attach", "pan"
 MAGNET_PX = 14.0           # a bus this near attracts the pointer
 CLICK_PX = 4               # a press that moves less than this is a click
 DRAW_PX = 10               # ... and while drawing (a fast click may slip a little)
+SEEN_PX, SHOWN_PX = 8.0, 40.0      # an element smaller than this is hard to see; how large to show it then
 MAX_EXTENT_PX = 1e9        # largest zoomed scene (the scroll bars hold 32-bit integers)
 
 _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
@@ -94,6 +96,29 @@ class CanvasView(QGraphicsView):
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             self._zoomed()
             self._fitted = True
+
+    def show_element(self, e: int) -> None:
+        """Bring an element into view.  The view moves only if it is not there already, and
+        comes nearer only if it is too small to be seen."""
+        sc, view = self.circuit_scene, self.view_rect()
+        net, m, px = sc.net, sc.model, self.pixel()
+        ends = [j for j in dict.fromkeys(m.elem_ends[e].tolist()) if j >= 0]
+        has_symbol = net.has_symbol[e] and not np.isnan(net.sym_x[e])
+        x = [float(net.sym_x[e])] if has_symbol else [float(sc.px[j]) for j in ends]
+        y = [float(net.sym_y[e])] if has_symbol else [float(sc.py[j]) for j in ends]
+        if not x:
+            return
+        middle = QPointF((min(x) + max(x)) / 2, (min(y) + max(y)) / 2)
+        extent = math.hypot(max(x) - min(x), max(y) - min(y)) if len(x) > 1 else 2.0 * float(net.sym_size[e])
+        seen = extent >= SEEN_PX * px and (len(x) > 1 or net.detail(view, px).shown[e])
+        margin = min(view.width(), view.height()) * 0.05
+        if seen and view.adjusted(margin, margin, -margin, -margin).contains(middle):
+            return
+        if not seen and extent > 0:
+            self.zoom_at(self.viewport().rect().center(), px / min(px, extent / SHOWN_PX))
+        d = self.mapFromScene(middle) - self.viewport().rect().center()
+        self.pan_by(-d.x(), -d.y())
+        self._cycle = None
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         """Panning moves the pixels on the screen and paints only the new strip: if the

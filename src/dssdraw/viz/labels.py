@@ -315,3 +315,38 @@ def phase_marks(m: CircuitModel) -> list[str]:
             text = cache[key] = "" if names == ["ABC"] else "/".join(names)
         out.append(text)
     return out
+
+
+def element_names(m: CircuitModel, marks: list[str]) -> list[str]:
+    """Names without the class, with the phases."""
+    return [n.partition(".")[2] + (f" ({p})" if p else "") for n, p in zip(m.elem_names, marks)]
+
+
+def power(kw: float, unit: str = "W") -> str:
+    """Three significant digits: 3.58 MW, 170 kW, 1.25 kW, 0 kW."""
+    prefix, v = ("M", kw / 1000.0) if abs(kw) >= 999.5 else ("k", kw)
+    if abs(v) < 0.005:
+        return f"0 {prefix}{unit}"
+    digits = 2 - math.floor(math.log10(abs(v)))
+    return f"{round(v, digits):.{min(max(digits, 0), 2)}f} {prefix}{unit}"
+
+
+def bus_values(vmin: np.ndarray, vmax: np.ndarray) -> list[str]:
+    """Voltage in pu, or the lowest and the highest phase if they differ."""
+    return ["" if lo != lo else f"{lo:.3f} pu" if hi - lo < 0.0005 else f"{lo:.3f}\u2013{hi:.3f} pu"
+            for lo, hi in zip(vmin.tolist(), vmax.tolist())]
+
+
+def element_values(m: CircuitModel, kw: dict[str, float], kvar: dict[str, float], loading: dict[str, float]) -> list[str]:
+    """Power, and how loaded it is.  Loads show what they take, sources and generators what they
+    give; capacitors and reactors on one bus, their kvar."""
+    out = [""] * len(m.elem_names)
+    for name, p in kw.items():
+        i = m.elem_index.get(name.lower())
+        if i is not None and m.elem_role[i] != ATTACHED:
+            if m.elem_role[i] == SHUNT and m.elem_class[i].lower() in ("capacitor", "reactor"):
+                out[i] = power(abs(kvar.get(name, 0.0)), "var")
+                continue
+            pct = loading.get(name)
+            out[i] = power(p) + (f", {pct:.0f}%" if pct is not None and pct == pct else "")
+    return out

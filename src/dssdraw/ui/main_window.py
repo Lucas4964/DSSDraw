@@ -15,7 +15,7 @@ from ..model.circuit import LINE, SERIES, SHUNT
 from ..project import circuit, connection
 from ..project.planner import RawText, SetProperty
 from ..results import mapping
-from ..viz import symbols
+from ..viz import labels, symbols
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from . import errors, settings
@@ -34,6 +34,7 @@ PROPS_SIZE = QSize(700, 430)             # properties window, the first time
 PROPS_DOCKED = 380                       # its width at the side of the main window
 
 COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE = range(6)
+LABELS = ("names", "values", "phases", "none")          # in the order of the box in the toolbar
 
 
 class Notice(QFrame):
@@ -70,7 +71,7 @@ class MainWindow(QMainWindow):
         self.resize(1500, 900)
         self.ctl = controller or ProjectController(self)
         self.project: LoadedProject | None = None
-        self.vmin = self.vmax = None
+        self.vmin = self.vmax = self.powers = None
         self.loading_branch = None
         self.dirty = False
 
@@ -158,7 +159,7 @@ class MainWindow(QMainWindow):
         self.selected: tuple[str, str] | None = None          # class, name - at once, before the engine answers
         self.selected_bus: str | None = None
         self.menu: QMenu | None = None
-        self.explorer.object_selected.connect(self._select_object)
+        self.explorer.object_selected.connect(self._on_explorer_selected)
         self.explorer.object_activated.connect(self._on_explorer_activated)
         self.explorer.object_menu.connect(self._on_explorer_menu)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
@@ -324,6 +325,18 @@ class MainWindow(QMainWindow):
                                   self.tr("Losses (results)"), self.tr("Unbalance VUF (results)")])
         self.color_mode.currentIndexChanged.connect(self._apply_coloring)
         tb.addWidget(self.color_mode)
+        tb.addWidget(QLabel(self.tr("  Labels: ")))
+        self.label_mode = QComboBox()
+        for text, tip in ((self.tr("Names"), self.tr("Buses and elements, with the phases of those that do not use the three")),
+                          (self.tr("Values"), self.tr("After Solve (F5): voltage in pu, power and loading")),
+                          (self.tr("Phases"), self.tr("Only the phases")), (self.tr("None"), "")):
+            self.label_mode.addItem(text)
+            self.label_mode.setItemData(self.label_mode.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+        self.label_mode.setToolTip(self.tr("Texts on the diagram. Those that do not fit are left out: zoom in to see them"))
+        kept = settings.store().value("labels", "names")
+        self.label_mode.setCurrentIndex(LABELS.index(kept) if kept in LABELS else 0)
+        self.label_mode.currentIndexChanged.connect(self._on_label_mode)
+        tb.addWidget(self.label_mode)
         for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve, self.act_study):
             a.setEnabled(False)
         self._edit_toolbar()
@@ -836,6 +849,7 @@ class MainWindow(QMainWindow):
         self.selected = self.selected_bus = None
         self.canvas.set_selection()
         self.scene.load(p.model, p.layout, unit=p.unit)
+        self._apply_labels()
         self.canvas.fit()
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
@@ -859,10 +873,13 @@ class MainWindow(QMainWindow):
             self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
             self.notice.hide()
         view = self.canvas.view_state()
+        same_texts = same_circuit and p.model is self.scene.model
         if p.model is not self.scene.model:
             self.canvas.set_selection()                       # indices of the previous model
         self.scene.load(p.model, p.layout, keep_view=True, unit=p.unit)
         self.canvas.restore_view(view)
+        if not same_texts:
+            self._apply_labels()
         self.tool.model_changed()
         if not same_circuit:
             self.explorer.set_objects(p.objects)
@@ -927,6 +944,8 @@ class MainWindow(QMainWindow):
             v2 = mapping.per_bus(m, seq["names"], np.asarray(seq["v2"]))
             self.vuf, self.vuf_band = mapping.unbalance_band(v1, v2)
         self.results.show_results(res, m, self.vmin, self.vmax, self.vuf)
+        self.powers = None                              # of the loads and sources: read when they are shown
+        self._apply_labels()
         if self.color_mode.currentIndex() == COLOR_LEVELS:
             self.color_mode.setCurrentIndex(COLOR_VOLTAGE)
         else:
@@ -964,7 +983,44 @@ class MainWindow(QMainWindow):
         else:
             self.scene.clear_overlay()
 
+    def _on_label_mode(self, index: int) -> None:
+        settings.store().setValue("labels", LABELS[index])
+        if LABELS[index] == "values" and self.vmin is None:
+            self.statusBar().showMessage(self.tr("The values appear after Solve (F5)"), 5000)
+        self._apply_labels()
+
+    def _apply_labels(self) -> None:
+        """The texts beside the buses and elements, as chosen in the toolbar."""
+        if self.project is None:
+            return
+        m, net, marks = self.project.model, self.scene.net, self.scene.marks
+        mode = LABELS[self.label_mode.currentIndex()]
+        if mode == "names":
+            net.set_labels(m.bus_names, labels.element_names(m, marks), marks)
+        elif mode == "values" and self.vmin is not None and self.ctl.results is not None:
+            res = self.ctl.results
+            if self.powers is None:
+                self.powers = {}
+                self.ctl.request_powers(self._on_powers)
+            kw, kvar, loading = (dict(zip(res["pd_names"], res[k].tolist())) for k in ("pd_p1", "pd_q1", "pd_loading"))
+            net.set_labels(labels.bus_values(self.vmin, self.vmax),
+                           labels.element_values(m, {**kw, **self.powers}, kvar, loading))
+        elif mode == "none":
+            net.set_labels(None, None)
+        else:
+            net.set_labels(None, marks)
+
+    def _on_powers(self, kw: dict) -> None:
+        self.powers = kw
+        self._apply_labels()
+
     # ----------------------------------------------------------- selection
+    def _on_explorer_selected(self, cls: str, name: str) -> None:
+        self._select_object(cls, name)
+        e = None if self.project is None else self.project.model.elem_index.get(f"{cls}.{name}".lower())
+        if e is not None:
+            self.canvas.show_element(e)
+
     def _on_pick(self, kind: str, index: int) -> None:
         p = self.project
         if p is None:

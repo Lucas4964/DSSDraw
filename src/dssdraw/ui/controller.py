@@ -44,7 +44,7 @@ from ..project.tables import read_table
 from ..project.writers import written_props
 from ..schema import curated
 from ..schema.infer import array_guard
-from ..schema.model import PD, Schema
+from ..schema.model import PC, PD, SOURCE, Schema
 from ..schema.registry import load_schema
 from .recovery import RecoveryCopy
 
@@ -600,6 +600,19 @@ class ProjectController(QObject):
     def _overlay_and_revision(self) -> tuple[dict[str, bytes], int]:
         s = self.session
         return self.session_exec.submit(lambda: (s.overlay(), s.model_revision)).result()
+
+    def request_powers(self, on_result) -> Future | None:
+        """kW of the loads, generators and sources in the solution on the screen (``powers``)."""
+        res, study = self.results, self.study
+        if res is None or study is None:
+            return None
+        which = tuple(f"{c.name}." for c in self.schema.classes.values() if c.category in (PC, SOURCE))
+
+        def ok(got: dict) -> None:
+            if self.results is res:                    # (another solution asks for its own)
+                on_result(got)
+
+        return self._run(self.study_exec, "", lambda: study.call("powers", which), ok, quiet=True)
 
     def request_connection(self, cls: str, name: str, on_result) -> Future | None:
         """How an element is connected (``Connection``)."""

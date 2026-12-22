@@ -245,6 +245,25 @@ def solution_results(dll: DirectDLL, pd_prefixes: tuple[str, ...]) -> dict:
     return out
 
 
+def powers(dll: DirectDLL, prefixes: tuple[str, ...]) -> dict[str, float]:
+    """kW of the elements of some classes ("Load.", "Generator."...): what a load takes, what
+    any other one gives."""
+    d = dll
+    low = tuple(p.lower() for p in prefixes)
+    out = {}
+    for full in d.V("Circuit", 6):
+        if not full.lower().startswith(low):
+            continue
+        d.S("Circuit", 3, full)
+        if not d.I("CktElement", 12):
+            continue
+        pw = d.V("CktElement", 4)
+        if len(pw):
+            kw = float(np.sum(pw[0:2 * d.I("CktElement", 1):2]))
+            out[full] = kw if full[:5].lower() == "load." else -kw
+    return out
+
+
 def class_names(dll: DirectDLL) -> dict[str, list[str]]:
     """{class: [object names]} for every class with objects."""
     out = {}

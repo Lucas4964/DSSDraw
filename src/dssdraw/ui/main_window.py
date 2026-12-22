@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt
+from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette
 from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMenu,
                              QMessageBox, QProgressBar, QTabWidget, QToolBar, QToolTip)
@@ -369,11 +369,14 @@ class MainWindow(QMainWindow):
         (element), or create a definition object (no terminals)."""
         from ..project.operations import terminal_count
 
-        if self.project is None or self.ctl.schema is None:
+        if self.ctl.schema is None or self.ctl.schema.cls(cls) is None:       # e.g. the title of a group
+            return
+        if self.project is None:
+            self._need_circuit()
             return
         ci = self.ctl.schema.cls(cls)
-        if ci is None or not ci.properties:
-            self.messages.add("warning", f"{cls}: {ci.probe_error if ci else 'unknown class'}")
+        if not ci.properties:
+            self.messages.add("warning", f"{cls}: {ci.probe_error}")
             return
         name = self.place_name.text().strip() or None
         self.tool.stop()
@@ -391,7 +394,7 @@ class MainWindow(QMainWindow):
                 return [c], None, (ci.name, created)
 
             self.place_name.clear()
-            self.ctl.edit(f"New {ci.name}", build, on_done=lambda info: self._after_create(*info))
+            self.ctl.edit(f"New {ci.name}", build, on_done=lambda info: self._after_define(*info))
             return
         self.placing = ci.name
         self.canvas.set_mode("place")
@@ -455,6 +458,27 @@ class MainWindow(QMainWindow):
 
         self.place_name.clear()
         self.ctl.edit(f"New {cls} on {element}", build, on_done=lambda info: self._after_create(*info))
+
+    def _need_circuit(self) -> None:
+        """Elements and data belong to a circuit: say so, and offer the ways to have one."""
+        if self.progress.isVisible():
+            self.statusBar().showMessage(self.tr("Wait until the circuit is open"), 4000)
+            return
+        box = QMessageBox(QMessageBox.Icon.Information, self.tr("No circuit open"),
+                          self.tr("Create or open a circuit first. Then add elements and data to it."), parent=self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        for text, action in ((self.tr("New circuit..."), self.new_dialog), (self.tr("Open..."), self.open_dialog)):
+            b = box.addButton(text, QMessageBox.ButtonRole.AcceptRole)
+            b.clicked.connect(lambda _on, action=action: QTimer.singleShot(0, action))      # once the box is closed
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.open()
+
+    def _after_define(self, cls: str, name: str) -> None:
+        """A definition is not on the diagram: its properties are where it shows, and
+        what is left to do."""
+        self._after_create(cls, name)
+        self.open_properties()
+        self.statusBar().showMessage(self.tr("%s.%s created: fill in its values") % (cls, name), 8000)
 
     def _after_create(self, cls: str, name: str) -> None:
         self._select_object(cls, name)

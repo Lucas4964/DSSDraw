@@ -22,7 +22,7 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | Draw lines | **L** or the **Line** button, then click bus after bus (or empty space, for a new bus): each line starts at the end of the last one. Right click or Enter ends the sequence, Esc leaves the tool. Dragging from bus to bus also works |
 | Draw a transformer | **T**, then click two buses, or drag from one to the other |
 | Draw a load, generator, capacitor or reactor | **O**, **G**, **C** or **R**, then click a bus. Press on the bus and drag to choose where the symbol goes |
-| Any other class | Double click it in the Library |
+| Any other class | Double click it in the **Library**, with a circuit open. Data (WireData, LineCode, LoadShape...) is not on the diagram: it is created at once and its properties open, to be filled in |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 
 The properties are one floating window that follows the selection; Esc closes it, and it opens again where it was left. **Dock on the right** keeps it at the side of the main window instead, and **Float** undoes that; the choice is remembered. The right-click menu also has Copy, Delete and, for lines, Split line.

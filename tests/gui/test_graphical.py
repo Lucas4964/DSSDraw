@@ -7,11 +7,12 @@ from __future__ import annotations
 import pytest
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from dssdraw.engine import Profile
 from dssdraw.project.planner import SetOption
 from dssdraw.schema.infer import array_guard
+from dssdraw.ui.circuit_dialog import CircuitDialog
 from dssdraw.ui.main_window import MainWindow
 
 T = 30_000
@@ -78,13 +79,17 @@ def _place(qtbot, win, cls, name, clicks, new_bus=""):
     win._cancel_place()
 
 
-def test_draw_ieee4_with_tools(qtbot, window, tmp_path, case_copy):
+def test_draw_ieee4_with_tools(qtbot, window, tmp_path, case_copy, monkeypatch):
     win = window
     master = tmp_path / "4BusYYbal.dss"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(master), ""))
+    win.new_dialog()
+    d = win.findChild(CircuitDialog)
+    for edit, text in ((d.name, "4BusYYbal"), (d.basekv, "12.47"), (d.mvasc3, "200000"), (d.mvasc1, "200000")):
+        edit.setText(text)
+    assert d.bases.text() == "12.47"
     with qtbot.waitSignal(win.ctl.project_loaded, timeout=T):
-        win.ctl.new_project(master)
-    _set(qtbot, win, "Vsource", "source", [("basekv", "12.47"), ("phases", "3"), ("MVAsc3", "200000"),
-                                           ("MVAsc1", "200000")])
+        d.ok.click()
     _wait_change(qtbot, win, lambda: win.ctl.apply(SetOption("earthmodel", "carson")))
 
     # definition objects from the Library (double-click), filled in the panel
@@ -114,10 +119,12 @@ def test_draw_ieee4_with_tools(qtbot, window, tmp_path, case_copy):
     _place(qtbot, win, "Load", "load1", [_bus_xy(win, "n4")])
     _set(qtbot, win, "Load", "load1", [("phases", "3"), ("conn", "wye"), ("kV", "4.16"), ("kW", "5400"),
                                        ("pf", "0.9"), ("model", "1"), ("vminpu", "0.75")])
-    for line in ("Set VoltageBases=[12.47, 4.16]", "CalcVoltageBases"):
-        from dssdraw.project.planner import ConsoleStmt
-
-        _wait_change(qtbot, win, lambda: win.ctl.apply(ConsoleStmt(line)))
+    win.act_circuit.trigger()
+    qtbot.waitUntil(lambda: win.findChild(CircuitDialog) is not None, timeout=T)
+    d = win.findChild(CircuitDialog)
+    d.suggest.click()                                            # the 4.16 kV of the transformer
+    assert d.bases.text() == "12.47 4.16"
+    _wait_change(qtbot, win, d.ok.click)
     win.ctl.save().result(timeout=60)
     assert (tmp_path / "4BusYYbal.dssdraw.json").is_file()       # positions of the drawn buses
 

@@ -36,6 +36,7 @@ from ..layout.coords import displayed, pinned_positions, same_topology
 from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
 from ..project.document import Document
+from ..project import circuit
 from ..project.planner import ConsoleStmt, Delete, PlanError
 from ..project.provenance import ProvenanceIndex
 from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
@@ -453,13 +454,19 @@ class ProjectController(QObject):
         return self._run(self.session_exec, self.tr("Exporting"), lambda: s.export_native(str(out_dir)),
                          lambda res: self.message.emit("info", f"Save Circuit: {res}"))
 
-    def new_project(self, master: str | Path) -> Future:
-        """Create a minimal master (``Clear`` + ``New Circuit``) and open it."""
+    def new_project(self, master: str | Path, text: bytes | None = None) -> Future:
+        """Create a master (by default only ``Clear`` + ``New Circuit``) and open it."""
         master = Path(master)
         if not master.exists():
             name = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in master.stem) or "circuit"
-            master.write_bytes(f"Clear{CRLF}New Circuit.{name}{CRLF}".encode("ascii"))
+            master.write_bytes(text or f"Clear{CRLF}New Circuit.{name}{CRLF}".encode("ascii"))
         return self.open(master)
+
+    def request_circuit(self, on_result) -> Future | None:
+        """The settings of the open circuit (``CircuitInfo``)."""
+        s = self.session
+        return None if s is None else self._run(self.session_exec, self.tr("Reading the circuit"),
+                                                lambda: circuit.read(s), on_result)
 
     def _after_tx(self, value) -> None:
         r, snap = value
@@ -577,6 +584,12 @@ class ProjectController(QObject):
         s = self.session
         return self.session_exec.submit(lambda: (s.overlay(), s.model_revision)).result()
 
+    @staticmethod
+    def _missing_bases(study: EngineProcess) -> list[tuple[str, float]]:
+        """Voltage levels of the circuit that are not among its voltage bases."""
+        bases = circuit.bases_from_text(study.call("command", "Get VoltageBases").result or "") or []
+        return circuit.missing_bases(study.call("voltage_levels"), [float(b) for b in bases])
+
     def solve(self) -> Future | None:
         if self.project is None:
             return None
@@ -586,6 +599,7 @@ class ProjectController(QObject):
             st = self._ensure_study(overlay, rev)
             r = st.call("command", "solve")
             res = st.call("solution_results", self.pd_prefixes())
+            res["missing_bases"] = self._missing_bases(st)
             res["solve_error"] = (r.error_code, r.error_text)
             res["revision"] = rev
             return res
@@ -622,6 +636,7 @@ class ProjectController(QObject):
             if spec.mode.lower() == "faultstudy":
                 what += ("faults",)
             res = st.call("solution_results", self.pd_prefixes())
+            res["missing_bases"] = self._missing_bases(st)
             res.update(st.call("study_results", what, self.pd_prefixes()))
             res["revision"], res["study"], res["errors"] = rev, spec, errors
             res["solve_error"] = (0, "")

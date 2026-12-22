@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QBoxLayou
                              QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStyle,
                              QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
+from ..project.tables import number
 from ..schema import curated
 from ..schema import model as sm
 from . import settings
@@ -202,6 +203,39 @@ class _Table(QTableWidget):
             if keep:
                 self.commitData(w)
             super().closeEditor(w, QAbstractItemDelegate.EndEditHint.NoHint)
+
+    def interrupt(self) -> tuple | None:
+        """Close the open editor for a moment; what :meth:`resume` needs to go on with it."""
+        w, cell = self.editor, self.cells.get((self.currentRow(), self.currentColumn()))
+        if w is None or cell is None or self.state() != QAbstractItemView.State.EditingState:
+            return None
+        line = w.lineEdit() if isinstance(w, QComboBox) else w
+        out = (cell.info.name, cell.winding, w.currentText() if isinstance(w, QComboBox) else w.text(),
+               (line.cursorPosition(), line.selectionStart(), len(line.selectedText())) if line else None)
+        self.commit_editor(keep=False)
+        return out
+
+    def resume(self, typing: tuple) -> None:
+        name, winding, text, place = typing
+        at = next((k for k, c in self.cells.items() if (c.info.name, c.winding) == (name, winding)), None)
+        if at is None or self.isRowHidden(at[0]):
+            self.panel.set_value(name, text, winding)
+            return
+        self.setCurrentCell(*at)
+        self.edit(self.currentIndex())
+        w = self.editor
+        if not isinstance(w, QComboBox):
+            w.setText(text)
+        elif w.isEditable():
+            w.setEditText(text)
+        else:
+            w.setCurrentText(text)
+        line = w.lineEdit() if isinstance(w, QComboBox) else w
+        if line is not None and place is not None:
+            cursor, start, length = place
+            line.setCursorPosition(cursor)
+            if start >= 0:
+                line.setSelection(start, length)
 
     def put(self, r: int, c: int, text: str, cell: Cell | None = None, tip: str = "") -> QTableWidgetItem:
         it = QTableWidgetItem(text)
@@ -417,13 +451,12 @@ class PropertyPanel(QWidget):
         if not same:                                                 # ready to type, like the first cell of ATPDraw
             at = min((k for k in self.table.cells if not self.table.isRowHidden(k[0])), default=(-1, -1))
             self.terminals.setCurrentCell(-1, -1)
-        if at in self.table.cells:
+        if at in self.table.cells and self.table.editor is None:
             self.table.setCurrentCell(*at)
 
     def _leave(self) -> None:
         """The window goes to something else: nothing typed may be lost on the way."""
-        if self._pending and not self._waiting:
-            self.flush()
+        self.flush()
         self._pending, self._sent = {}, {}
         if self._waiting:                                            # its answer comes to ``finished``
             self._set_busy(False)
@@ -472,6 +505,8 @@ class PropertyPanel(QWidget):
             return
         info, w = self._of(prop, winding)
         key = info.name.lower(), w
+        if info.kind in (sm.K_INT, sm.K_FLOAT) and "," in value:
+            value = number(value) or value                           # 0,38: OpenDSS would read 38
         self._pending.pop(key, None)                                 # typed again: the last one counts, and comes last
         if not same_value(info, value, self.value(prop, w)):
             self._pending[key] = info.name, value.strip()
@@ -576,6 +611,7 @@ class PropertyPanel(QWidget):
     def _refill(self) -> None:
         ci, defined, t, x = self._ci, self._defined, self.table, self.terminals
         at = {w: (w.currentRow(), w.currentColumn()) for w in (t, x)}
+        typing = [(w, w.interrupt()) for w in (t, x)]                # the engine's values may come while typing
         for w in (t, x):
             w.blockSignals(True)
             w.cells = {}
@@ -648,6 +684,9 @@ class PropertyPanel(QWidget):
             if (r, c) in w.cells and not w.isRowHidden(r):
                 w.setCurrentCell(r, c)
             w.blockSignals(False)
+        for w, was in typing:
+            if was is not None:
+                w.resume(was)
         self.show_help(x if x.hasFocus() else t)
 
     def _fit_columns(self, op: int) -> None:

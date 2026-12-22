@@ -147,6 +147,63 @@ def object_properties(dll: DirectDLL, cls: str, name: str, per_winding: tuple[st
     return out
 
 
+def _to_ground(bus: str, phases: int, conn: str) -> bool:
+    """The kV of a terminal is measured from phase to ground (else between phases): the
+    convention of OpenDSS for one phase, unless it is in delta or on two phase nodes."""
+    nodes = bus.split(".")[1:3]
+    return phases == 1 and conn[:1].lower() not in ("d", "l") and not (len(nodes) == 2 and set(nodes) <= {"1", "2", "3"})
+
+
+def voltage_levels(dll: DirectDLL) -> list[tuple[str, float]]:
+    """The voltage levels of the sources and transformers, highest first: (element that has it,
+    line-to-line kV).  A level within 1% of another is the same one."""
+    d, found = dll, []
+    for cls in ("vsource", "transformer", "autotrans"):
+        d.S("Circuit", 5, cls)                         # SetActiveClass
+        at: dict[str, str] = {}
+        for name in d.V("ActiveClass", 0):
+            d.S("ActiveClass", 1, name)
+            if not d.S("DSSElement", 0).lower().startswith(cls + "."):
+                continue                               # a class without objects says "NONE"
+            at = at or {p.lower(): str(k) for k, p in enumerate(d.V("DSSElement", 0), 1)}
+            phases = int(float(d.prop(2, at["phases"]) or 3))
+            if cls == "vsource":
+                rows = [(d.prop(2, at["bus1"]), "", d.prop(2, at["basekv"]))]
+            else:
+                rows = zip(*(_items(d.prop(2, at[p])) for p in ("buses", "conns", "kvs")))
+            for bus, conn, kv in rows:
+                one = _to_ground(bus, phases, conn)
+                try:
+                    v = float(kv) * (3 ** 0.5 if one else 1.0)
+                except ValueError:
+                    continue
+                if v > 0:
+                    # a value that was written before one that was worked out
+                    found.append((one, len(found), f"{cls.capitalize() if cls != 'autotrans' else 'AutoTrans'}.{name}",
+                                  float("%.4g" % v) if one else v))
+    levels: list[tuple[str, float]] = []
+    for _one, _k, who, v in sorted(found):
+        if not any(abs(v - w) <= 0.01 * w for _who, w in levels):
+            levels.append((who, v))
+    return sorted(levels, key=lambda x: -x[1])
+
+
+def _items(value: str) -> list[str]:
+    return value.strip("[](){}\"' ").replace(",", " ").split()
+
+
+def bus_kv(dll: DirectDLL, specs: list[tuple[str, int, str]]) -> list[float]:
+    """For terminals (bus.nodes, phases, connection): the kV an element there is rated for, from
+    the base of the bus (0: it has none).  Only a change of convention, no calculation."""
+    out = []
+    for spec, phases, conn in specs:
+        name = spec.split(".", 1)[0]
+        dll.S("Circuit", 4, name)                      # SetActiveBus
+        base = dll.F("Bus", 0) if dll.S("Bus", 0).lower() == name.lower() else 0.0
+        out.append(base if _to_ground(spec, phases, conn) else base * 3 ** 0.5)
+    return out
+
+
 def solution_results(dll: DirectDLL, pd_prefixes: tuple[str, ...]) -> dict:
     """Bus node voltages (pu) and, for PD elements, terminal-1 power and loading."""
     d = dll
@@ -161,6 +218,8 @@ def solution_results(dll: DirectDLL, pd_prefixes: tuple[str, ...]) -> dict:
         "limits": {"norm_min": d.F("Settings", 1), "norm_max": d.F("Settings", 3),
                    "emerg_min": d.F("Settings", 5), "emerg_max": d.F("Settings", 7)},
     }
+    # Where a bus has no base, OpenDSS gives volts in the place of pu
+    out["no_base"] = [b for b in d.V("Circuit", 7) if not (d.S("Circuit", 4, b), d.F("Bus", 0))[1] > 0]
     names, p1, q1, loading = [], [], [], []
     low = tuple(p.lower() for p in pd_prefixes)
     for full in d.V("Circuit", 6):

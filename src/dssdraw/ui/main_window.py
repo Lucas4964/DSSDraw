@@ -7,16 +7,19 @@ from pathlib import Path
 import numpy as np
 from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QRect, QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette
-from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMenu,
-                             QMessageBox, QProgressBar, QTabWidget, QToolBar, QToolTip)
+from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                             QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QTabWidget, QToolBar,
+                             QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from ..model.circuit import LINE, SERIES, SHUNT
+from ..project import circuit
 from ..project.planner import RawText, SetProperty
 from ..results import mapping
 from ..viz import symbols
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from . import errors, settings
+from .circuit_dialog import CircuitDialog
 from .controller import LoadedProject, ProjectController
 from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
 from .place_tool import PlaceTool
@@ -30,6 +33,34 @@ PROPS_SIZE = QSize(700, 430)             # properties window, the first time
 PROPS_DOCKED = 380                       # its width at the side of the main window
 
 COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE = range(6)
+
+
+class Notice(QFrame):
+    """A line above the diagram: something to know about it, and the button that solves it."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("Notice { background: #f6d55c; } Notice QLabel { color: #1d1d1d; } "
+                           "Notice QPushButton { color: #1d1d1d; background: #fff3c4; border: 1px solid #8a6d00; "
+                           "border-radius: 4px; padding: 3px 10px; } Notice QPushButton:hover { background: #ffffff; }")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 4, 6, 4)
+        self.text = QLabel(wordWrap=True)
+        self.button = QPushButton()
+        close = QToolButton(text="\u00d7", autoRaise=True, clicked=self.hide)
+        close.setToolTip(self.tr("Close"))
+        close.setStyleSheet("color: #1d1d1d")
+        self._action = None
+        self.button.clicked.connect(lambda: self._action and self._action())
+        for w, stretch in ((self.text, 1), (self.button, 0), (close, 0)):
+            lay.addWidget(w, stretch)
+        self.hide()
+
+    def show_text(self, text: str, button: str, action) -> None:
+        self.text.setText(text)
+        self.button.setText(button)
+        self._action = action
+        self.show()
 
 
 class MainWindow(QMainWindow):
@@ -46,7 +77,14 @@ class MainWindow(QMainWindow):
         self.canvas = CanvasView(self.scene, self)
         self.script = ScriptEditor()
         self.center = QTabWidget()
-        self.center.addTab(self.canvas, self.tr("Diagram"))
+        self.notice = Notice()
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.notice)
+        lay.addWidget(self.canvas, 1)
+        self.center.addTab(page, self.tr("Diagram"))
         self.center.addTab(self.script, self.tr("Script"))
         self.setCentralWidget(self.center)
 
@@ -259,6 +297,9 @@ class MainWindow(QMainWindow):
         self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.solve)
         self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
         self.act_study = QAction(self.tr("Study..."), self, shortcut=QKeySequence("Ctrl+F5"), triggered=self.study_dialog)
+        self.act_circuit = QAction(self.tr("Circuit settings..."), self, triggered=self.circuit_dialog)
+        self.act_circuit.setToolTip(self.tr("Source, frequency and voltage bases"))
+        self.act_circuit.setEnabled(False)
         self.act_cancel = QAction(self.tr("Cancel study"), self, triggered=self.ctl.cancel_study)
         self.act_cancel.setEnabled(False)
         for a in (self.act_undo, self.act_redo):
@@ -267,7 +308,7 @@ class MainWindow(QMainWindow):
             self.props.addAction(a)
             self.explorer.addAction(a)
         for a in (self.act_open, self.act_save, None, self.act_undo, self.act_redo, None, self.act_solve,
-                  self.act_study, self.act_cancel, None, self.act_fit):
+                  self.act_study, self.act_cancel, None, self.act_circuit, self.act_fit):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addWidget(QLabel(self.tr(" Color: ")))
@@ -600,11 +641,54 @@ class MainWindow(QMainWindow):
     def new_dialog(self) -> None:
         if not self._confirm_discard():
             return
-        path, _ = QFileDialog.getSaveFileName(self, self.tr("New circuit (master file)"),
-                                              settings.store().value("last_dir", ""),
-                                              self.tr("OpenDSS scripts (*.dss)"))
-        if path:
-            self.ctl.new_project(path)
+        d = CircuitDialog(parent=self)
+        d.submitted.connect(lambda: self._create_circuit(d))
+        d.open()
+
+    def _create_circuit(self, d: CircuitDialog) -> None:
+        """Ask for the file of the new circuit and write it; a file that exists is never replaced."""
+        name = d.name.text().strip()
+        path, _ = QFileDialog.getSaveFileName(d, self.tr("File of the new circuit"),
+                                              str(Path(settings.store().value("last_dir", "")) / f"{name}.dss"),
+                                              self.tr("OpenDSS scripts (*.dss)"),
+                                              options=QFileDialog.Option.DontConfirmOverwrite)
+        if not path:
+            return
+        path = Path(path) if Path(path).suffix else Path(path + ".dss")
+        if path.exists():
+            d.finish(False, self.tr("%s already exists. Choose another name, or use Open to work on it.") % path.name)
+            return
+        try:
+            self.ctl.new_project(path, circuit.new_circuit_text(name, d.values()))
+        except OSError as e:
+            d.finish(False, str(e))
+            return
+        settings.store().setValue("last_dir", str(path.parent))
+        d.finish(True)
+
+    def circuit_dialog(self) -> None:
+        """The settings of the open circuit; OK makes them one undoable edit."""
+        self._commit_typed()
+
+        def show(info) -> None:
+            d = CircuitDialog(info, self)
+
+            def submit() -> None:
+                intents = circuit.changes(info, d.values())
+                if intents:
+                    d.setEnabled(False)
+                    self._apply_edits(self.tr("Circuit settings"), intents, answer)
+                else:
+                    d.finish(True)
+
+            def answer(taken: bool, error: str) -> None:
+                d.setEnabled(True)
+                d.finish(taken, error)
+
+            d.submitted.connect(submit)
+            d.open()
+
+        self.ctl.request_circuit(show)
 
     # ------------------------------------------------------------- actions
     def open_dialog(self) -> None:
@@ -709,7 +793,8 @@ class MainWindow(QMainWindow):
         self.props.discard()                            # typed for the circuit that was open
         self.props.clear_object()
         self.script.set_document(p.doc)
-        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study,
+        self.notice.hide()
+        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study, self.act_circuit,
                   *self.draw_actions.values()):
             a.setEnabled(True)
         self.color_mode.setCurrentIndex(COLOR_LEVELS)
@@ -723,6 +808,7 @@ class MainWindow(QMainWindow):
         self.project = p
         if not same_circuit:
             self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
+            self.notice.hide()
         view = self.canvas.view_state()
         if p.model is not self.scene.model:
             self.canvas.set_selection()                       # indices of the previous model
@@ -779,7 +865,8 @@ class MainWindow(QMainWindow):
 
     def _on_solved(self, res: dict) -> None:
         m = self.project.model
-        self.vmin, self.vmax = mapping.bus_vpu(m, res["node_names"], res["node_vpu"])
+        self.vmin, self.vmax = mapping.bus_vpu(m, res["node_names"], res["node_vpu"], res["no_base"])
+        self._tell_bases(res)
         self.loading_branch = mapping.per_branch(m, res["pd_names"], res["pd_loading"])
         self.flow_branch = mapping.per_branch(m, res["pd_names"], res["pd_p1"])
         el = res.get("elements")
@@ -796,6 +883,20 @@ class MainWindow(QMainWindow):
         else:
             self._apply_coloring()
         self._refresh_selected()                        # operating values, bus voltage
+
+    def _tell_bases(self, res: dict) -> None:
+        """Without the right voltage bases, the voltages in pu are unknown or wrong."""
+        none, missing, text = len(res["no_base"]), res["missing_bases"], ""
+        if none:
+            text = self.tr("%d of %d buses have no voltage base: their voltage in pu is unknown (grey).") % (
+                none, self.project.model.n_buses)
+        elif missing:
+            text = self.tr("%s: no voltage base is near, so the voltages in pu on that side are wrong.") % ", ".join(
+                f"{kv:g} kV ({who})" for who, kv in missing[:3])
+        self.notice.setVisible(bool(text))
+        if text:
+            self.notice.show_text(text, self.tr("Circuit settings..."), self.circuit_dialog)
+            self.messages.add("warning", text)
 
     def _apply_coloring(self) -> None:
         mode = self.color_mode.currentIndex()
@@ -829,7 +930,8 @@ class MainWindow(QMainWindow):
             bus = p.model.bus_names[index]
             self.selected, self.selected_bus = None, bus
             here = [p.model.elem_names[e] for e in p.model.elements_at_bus(index)]
-            info = f"kV base {p.model.bus_kvbase[index]:.4g}, nodes {p.model.bus_nodes[index]}"
+            kv = p.model.bus_kvbase[index]
+            info = (f"kV base {kv:.4g}" if kv > 0 else self.tr("no voltage base")) + f", nodes {p.model.bus_nodes[index]}"
             if self.vmin is not None and not np.isnan(self.vmin[index]):
                 info += f", V {self.vmin[index]:.4f}-{self.vmax[index]:.4f} pu"
             self.props.clear_object(f"Bus {bus}", info + "\n" + ", ".join(here[:30]))

@@ -22,6 +22,7 @@ RPC_METHODS = frozenset({
     "info", "command", "commands", "replay", "compile_native", "state_dump",
     "tokenize", "executive_catalog", "ping", "getcwd", "debug_block", "active_info", "probe_class",
     "topology", "bus_names", "object_properties", "solution_results", "class_names", "study_results",
+    "voltage_levels", "bus_kv",
 })
 
 
@@ -125,6 +126,16 @@ class EngineSession:
         from .queries import class_names
 
         return class_names(self.dll)
+
+    def voltage_levels(self) -> list[tuple[str, float]]:
+        from .queries import voltage_levels
+
+        return voltage_levels(self.dll)
+
+    def bus_kv(self, specs: list[tuple[str, int, str]]) -> list[float]:
+        from .queries import bus_kv
+
+        return bus_kv(self.dll, specs)
 
     def solution_results(self, pd_prefixes: tuple[str, ...]) -> dict:
         from .queries import solution_results

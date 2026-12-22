@@ -18,12 +18,15 @@ UNKNOWN, NORMAL, LOW, LOW_EMERG, HIGH, HIGH_EMERG = -1, 0, 1, 2, 3, 4
 LOAD_OK, LOAD_WARN, LOAD_OVER = 0, 1, 2
 
 
-def bus_vpu(model: CircuitModel, node_names: list[str], node_vpu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Per-bus (min, max) pu voltage over phase nodes 1..3 (NaN when unknown)."""
+def bus_vpu(model: CircuitModel, node_names: list[str], node_vpu: np.ndarray,
+            no_base: list[str] = ()) -> tuple[np.ndarray, np.ndarray]:
+    """Per-bus (min, max) pu voltage over phase nodes 1..3 (NaN when unknown).
+    ``no_base``: buses without a voltage base, whose values are in volts."""
     per_bus: dict[int, list[float]] = defaultdict(list)
+    unknown = {b.lower() for b in no_base}
     for name, v in zip(node_names, node_vpu.tolist()):
         bus, _, node = name.rpartition(".")
-        if node in ("1", "2", "3"):
+        if node in ("1", "2", "3") and bus.lower() not in unknown:
             j = model.bus_index.get(bus.lower())
             if j is not None:
                 per_bus[j].append(v)

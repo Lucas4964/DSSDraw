@@ -9,6 +9,14 @@ python -m dssdraw [path\to\Master.dss]
 ```
 The app opens the master, draws the circuit, and inspects every engine property of any object, showing the file and line where it was defined. It then solves on a separate study engine and colours the diagram by voltage or loading. It also has a native OpenDSS console.
 
+## From nothing to a result
+1. **New...** (Ctrl+N) asks for the source voltage, the frequency, the short-circuit power and the **voltage bases** (one line-to-line voltage for each level, such as `13.8 0.38`), and then for the file.
+2. Draw lines (**L**), transformers (**T**) and loads (**O**). A new element starts with the kV of its bus.
+3. Double click an element to fill in its data; **OK** takes it to the circuit.
+4. **F5** solves, and the diagram shows the voltages.
+
+If a bus has no voltage base, or a transformer has a voltage that is not among the bases, a yellow line above the diagram says so: OpenDSS cannot give the right voltage in pu there. **Circuit settings...** opens the window that solves it: **Suggest** adds the missing voltages, and OK is one step to undo. The same window changes the source and the frequency of any circuit.
+
 ## Using the diagram
 | Action | How |
 |---|---|
@@ -128,6 +136,9 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Drawing times:** a click takes about 3 ms to answer; OpenDSS confirms a line in 0.07-0.56 s on IEEE 13 and IEEE 123, and in 0.9-1.5 s on IEEE 8500.
   - **Properties window** (`ui/property_panel.py`): floating by default, or docked by choice. Two tables driven by the schema serve every class; the short lists of **Essentials** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
   - **Nothing is lost** (`project/session.py`, `ui/recovery.py`, `ui/errors.py`): the document is what is in memory, and a file that another program changed goes to the engine from there until the user decides. If the engine stops during an edit, an undo or a redo, the text and the history go back together and another engine is built. The recovery copy is written 1.5 s after a change (less often on large circuits), in `%LOCALAPPDATA%\dssdraw\recovery`; a lock keeps two windows with the same circuit from sharing it. `DSSDRAW_DATA` names another folder for the log and the copies.
+  - **New circuit and Circuit settings** (`project/circuit.py`, `ui/circuit_dialog.py`): the file is a plain script (`Set DefaultBaseFrequency`, `New Circuit`, `Set VoltageBases`, `CalcVoltageBases`, `Solve`), and new elements go in before the bases. In an open circuit, the frequency is written before `New Circuit` and `CalcVoltageBases` before the final `Solve`. An existing file is never replaced.
+  - **Voltages in pu:** OpenDSS gives volts where a bus has no base; those buses are now unknown (grey), not an overvoltage. The levels of the circuit (sources and transformer windings, line to line) are compared with the bases after each solution, with a tolerance of 5%.
+  - **Decimal comma:** the number cells of the properties take `0,38`. OpenDSS itself would read 38.
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
   - **Speed:** the renderer hands numpy memory to Qt without conversion. At any zoom, a frame takes up to 25 ms and a drag step up to 33 ms on the 100k-element feeder; on IEEE 8500, up to 7 ms and 9 ms. (Earlier figures for zoomed-in views were too low: that measurement left the symbols and bus markers out.)
   - **Repainting parts:** what is left out when there is too much to draw is decided for the whole view, so the part Qt repaints under the pointer or while panning looks like the rest. The wire of a load stays visible when its symbol is out of view.

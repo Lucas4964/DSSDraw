@@ -602,3 +602,20 @@ def test_dock_choice_is_remembered(qtbot, case_copy):
     win.open_properties()
     assert screen.intersects(win.props_dock.geometry())
     win.close()
+
+
+@pytest.mark.parametrize("prop, text", [("kW", "44"), ("conn", "w")])
+def test_new_values_from_the_engine_do_not_interrupt_typing(qtbot, window, case_copy, prop, text):  # noqa: F811
+    """The answer to F5 arrives while a cell is being typed in: the editor goes on where it was."""
+    win, props = window, window.props
+    _open(qtbot, win, case_copy("ieee13"))
+    _choose(qtbot, win, "Load", "671")
+    _type(win, prop, text, key=None)
+    old = props.table.editor
+    with qtbot.waitSignal(win.ctl.solved, timeout=T):
+        win.ctl.solve()
+    qtbot.waitUntil(lambda: props._operating is not None, timeout=T)
+    editor = props.table.editor
+    assert editor is not None and editor is not old and props.current == ("Load", "671")
+    QTest.keyClicks(editor, "4" if prop == "kW" else "ye")
+    assert props.has_pending() and props.pending == [(prop, "444" if prop == "kW" else "wye", None)]

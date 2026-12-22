@@ -248,6 +248,12 @@ class EditPlanner:
         own_resolved = (CommandCatalog(names).resolve(own_cmd) or "").lower() if own_cmd else ""
         is_tail = own_resolved in TAIL_COMMANDS or (own_resolved == "set" and any(
             t.name and resolve_name(opts, t.name) == vb for t in own[1:]))
+        if is_tail and own_resolved != "solve" and (st := self._final_solve()) is not None:
+            # the bases are worked out before the solution, not after it: CalcVoltageBases
+            # leaves the voltages of a circuit without load
+            pl = master.lines[st.line - 1]
+            return Plan([TextEdit(str(master.path), pl.start, pl.start, data + self._eol(master, pl))],
+                        [f"recorded in {self.doc.location(st)} (before {st.command})"])
         for i, st in enumerate(self.doc.statements):
             if is_tail:
                 break                       # a tail command itself goes after the existing tail
@@ -267,6 +273,12 @@ class EditPlanner:
         prefix = eol if last is not None and not last.eol else b""
         return Plan([TextEdit(str(master.path), end, end, prefix + data + eol)],
                     [f"recorded at the end of {Path(master.path).name}"])
+
+    def _final_solve(self):
+        """The first Solve of the master after the last statement that defines something."""
+        last = max((i for i, r in enumerate(self.prov.resolutions)
+                    if r.role in (DEFINE, EDIT, MORE, ASSIGN, CIRCUIT)), default=-1)
+        return next((st for st in self.doc.statements[last + 1:] if st.file == 0 and st.command.lower() == "solve"), None)
 
     def _class(self, cls: str):
         ci = self.schema.cls(cls)
@@ -429,6 +441,12 @@ class EditPlanner:
         anchor = self._circuit_statement()
         if anchor is None:
             raise PlanError("no circuit defined")
-        edit = self._insert_line_after(anchor, f"Set {canonical}={format_value(it.value)}")
+        text = f"Set {canonical}={format_value(it.value)}"
+        if canonical.lower() == "defaultbasefrequency":           # the circuit takes it when it is created
+            sf, pl = self._loc(anchor)
+            self._writable(sf)
+            return Plan([TextEdit(str(sf.path), pl.start, pl.start, text.encode(self._enc(sf)) + self._eol(sf, pl))],
+                        [f"inserted before {self.doc.location(self.doc.statements[anchor])}"])
+        edit = self._insert_line_after(anchor, text)
         return Plan([edit], [f"inserted after {self._where()}"])
 

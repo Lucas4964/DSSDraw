@@ -108,6 +108,10 @@ class ResultsPanel(QTabWidget):
             f"Source power {-p:,.1f} kW, {-q:,.1f} kvar | Losses {lw / 1000:,.1f} kW, {lq / 1000:,.1f} kvar | "
             f"engine limits {lim['norm_min']:.3f}-{lim['norm_max']:.3f} pu (emergency "
             f"{lim['emerg_min']:.3f}-{lim['emerg_max']:.3f})")
+        if res.get("no_base"):
+            self.summary.setText(self.summary.text() + "\n" + self.tr("%d buses have no voltage base: their voltage "
+                                                                      "in pu is unknown") % len(res["no_base"]))
+        unknown = {b.lower() for b in res.get("no_base", ())}
         order = np.argsort(np.where(np.isnan(vmin), np.inf, vmin))[:1000]
         _fill(self.table, [[model.bus_names[j], _Num(vmin[j], "{:.5f}"), _Num(vmax[j], "{:.5f}"),
                             _Num(vuf[j] if vuf is not None else np.nan, "{:.3f}")] for j in order.tolist()])
@@ -132,7 +136,7 @@ class ResultsPanel(QTabWidget):
         self.monitor.addItems(sorted(self._monitors))
         self.monitor.blockSignals(False)
         self._fill_channels(self.monitor.currentText())
-        self._plot_profile(res.get("profile"), lim)
+        self._plot_profile(res.get("profile"), lim, unknown)
         flt = res.get("faults")
         if flt and "names" in flt:
             _fill(self.faults, [[b, _Num(max(i) if i else np.nan, "{:,.0f}"), ", ".join(f"{x:,.0f}" for x in i)]
@@ -163,13 +167,15 @@ class ResultsPanel(QTabWidget):
                 ax.legend(fontsize=7)
         self.monitor_chart.draw_idle()
 
-    def _plot_profile(self, prof: dict | None, lim: dict) -> None:
+    def _plot_profile(self, prof: dict | None, lim: dict, unknown: set[str] = frozenset()) -> None:
         ax = self.profile_chart.reset()
         if prof and "error" not in prof:
             colors = {1: "#d62828", 2: "#2a9d8f", 3: "#3d5a80"}
             any_data = False
             for ph, d in prof.items():
                 dist, v = np.asarray(d["dist"]), np.asarray(d["vpu"])
+                if unknown and len(v) == len(d["names"]):              # these are in volts
+                    v = np.where([n.rpartition(".")[0].lower() in unknown for n in d["names"]], np.nan, v)
                 if len(dist) and len(v) == len(dist) and np.any(dist > 0):
                     ax.plot(dist, v, ".", ms=3, color=colors.get(ph), label=f"phase {ph}")
                     any_data = True

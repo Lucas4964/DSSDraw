@@ -116,6 +116,9 @@ class MainWindow(QMainWindow):
         self.act_redo = QAction(self.tr("Redo"), self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.ctl.redo)
         self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.ctl.solve)
         self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
+        self.act_pan = QAction(self.tr("Pan"), self, checkable=True, toggled=self._on_pan_tool)
+        self.act_pan.setToolTip(self.tr("Drag to move the view (also: right or middle button, or Space + drag)"))
+        self.canvas.mode_changed.connect(lambda mode: self.act_pan.setChecked(mode == "pan"))
         self.act_study = QAction(self.tr("Study..."), self, shortcut=QKeySequence("Ctrl+F5"), triggered=self.study_dialog)
         self.act_cancel = QAction(self.tr("Cancel study"), self, triggered=self.ctl.cancel_study)
         self.act_cancel.setEnabled(False)
@@ -125,7 +128,7 @@ class MainWindow(QMainWindow):
             self.props.addAction(a)
             self.explorer.addAction(a)
         for a in (self.act_open, self.act_save, None, self.act_undo, self.act_redo, None, self.act_solve,
-                  self.act_study, self.act_cancel, self.act_fit):
+                  self.act_study, self.act_cancel, None, self.act_pan, self.act_fit):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addWidget(QLabel(self.tr(" Color: ")))
@@ -217,6 +220,13 @@ class MainWindow(QMainWindow):
         self.pending_terminals = []
         self.canvas.set_mode("place")
         self.statusBar().showMessage(self.tr("%s: click %d bus(es) or empty space (Esc to stop)") % (ci.name, n))
+
+    def _on_pan_tool(self, on: bool) -> None:
+        if on:
+            self._cancel_place()
+            self.canvas.set_mode("pan")
+        elif self.canvas.mode == "pan":
+            self.canvas.set_mode("select")
 
     def _cancel_place(self) -> None:
         self.placing = None
@@ -432,17 +442,18 @@ class MainWindow(QMainWindow):
 
     def _on_model_changed(self, p: LoadedProject) -> None:
         """After a transaction/undo/redo: refresh everything, keep the view."""
+        same_circuit = self.project is not None and p.model_revision == self.project.model_revision
         self.project = p
-        self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
-        transform = self.canvas.transform()
-        center = self.canvas.mapToScene(self.canvas.viewport().rect().center())
-        self.scene.load(p.model, p.layout)
-        self.canvas.setTransform(transform)
-        self.canvas.centerOn(center)
-        self.explorer.set_objects(p.objects)
-        self.props.set_objects(p.objects)
-        self.script.set_document(p.doc)
-        if self.color_mode.currentIndex() != COLOR_LEVELS:
+        if not same_circuit:
+            self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
+        view = self.canvas.view_state()
+        self.scene.load(p.model, p.layout, keep_view=True)
+        self.canvas.restore_view(view)
+        if not same_circuit:
+            self.explorer.set_objects(p.objects)
+            self.props.set_objects(p.objects)
+            self.script.set_document(p.doc)
+        if not same_circuit and self.color_mode.currentIndex() != COLOR_LEVELS:
             self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
         if self.props.current is not None:

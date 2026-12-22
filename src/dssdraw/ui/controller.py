@@ -31,6 +31,7 @@ from ..engine import EngineProcess, Profile
 from ..engine.commands import CommandCatalog
 from ..engine.ddll import CommandResult
 from ..engine.pool import EnginePool
+from ..layout.coords import pinned_positions, same_topology
 from ..model.circuit import CircuitModel
 from ..project.document import Document
 from ..project.planner import ConsoleStmt, PlanError
@@ -56,6 +57,7 @@ class LoadedProject:
     session: ProjectSession
     revision: int = 0
     layout: dict = None
+    model_revision: int = 0            # unchanged by layout-only edits: results stay valid
 
     @property
     def engine(self) -> EngineProcess:
@@ -123,6 +125,10 @@ class ProjectController(QObject):
         self.study_running = False
         self._catalog: CommandCatalog | None = None
         self._closed = False
+        # the model of the session's current state and the (session, build) it was
+        # read from; used on the session thread only (``project`` lags behind while
+        # transactions are queued)
+        self._session_model: tuple[tuple, CircuitModel] | None = None
 
     # ------------------------------------------------------------ helpers
     def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False) -> Future:
@@ -186,18 +192,32 @@ class ProjectController(QObject):
         return self._run(self.study_exec, self.tr("Starting OpenDSS engine"), job, ok)
 
     # ------------------------------------------------------- project state
-    def _snapshot(self, s: ProjectSession, reuse_model: bool = False) -> LoadedProject:
-        """Runs on the session thread: everything the UI needs after a change.
+    def _model(self, s: ProjectSession) -> CircuitModel:
+        """The circuit model of the session's current engine (session thread).
 
-        ``reuse_model``: an incremental edit cannot change the topology (bus and
-        structural properties never take that path), so the circuit model of the
-        previous snapshot is reused instead of querying the engine again."""
-        prev = self.project
-        if reuse_model and prev is not None and prev.session is s:
-            model = prev.model
-        else:
-            model = CircuitModel.from_topology(s.engine.call("topology"))
-        return LoadedProject(s.master, s.doc, model, s.objects, s, s.revision, dict(s.layout))
+        Queried once per engine build: an incremental edit cannot change the
+        topology (bus and structural properties never take that path)."""
+        key = (s, s.builds)
+        if self._session_model is None or self._session_model[0] != key:
+            self._session_model = key, CircuitModel.from_topology(s.engine.call("topology"))
+        return self._session_model[1]
+
+    def _snapshot(self, s: ProjectSession) -> LoadedProject:
+        """Runs on the session thread: everything the UI needs after a change."""
+        return LoadedProject(s.master, s.doc, self._model(s), s.objects, s, s.revision, dict(s.layout),
+                             s.model_revision)
+
+    def _transact(self, s: ProjectSession, *args, **kw) -> TxResult:
+        """``session.apply`` that also keeps the drawing still: when the topology
+        changed, the computed positions on the screen become stored ones, in the
+        same undo entry.  Runs on the session thread."""
+        before, builds, layout_before = self._model(s), s.builds, dict(s.layout)
+        r = s.apply(*args, **kw)
+        if r.ok and s.builds != builds and not same_topology(before, self._model(s)):
+            pins = pinned_positions(before, self._model(s), s.layout, layout_before)
+            if pins:
+                s.apply([], r.label, layout=pins, merge=True)
+        return r
 
     def open(self, master: str | Path) -> Future:
         master = Path(master).resolve()
@@ -274,8 +294,8 @@ class ProjectController(QObject):
             return None
 
         def job():
-            r = s.apply(intents, label, layout=layout, merge=merge)
-            return r, (self._snapshot(s, reuse_model=r.incremental) if r.ok else None)
+            r = self._transact(s, intents, label, layout=layout, merge=merge)
+            return r, (self._snapshot(s) if r.ok else None)
 
         return self._run(self.session_exec, label or self.tr("Editing"), job, self._after_tx)
 
@@ -292,11 +312,11 @@ class ProjectController(QObject):
 
             ops = Operations(s)
             intents, layout, info = build(ops)
-            r = s.apply(intents, label, layout=layout)
+            r = self._transact(s, intents, label, layout=layout)
             if r.ok and post is not None:
                 fixes = post(ops, info)
                 if fixes:
-                    r2 = s.apply(fixes, label, merge=True)
+                    r2 = self._transact(s, fixes, label, merge=True)
                     r.notes += r2.notes
                     r.diagnostics += r2.diagnostics
             return r, (self._snapshot(s) if r.ok else None), info
@@ -357,7 +377,8 @@ class ProjectController(QObject):
         old = self.project
         self._report_new_diagnostics(old, snap)
         self.project = snap
-        self.results = None                  # results belong to the previous revision
+        if old is None or snap.session is not old.session or snap.model_revision != old.model_revision:
+            self.results = None              # results belong to the previous circuit revision
         self.model_changed.emit(snap)
         self.dirty_changed.emit(snap.session.is_dirty)
 
@@ -426,7 +447,7 @@ class ProjectController(QObject):
 
     def _overlay_and_revision(self) -> tuple[dict[str, bytes], int]:
         s = self.session
-        return self.session_exec.submit(lambda: (s.overlay(), s.revision)).result()
+        return self.session_exec.submit(lambda: (s.overlay(), s.model_revision)).result()
 
     def solve(self) -> Future | None:
         if self.project is None:

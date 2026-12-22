@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QGraphicsScene
@@ -29,6 +31,9 @@ LOAD_COLORS = {
 }
 
 
+FREE_MARGIN = 10.0     # free area around the circuit, in circuit sizes (room to pan and draw)
+
+
 class CircuitScene(QGraphicsScene):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -41,9 +46,13 @@ class CircuitScene(QGraphicsScene):
         self.addItem(self.marker)
         self.px = self.py = np.empty(0)
         self.pos_kind = np.empty(0, np.int8)
+        self.grid_step = 1.0
 
-    def load(self, model: CircuitModel, overrides: dict[str, tuple[float, float]] | None = None) -> None:
-        """``overrides``: sidecar positions (bus -> (x, y), y up) placed over the computed ones."""
+    def load(self, model: CircuitModel, overrides: dict[str, tuple[float, float]] | None = None,
+             keep_view: bool = False) -> None:
+        """``overrides``: sidecar positions (bus -> (x, y), y up) placed over the computed ones.
+        ``keep_view``: a new revision of the same circuit; the grid stays the same and the
+        free area only grows, so nothing moves on the screen."""
         self.model = model
         x, y, kind = display_positions(model)
         for bus, (ox, oy) in (overrides or {}).items():
@@ -53,7 +62,17 @@ class CircuitScene(QGraphicsScene):
         self.px, self.py, self.pos_kind = x, -y, kind            # scene y grows downwards
         self._rebuild_geometry()
         self.sel.set_selection([], [])
-        self.setSceneRect(self.net.boundingRect())
+        r = self.net.boundingRect()
+        size = max(r.width(), r.height())
+        m = FREE_MARGIN * size
+        area = r.adjusted(-m, -m, m, m)
+        if keep_view:
+            inner = self.sceneRect()
+            grown = r.adjusted(-2 * size, -2 * size, 2 * size, 2 * size)
+            area = inner if inner.contains(grown) else inner.united(area)
+        else:
+            self.grid_step = 10.0 ** math.floor(math.log10(max(size, 1e-9) / 40.0))
+        self.setSceneRect(area)
 
     def move_buses(self, updates: dict[int, tuple[float, float]]) -> None:
         """Preview a move (scene coordinates) without reloading the model."""

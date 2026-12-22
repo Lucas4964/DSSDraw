@@ -142,7 +142,9 @@ class ProjectSession:
         self.paths: dict[str, str] = {}           # normcase path -> real path
         self.undo_stack: list[Transaction] = []
         self.redo_stack: list[Transaction] = []
-        self.revision = 0
+        self.revision = 0             # every transaction, undo and redo
+        self.model_revision = 0       # the circuit changed (not for layout-only changes)
+        self.builds = 0               # engine rebuilds: the topology can only change with them
         self.built: _Built | None = None
         self.fastpath = load_fastpath(schema.dll_sha256)
         self.incremental_enabled = True
@@ -231,6 +233,7 @@ class ProjectSession:
 
     def _swap(self, built: _Built) -> None:
         old, self.built = self.built, built
+        self.builds += 1
         if old is not None:
             old.engine.close()
 
@@ -392,7 +395,12 @@ class ProjectSession:
         else:
             self.undo_stack.append(tx)
         self.redo_stack.clear()
+        self._advance(tx)
+
+    def _advance(self, tx: Transaction) -> None:
         self.revision += 1
+        if tx.applied or tx.intents:
+            self.model_revision += 1
 
     def _verify_intents(self, intents) -> list[str]:
         out = []
@@ -420,7 +428,7 @@ class ProjectSession:
             self._swap(self._build())
         self._set_layout(tx.layout_before)
         self.redo_stack.append(tx)
-        self.revision += 1
+        self._advance(tx)
         return True
 
     def redo(self) -> bool:
@@ -434,7 +442,7 @@ class ProjectSession:
             self._swap(self._build())
         self._set_layout(tx.layout_after)
         self.undo_stack.append(tx)
-        self.revision += 1
+        self._advance(tx)
         return True
 
     # --------------------------------------------------------------- queries

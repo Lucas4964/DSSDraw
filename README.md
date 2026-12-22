@@ -9,6 +9,14 @@ python -m dssdraw [path\to\Master.dss]
 ```
 The app opens the master, draws the circuit, and inspects every engine property of any object, showing the file and line where it was defined. It then solves on a separate study engine and colours the diagram by voltage or loading. It also has a native OpenDSS console.
 
+## Using the diagram
+| Action | How |
+|---|---|
+| Pan | Drag with the right or middle button, hold Space and drag, or use the **Pan** button or the arrow keys |
+| Zoom | Mouse wheel, at the cursor |
+| See everything | **F** or the **Fit** button |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
+
 ## Status
 | Milestone | Status |
 |---|---|
@@ -82,6 +90,11 @@ The app opens the master, draws the circuit, and inspects every engine property 
   - **Export:** "Export (OpenDSS Save Circuit)", the engine's own normalized export.
   - **Engine record:** the sidecar records the engine binary. A warning appears when the engine changes, and incremental edits are disabled for an engine binary that has not been qualified.
   - **Packaging:** `packaging/dssdraw.spec` and `packaging/build.ps1` (PyInstaller one-folder build bundling the official OpenDSSDirect.dll).
+
+- **After M9: diagram that is easier to use**
+  - **Navigation:** there is free area around the circuit, so panning works even when everything fits on the screen. Zoom always keeps the point under the cursor.
+  - **Nothing jumps while drawing:** when an edit changes the topology, the computed positions on the screen are stored in the same undo entry, and the view does not move.
+  - **Results stay after a move:** layout-only edits no longer discard the results, the colours or the study engine.
 
 ## Known gaps and next steps
 - **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.

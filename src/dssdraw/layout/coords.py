@@ -9,6 +9,10 @@
 
 Derived/auto positions are presentation only: they are never written to the
 .dss files (the schematic layout lives in the project sidecar).
+
+Both depend on the whole circuit, so adding one line would move other buses.
+:func:`pinned_positions` gives the positions to store when an edit changes the
+topology: what was on the screen stays where it was.
 """
 
 from __future__ import annotations
@@ -71,6 +75,81 @@ def tree_layout(m: CircuitModel, adj: list[list[int]] | None = None,
     return x, -y
 
 
+def _fan_out(adj: list[list[int]], x: np.ndarray, y: np.ndarray, placed: np.ndarray, step: float) -> list[int]:
+    """Place the neighbours of positioned buses around them (BFS); returns the buses placed."""
+    done = []
+    dq = deque(np.flatnonzero(placed).tolist())
+    while dq:
+        u = dq.popleft()
+        free = [v for v in dict.fromkeys(adj[u]) if not placed[v]]
+        for k, v in enumerate(free):
+            ang = 2.0 * np.pi * (k + 0.5) / max(len(free), 1) + 0.3
+            x[v], y[v] = x[u] + step * np.cos(ang), y[u] + step * np.sin(ang)
+            placed[v] = True
+            done.append(v)
+            dq.append(v)
+    return done
+
+
+def _islands(x: np.ndarray, y: np.ndarray, placed: np.ndarray, step: float) -> np.ndarray:
+    """Put the remaining buses in a grid beside the positioned ones; returns them."""
+    rest = np.flatnonzero(~placed)
+    if len(rest):
+        x0, y0 = (x[placed].max() + 10 * step, y[placed].max()) if placed.any() else (0.0, 0.0)
+        cols = max(int(np.sqrt(len(rest))), 1)
+        for k, v in enumerate(rest):
+            x[v], y[v] = x0 + (k % cols) * step, y0 - (k // cols) * step
+    return rest
+
+
+def _typical_step(m: CircuitModel, x: np.ndarray, y: np.ndarray, known: np.ndarray) -> float:
+    """Half the typical edge length among positioned buses."""
+    a, b = m.branch_b1, m.branch_b2
+    ok = known[a] & known[b] & (a != b) if len(a) else np.zeros(0, bool)
+    if not ok.any():
+        return 1.0
+    return float(np.median(np.hypot(x[a[ok]] - x[b[ok]], y[a[ok]] - y[b[ok]]))) * 0.5 or 1.0
+
+
+def same_topology(a: CircuitModel, b: CircuitModel) -> bool:
+    return a is b or (a.bus_names == b.bus_names and a.elem_buses == b.elem_buses)
+
+
+def pinned_positions(before: CircuitModel, after: CircuitModel,
+                     layout: dict[str, tuple[float, float]],
+                     layout_before: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+    """Positions to add to ``layout`` so that a topology change moves nothing.
+
+    Buses that exist in both revisions keep the position they were displayed at
+    (``layout_before`` over the computed one); new buses are placed next to their
+    neighbours.  Buses with engine coordinates are left to the engine."""
+    free = [j for j, b in enumerate(after.bus_names) if b.lower() not in layout and not after.bus_defined[j]]
+    if not free:
+        return {}
+    bx, by, _ = display_positions(before)
+    n = after.n_buses
+    x, y, known = np.zeros(n), np.zeros(n), np.zeros(n, dtype=bool)
+    for j, b in enumerate(after.bus_names):
+        key = b.lower()
+        old = before.bus_index.get(key)
+        if key in layout:
+            x[j], y[j] = layout[key]
+        elif after.bus_defined[j]:
+            x[j], y[j] = after.bus_x[j], after.bus_y[j]
+        elif key in layout_before:
+            x[j], y[j] = layout_before[key]
+        elif old is not None:
+            x[j], y[j] = bx[old], by[old]
+        else:
+            continue
+        known[j] = True
+    if not known.all():
+        step = _typical_step(after, x, y, known)
+        _fan_out(_adjacency(after), x, y, known, step)
+        _islands(x, y, known, step)
+    return {after.bus_names[j].lower(): (float(x[j]), float(y[j])) for j in free}
+
+
 def display_positions(m: CircuitModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     n = m.n_buses
     kind = np.full(n, AUTO, dtype=np.int8)
@@ -83,27 +162,8 @@ def display_positions(m: CircuitModel) -> tuple[np.ndarray, np.ndarray, np.ndarr
         return x, y, kind
     x, y = m.bus_x.astype(float).copy(), m.bus_y.astype(float).copy()
     kind[defined] = COORD
-    # typical edge length among positioned buses, for offsets
-    lens = [np.hypot(x[a] - x[b], y[a] - y[b]) for a, b in zip(m.branch_b1, m.branch_b2)
-            if defined[a] and defined[b] and a != b]
-    step = float(np.median(lens)) * 0.5 if lens else 1.0
-    step = step or 1.0
+    step = _typical_step(m, x, y, defined)
     placed = defined.copy()
-    dq = deque(np.flatnonzero(defined).tolist())
-    while dq:
-        u = dq.popleft()
-        free = [v for v in adj[u] if not placed[v]]
-        for k, v in enumerate(free):
-            ang = 2.0 * np.pi * (k + 0.5) / max(len(free), 1) + 0.3
-            x[v], y[v] = x[u] + step * np.cos(ang), y[u] + step * np.sin(ang)
-            placed[v] = True
-            kind[v] = DERIVED
-            dq.append(v)
-    if not placed.all():                       # islands without any coordinates
-        rest = np.flatnonzero(~placed)
-        x0, y0 = x[placed].max() + 10 * step, y[placed].max()
-        cols = max(int(np.sqrt(len(rest))), 1)
-        for k, v in enumerate(rest):
-            x[v], y[v] = x0 + (k % cols) * step, y0 - (k // cols) * step
-            kind[v] = AUTO
+    kind[_fan_out(adj, x, y, placed, step)] = DERIVED
+    _islands(x, y, placed, step)               # buses with no coordinates in reach keep AUTO
     return x, y, kind

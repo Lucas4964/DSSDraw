@@ -19,13 +19,14 @@ Engines (plan, principle 2):
 from __future__ import annotations
 
 import sys
+import time
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEventLoop, QObject, pyqtSignal
+from PyQt6.QtCore import QEventLoop, QObject, QTimer, pyqtSignal
 
 from ..engine import EngineProcess, Profile
 from ..engine.commands import CommandCatalog
@@ -37,13 +38,14 @@ from ..model.circuit import CircuitModel
 from ..project.document import Document
 from ..project.planner import ConsoleStmt, Delete, PlanError
 from ..project.provenance import ProvenanceIndex
-from ..project.session import ProjectSession, TxResult
+from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
 from ..project.tables import read_table
 from ..project.writers import written_props
 from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PD, Schema
 from ..schema.registry import load_schema
+from .recovery import RecoveryCopy
 
 # Console commands that change the circuit but are session settings rather
 # than circuit content: they run on the Study engine only.
@@ -113,6 +115,9 @@ class ProjectController(QObject):
     study_finished = pyqtSignal(bool)
     message = pyqtSignal(str, str)           # level ('info'|'warning'|'error'|'debug'), text
     busy = pyqtSignal(bool, str)
+    outside_changed = pyqtSignal(list, bool)  # files another program changed; a save is waiting for the answer
+    save_failed = pyqtSignal(str)
+    recovery_found = pyqtSignal(object, float)   # Unsaved, when: left by a program that did not close the circuit
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -134,6 +139,9 @@ class ProjectController(QObject):
         # read from; used on the session thread only (``project`` lags behind while
         # transactions are queued)
         self._session_model: tuple[tuple, CircuitModel] | None = None
+        self.recovery: RecoveryCopy | None = None
+        self._recovery_timer = QTimer(self, singleShot=True, interval=1500)
+        self._recovery_timer.timeout.connect(self._write_recovery)
 
     # ------------------------------------------------------------ helpers
     def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False, on_end=None) -> Future:
@@ -284,8 +292,59 @@ class ProjectController(QObject):
             self.project_loaded.emit(p)
             self._derive_in_background(p.session)
             self.dirty_changed.emit(False)
+            self._start_recovery(p.master)
 
         return self._run(self.session_exec, self.tr("Opening %s") % master.name, job, ok)
+
+    # ------------------------------------------------------------ recovery
+    def _start_recovery(self, master: Path) -> None:
+        self._recovery_timer.stop()
+        if self.recovery is not None:
+            self.recovery.close()
+        try:
+            self.recovery = RecoveryCopy(master)
+        except OSError as e:
+            self.recovery = None
+            self.message.emit("warning", self.tr("No recovery copy of unsaved changes: %s") % e)
+            return
+        if not self.recovery.mine:
+            self.message.emit("warning", self.tr("%s is also open in another dssdraw window") % master.name)
+        elif (found := self.recovery.read()) is not None:
+            self.recovery_found.emit(*found)
+
+    def _write_recovery(self) -> None:
+        s, copy = self.session, self.recovery
+        if s is None or copy is None or not copy.mine:
+            return
+
+        def job() -> float:
+            t = time.perf_counter()
+            copy.write(s.unsaved())
+            return time.perf_counter() - t
+
+        def ok(seconds: float) -> None:                 # a large circuit: less often, so edits do not wait for it
+            self._recovery_timer.setInterval(int(max(1500, 20_000 * seconds)))
+
+        self._run(self.session_exec, self.tr("Recovery copy"), job, ok, quiet=True)
+
+    def restore(self, copy: Unsaved) -> Future | None:
+        s = self.session
+        if s is None:
+            return None
+
+        def job():
+            try:
+                return s.restore(copy), self._snapshot(s)
+            except Exception as e:
+                if self.recovery is None:
+                    raise
+                raise RuntimeError(self.tr("%s. The recovered files are in %s") % (e, self.recovery.set_aside(copy))) from e
+
+        return self._run_edit(self.tr("Recovering"), job, self._after_tx)
+
+    def drop_recovery(self) -> None:
+        if self.recovery is not None:
+            self.recovery.write(None)
 
     def _report_diagnostics(self, p: LoadedProject) -> None:
         rep = p.doc.report
@@ -420,6 +479,7 @@ class ProjectController(QObject):
             self.results = None              # results belong to the previous circuit revision
         self.model_changed.emit(snap)
         self.dirty_changed.emit(snap.session.is_dirty)
+        self._recovery_timer.start()
 
     def _history(self, forward: bool) -> Future | None:
         s = self.session
@@ -444,16 +504,45 @@ class ProjectController(QObject):
     def redo(self) -> Future | None:
         return self._history(True)
 
-    def save(self) -> Future | None:
+    def save(self, keep_mine: bool = False) -> Future | None:
+        """``keep_mine``: write over what another program changed meanwhile."""
         s = self.session
         if s is None:
             return None
 
-        def ok(written: list[str]) -> None:
-            self.message.emit("info", self.tr("Saved: ") + (", ".join(Path(w).name for w in written) or "-"))
-            self.dirty_changed.emit(False)
+        def job():
+            if keep_mine:
+                s.keep_mine()
+            try:
+                return s.save(), None
+            except (ChangedOutside, OSError) as e:
+                return [], e
 
-        return self._run(self.session_exec, self.tr("Saving"), s.save, ok)
+        def ok(value) -> None:
+            written, error = value
+            if isinstance(error, ChangedOutside):
+                self.outside_changed.emit(error.files, True)
+            elif error is not None:
+                self.message.emit("error", self.tr("Not saved: %s") % error)
+                self.save_failed.emit(str(error))
+            else:
+                self.message.emit("info", self.tr("Saved: ") + (", ".join(Path(w).name for w in written) or "-"))
+                self.dirty_changed.emit(False)
+                self._recovery_timer.start()
+
+        return self._run_edit(self.tr("Saving"), job, ok)
+
+    def check_outside(self) -> None:
+        """Did another program change the files of the circuit?"""
+        s = self.session
+        if s is not None and not self._closed:
+            self._run(self.session_exec, self.tr("Checking files"), s.changed_outside,
+                      lambda files: files and s is self.session and self.outside_changed.emit(files, False), quiet=True)
+
+    def keep_mine(self) -> None:
+        s = self.session
+        if s is not None:
+            self._run_edit(self.tr("Checking files"), s.keep_mine, lambda _v: self.dirty_changed.emit(s.is_dirty), quiet=True)
 
     # --------------------------------------------------------------- study
     def _drop_study(self) -> None:
@@ -648,8 +737,10 @@ class ProjectController(QObject):
         self._closed = True
         self.session_exec.shutdown(wait=False, cancel_futures=True)
         self.study_exec.shutdown(wait=False, cancel_futures=True)
+        self._recovery_timer.stop()
         s = self.session
         if s is not None and s.built is not None:
+            s.closing = True
             s.built.engine.kill()
         if self.study is not None:
             self.study.kill()
@@ -661,3 +752,5 @@ class ProjectController(QObject):
                 pass
         if self.engines is not None:
             self.engines.close()
+        if self.recovery is not None:
+            self.recovery.close()

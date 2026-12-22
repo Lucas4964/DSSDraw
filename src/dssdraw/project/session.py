@@ -16,6 +16,12 @@ a transaction:
 6. commit: push on the undo stack, clear the redo stack, ``revision += 1``.
 
 Undo/redo re-apply recorded byte edits through the same rebuild.
+
+If the engine stops in the middle of any of these, the text and the history go
+back together to what they were, and another engine is built from the text.
+
+The document is what is in memory.  A file that another program changes while it
+is open is reported (:meth:`ProjectSession.changed_outside`), never mixed in.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..engine import EngineProcess, Profile
+from ..engine.client import EngineCrashed
 from ..engine.protocol import ACTIVE_POINTER_OPTIONS
 from ..engine.pool import EnginePool
 from ..engine.queries import TOO_LONG
@@ -60,6 +67,22 @@ class TxResult:
     diagnostics: list[str] = field(default_factory=list)
     rolled_back: bool = False
     incremental: bool = False          # applied with an engine Edit (no rebuild, topology unchanged)
+
+
+class ChangedOutside(RuntimeError):
+    """Files of the circuit were changed by another program since they were read."""
+
+    def __init__(self, files: list[str]):
+        super().__init__("changed by another program: " + ", ".join(Path(f).name for f in files))
+        self.files = files
+
+
+@dataclass
+class Unsaved:
+    """What the files on disk do not have: enough to go on after the program stopped."""
+    files: dict[str, bytes]
+    positions: dict[str, tuple[float, float]]
+    unit: float | None = None
 
 
 class _Built:
@@ -154,6 +177,8 @@ class ProjectSession:
         self.buffers: dict[str, bytes] = {}       # normcase path -> current bytes (all document files)
         self.disk_sha: dict[str, str] = {}        # normcase path -> sha of the bytes on disk
         self.paths: dict[str, str] = {}           # normcase path -> real path
+        self._seen: dict[str, tuple[tuple, str]] = {}   # normcase path -> (size and time, sha) when last looked at
+        self.closing = False                      # the engine was stopped for good: do not start another
         self.undo_stack: list[Transaction] = []
         self.redo_stack: list[Transaction] = []
         self.revision = 0             # every transaction, undo and redo
@@ -184,6 +209,9 @@ class ProjectSession:
     # ---------------------------------------------------------------- state
     @property
     def engine(self) -> EngineProcess:
+        """The Model engine; another one, with the same text, if it stopped by itself."""
+        if not self.built.engine.alive and not self.closing:
+            self._swap(self._build())
         return self.built.engine
 
     @property
@@ -198,11 +226,34 @@ class ProjectSession:
     def objects(self) -> dict[str, list[str]]:
         return self.built.objects
 
+    def _on_disk(self, key: str) -> str:
+        """Sha of a file as it is on disk now, "" if it is not there (read again only if touched)."""
+        path = self.paths[key]
+        try:
+            st = os.stat(path)
+            sig = st.st_size, st.st_mtime_ns
+            if self._seen.get(key, (None,))[0] != sig:
+                self._seen[key] = sig, _sha(Path(path).read_bytes())
+        except OSError:
+            self._seen.pop(key, None)
+            return ""
+        return self._seen[key][1]
+
     def overlay(self) -> dict[str, bytes]:
-        return {self.paths[k]: v for k, v in self.buffers.items() if _sha(v) != self.disk_sha.get(k)}
+        """The files an engine must take from memory: the disk has something else."""
+        return {self.paths[k]: v for k, v in self.buffers.items() if _sha(v) != self._on_disk(k)}
 
     def dirty_files(self) -> list[str]:
-        return sorted(self.overlay())
+        return sorted(self.paths[k] for k, v in self.buffers.items() if _sha(v) != self.disk_sha.get(k))
+
+    def changed_outside(self) -> list[str]:
+        """Files that another program changed (or removed) since they were read or saved here."""
+        return sorted(self.paths[k] for k in self.buffers if self._on_disk(k) != self.disk_sha.get(k))
+
+    def keep_mine(self) -> None:
+        """Go on with the version in memory: the next save writes it over the other one."""
+        for k in self.buffers:
+            self.disk_sha[k] = self._on_disk(k)
 
     @property
     def layout_dirty(self) -> bool:
@@ -210,7 +261,7 @@ class ProjectSession:
 
     @property
     def is_dirty(self) -> bool:
-        return bool(self.overlay()) or self.layout_dirty
+        return bool(self.dirty_files()) or self.layout_dirty
 
     @property
     def layout(self) -> dict[str, tuple[float, float]]:
@@ -238,10 +289,11 @@ class ProjectSession:
 
     def _build(self) -> _Built:
         engine = self.pool.acquire("model")
+        overlay = self.overlay()
         try:
-            report = engine.call("replay", str(self.master), self.profile, self.guard, self.overlay())
+            report = engine.call("replay", str(self.master), self.profile, self.guard, overlay)
             objects = engine.call("class_names")
-            doc = Document.from_report(report, self.overlay())
+            doc = Document.from_report(report, overlay)
         except Exception:
             engine.close()
             raise
@@ -250,7 +302,7 @@ class ProjectSession:
             self.paths.setdefault(key, str(sf.path))
             if key not in self.buffers:
                 self.buffers[key] = sf.to_bytes()
-                self.disk_sha[key] = _sha(Path(sf.path).read_bytes()) if Path(sf.path).is_file() else ""
+                self.disk_sha[key] = sf.sha256                       # (from_report checked it is what the engine read)
         return _Built(engine, doc, objects, self.schema)
 
     def _swap(self, built: _Built) -> None:
@@ -313,9 +365,8 @@ class ProjectSession:
                             rolled_back=True)
         self._swap(built)
         self._set_layout(layout)
-        diagnostics = self._verify_intents(intents)
         self._push(Transaction(label, applied, tuple(intents), layout_before, layout), merge)
-        return TxResult(True, label, notes, diagnostics)
+        return TxResult(True, label, notes, self._verify_intents(intents))
 
     def bus_names(self) -> set[str]:
         """Lower-case names of the engine's buses (read once per build)."""
@@ -370,8 +421,14 @@ class ProjectSession:
         # A property that was not written before has no value to Edit back to
         # ("never set" is not a value): undoing it rebuilds (old_value None).
         old_value = self.doc.tokens(self.doc.statements[last.stmt])[last.tok].value if last is not None else None
+        engine = self.engine
         applied = apply_edits(self.buffers, plan.edits)
-        r = self.engine.call("command", f"Edit {cls}.{name} {prop}={format_value(it.value)}")
+        try:
+            r = engine.call("command", f"Edit {cls}.{name} {prop}={format_value(it.value)}")
+        except EngineCrashed as e:
+            undo_applied(self.buffers, applied)
+            self._swap(self._build())
+            return TxResult(False, label, plan.notes, [f"rolled back: {e}"], rolled_back=True)
         if r.error_code:
             undo_applied(self.buffers, applied)
             self._swap(self._build())                     # the failed Edit may have half-applied
@@ -406,11 +463,14 @@ class ProjectSession:
 
     def _engine_edit(self, tx: "Transaction", value: str) -> None:
         cls, name, prop = tx.incremental[:3]
-        r = self.engine.call("command", f"Edit {cls}.{name} {prop}={format_value(value)}")
-        if r.error_code:                                  # should not happen; stay consistent anyway
-            self._swap(self._build())
-        else:
-            self._refresh_documents()
+        if self.built.engine.alive:
+            try:
+                if not self.built.engine.call("command", f"Edit {cls}.{name} {prop}={format_value(value)}").error_code:
+                    self._refresh_documents()
+                    return
+            except EngineCrashed:
+                pass
+        self._swap(self._build())                         # should not be needed; stay consistent anyway
 
     def _push(self, tx: Transaction, merge: bool) -> None:
         if merge and self.undo_stack:
@@ -439,7 +499,11 @@ class ProjectSession:
             p = ci.resolve(it.prop) if ci else None
             if p is None or (it.winding not in (None, 1) and p.name.lower() != "wdg"):
                 continue                           # per-winding reads need the winding selected
-            got = self.property_value(ci.name, it.name, p.name)
+            try:
+                got = self.property_value(ci.name, it.name, p.name)
+            except EngineCrashed as e:                     # the edit is in; only this check is missing
+                out.append(f"{ci.name}.{it.name}.{p.name}: not checked ({e})")
+                break
             if got is not None and got != TOO_LONG and not same_value(it.value, got, list_tol=1e-5):
                 out.append(f"{ci.name}.{it.name}.{p.name}: requested {it.value!r}, engine has {got!r} "
                            f"(normalized by the engine or overridden later in the script)")
@@ -448,30 +512,36 @@ class ProjectSession:
     def undo(self) -> bool:
         if not self.undo_stack:
             return False
-        tx = self.undo_stack.pop()
-        undo_applied(self.buffers, tx.applied)
-        if tx.incremental is not None and tx.incremental[3] is not None:
-            self._engine_edit(tx, tx.incremental[3])
-        elif tx.applied:
-            self._swap(self._build())
+        tx = self.undo_stack[-1]
+        self._travel(tx, undo_applied, tx.incremental and tx.incremental[3])
         self._set_layout(tx.layout_before)
-        self.redo_stack.append(tx)
+        self.redo_stack.append(self.undo_stack.pop())
         self._advance(tx)
         return True
 
     def redo(self) -> bool:
         if not self.redo_stack:
             return False
-        tx = self.redo_stack.pop()
-        replay_applied(self.buffers, tx.applied)
-        if tx.incremental is not None:
-            self._engine_edit(tx, tx.incremental[4])
-        elif tx.applied:
-            self._swap(self._build())
+        tx = self.redo_stack[-1]
+        self._travel(tx, replay_applied, tx.incremental and tx.incremental[4])
         self._set_layout(tx.layout_after)
-        self.undo_stack.append(tx)
+        self.undo_stack.append(self.redo_stack.pop())
         self._advance(tx)
         return True
+
+    def _travel(self, tx: Transaction, change, value: str | None) -> None:
+        """The text and the engine of an undo or redo: both, or (raising) neither.
+        ``value``: what an engine Edit has to write; None: rebuild."""
+        before = dict(self.buffers)
+        change(self.buffers, tx.applied)
+        try:
+            if value is not None:
+                self._engine_edit(tx, value)
+            elif tx.applied:
+                self._swap(self._build())
+        except Exception:
+            self.buffers = before
+            raise
 
     # --------------------------------------------------------------- queries
     def property_value(self, cls: str, name: str, prop: str) -> str | None:
@@ -489,15 +559,24 @@ class ProjectSession:
 
     # ------------------------------------------------------------------ save
     def save(self) -> list[str]:
-        """Write every modified file to disk (only those)."""
+        """Write every modified file to disk (only those).
+
+        :class:`ChangedOutside` if that would lose what another program wrote: reload,
+        or :meth:`keep_mine` and save again."""
+        if outside := self.changed_outside():
+            raise ChangedOutside(outside)
         written = []
         for key, data in self.buffers.items():
             if _sha(data) != self.disk_sha.get(key):
                 path = self.paths[key]
                 tmp = path + ".dssdraw-tmp"
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
+                try:
+                    with open(tmp, "wb") as f:
+                        f.write(data)
+                    os.replace(tmp, path)
+                except OSError:
+                    Path(tmp).unlink(missing_ok=True)
+                    raise
                 self.disk_sha[key] = _sha(data)
                 written.append(path)
         if self.layout_dirty or written:          # a real save also records the engine used
@@ -505,6 +584,30 @@ class ProjectSession:
             self._sidecar_saved = self.sidecar.to_json()
             written.append(str(self.sidecar_file))
         return written
+
+    # -------------------------------------------------------------- recovery
+    def unsaved(self) -> Unsaved | None:
+        """What would be lost if the program stopped now (None: nothing)."""
+        if not self.is_dirty:
+            return None
+        files = {self.paths[k]: v for k, v in self.buffers.items() if _sha(v) != self.disk_sha.get(k)}
+        return Unsaved(files, dict(self.sidecar.positions), self.sidecar.unit)
+
+    def restore(self, copy: Unsaved) -> TxResult:
+        """Bring back what :meth:`unsaved` kept, as one undoable step."""
+        edits = []
+        for path, data in copy.files.items():
+            key = norm(path)
+            if key not in self.buffers:                    # its Redirect was not saved, or the file is gone
+                self.paths[key], self.buffers[key] = path, Path(path).read_bytes() if Path(path).is_file() else b""
+                self.disk_sha[key] = self._on_disk(key)
+            if self.buffers[key] != data:
+                edits.append(RawText(path, 0, len(self.buffers[key]), data))
+        layout = {k: copy.positions.get(k) for k in {*self.sidecar.positions, *copy.positions}
+                  if copy.positions.get(k) != self.sidecar.positions.get(k)}
+        if copy.unit:
+            self.set_unit(copy.unit)
+        return self.apply(edits, "Recovered changes", layout=layout)
 
     def export_native(self, out_dir: str) -> str:
         """The engine's own "Save Circuit" (one file per class + Master.DSS).
@@ -535,4 +638,4 @@ class ProjectSession:
             self.built = None
 
 
-__all__ = ["ProjectSession", "TxResult", "Transaction", "PlanError", "same_value"]
+__all__ = ["ProjectSession", "TxResult", "Transaction", "PlanError", "ChangedOutside", "Unsaved", "same_value"]

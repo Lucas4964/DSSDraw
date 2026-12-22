@@ -27,6 +27,8 @@ CORPUS: dict[str, str] = {
     "epri_ckt5": "EPRITestCircuits/ckt5/Master_ckt5.dss",
     "epri_ckt7": "EPRITestCircuits/ckt7/Master_ckt7.dss",
     "epri_ckt24": "EPRITestCircuits/ckt24/master_ckt24.dss",
+    "lv_test": "IEEETestCases/LVTestCase/Master.dss",
+    "gic": "Examples/GICExample/GIC_Example.dss",
 }
 
 
@@ -49,8 +51,9 @@ def corpus_available() -> bool:
 
 @pytest.fixture(autouse=True)
 def _own_settings(tmp_path, monkeypatch):
-    """The tests never read or change the user's preferences."""
+    """The tests never read or change the user's preferences, recovery copies or log."""
     monkeypatch.setenv("DSSDRAW_SETTINGS", str(tmp_path / "settings.ini"))
+    monkeypatch.setenv("DSSDRAW_DATA", str(tmp_path / "dssdraw-data"))
 
 
 @pytest.fixture

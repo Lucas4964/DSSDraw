@@ -39,6 +39,12 @@ While drawing, the nearest bus attracts the pointer and a label tells whether a 
 
 Moving things never changes the `.dss` files: positions are stored in `<master>.dssdraw.json`.
 
+### Your work is safe
+- **Closing, opening another circuit or starting a new one** waits for the edits under way and then asks whether to save. If saving fails, the circuit stays open and the reason is shown.
+- **A file changed by another program** (a text editor, a sync folder) is noticed when you come back to the window and when you save. **Reload** takes the file as it is now; **Keep mine** goes on with the version of the window.
+- **If the program or the computer stops**, the unsaved changes are offered the next time the circuit is opened. **Restore** brings them back as one step, which Ctrl+Z undoes.
+- **Unexpected errors** are shown and written to `%LOCALAPPDATA%\dssdraw\logs\dssdraw.log`; the circuit stays open.
+
 ## Status
 | Milestone | Status |
 |---|---|
@@ -121,6 +127,7 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Fluid drawing** (`ui/place_tool.py`, `viz/ghost.py`): preview, a 14 px magnet, lines in sequence, and provisional elements while the engine confirms. New bus names are resolved on the session thread, so a line can start at a bus that is still being created. If OpenDSS refuses an element, it disappears, with a message, and so do the ones that started from its new bus.
   - **Drawing times:** a click takes about 3 ms to answer; OpenDSS confirms a line in 0.07-0.56 s on IEEE 13 and IEEE 123, and in 0.9-1.5 s on IEEE 8500.
   - **Properties window** (`ui/property_panel.py`): floating by default, or docked by choice. Two tables driven by the schema serve every class; the short lists of **Essentials** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
+  - **Nothing is lost** (`project/session.py`, `ui/recovery.py`, `ui/errors.py`): the document is what is in memory, and a file that another program changed goes to the engine from there until the user decides. If the engine stops during an edit, an undo or a redo, the text and the history go back together and another engine is built. The recovery copy is written 1.5 s after a change (less often on large circuits), in `%LOCALAPPDATA%\dssdraw\recovery`; a lock keeps two windows with the same circuit from sharing it. `DSSDRAW_DATA` names another folder for the log and the copies.
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
   - **Speed:** the renderer hands numpy memory to Qt without conversion. At any zoom, a frame takes up to 25 ms and a drag step up to 33 ms on the 100k-element feeder; on IEEE 8500, up to 7 ms and 9 ms. (Earlier figures for zoomed-in views were too low: that measurement left the symbols and bus markers out.)
   - **Repainting parts:** what is left out when there is too much to draw is decided for the whole view, so the part Qt repaints under the pointer or while panning looks like the rest. The wire of a load stays visible when its symbol is out of view.

@@ -17,11 +17,13 @@ def main(argv: list[str] | None = None) -> int:
     from PyQt6.QtCore import QLibraryInfo, QLocale, QTranslator
     from PyQt6.QtWidgets import QApplication
 
+    from .ui import errors
     from .ui.main_window import MainWindow
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("dssdraw")
     app.setOrganizationName("dssdraw")
+    errors.install()
     # i18n: the UI is written in English; translations are loaded if present.
     translators = []
     for folder, name in ((QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath), "qtbase"),

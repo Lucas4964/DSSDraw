@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QRect, QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette
 from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMenu,
                              QMessageBox, QProgressBar, QTabWidget, QToolBar, QToolTip)
@@ -16,7 +16,7 @@ from ..results import mapping
 from ..viz import symbols
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
-from . import settings
+from . import errors, settings
 from .controller import LoadedProject, ProjectController
 from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
 from .place_tool import PlaceTool
@@ -88,6 +88,12 @@ class MainWindow(QMainWindow):
         c.study_finished.connect(lambda _ok: self.act_cancel.setEnabled(False))
         c.message.connect(self.messages.add)
         c.busy.connect(self._on_busy)
+        c.message.connect(errors.log_message)
+        c.outside_changed.connect(self._on_outside_changed)
+        c.save_failed.connect(self._on_save_failed)
+        c.recovery_found.connect(self._on_recovery_found)
+        self._asking = False
+        QGuiApplication.instance().applicationStateChanged.connect(self._on_app_state)
         self.canvas.picked.connect(self._on_pick)
         self.canvas.activated.connect(lambda *_: self.open_properties())
         self.canvas.menu_requested.connect(self._on_canvas_menu)
@@ -881,16 +887,64 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard |
             QMessageBox.StandardButton.Cancel)
         if r == QMessageBox.StandardButton.Save:
-            fut = self.ctl.save()
-            if fut is not None:
-                fut.result(timeout=60)
-            return True
+            self.ctl.save()
+            self.ctl.wait_for_edits()
+            return not self.dirty                       # not saved (the reason is on the screen): stay
         return r == QMessageBox.StandardButton.Discard
+
+    def _ask(self, title: str, text: str, buttons: list[str]) -> int:
+        """Which of the buttons was clicked."""
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
+        made = [box.addButton(b, QMessageBox.ButtonRole.AcceptRole) for b in buttons]
+        box.setDefaultButton(made[0])
+        box.exec()
+        return made.index(box.clickedButton()) if box.clickedButton() in made else -1
+
+    def _on_app_state(self, state) -> None:
+        if state == Qt.ApplicationState.ApplicationActive and not self._asking:
+            self.ctl.check_outside()                    # back from another program, maybe an editor
+
+    def _on_outside_changed(self, files: list, saving: bool) -> None:
+        if self._asking:
+            return
+        self._asking = True
+        try:
+            text = self.tr("Another program changed these files of the circuit:\n%s\n\nReload takes them as they are now")
+            text += self.tr(" and drops the changes you did not save here.") \
+                if self.dirty or self.props.has_pending() or self.script.pending else "."
+            text += self.tr("\nKeep mine goes on with the version of this window and saves it over them.") if saving else \
+                self.tr("\nKeep mine goes on with the version of this window; the next save writes it over them.")
+            r = self._ask(self.tr("Files changed outside"), text % "\n".join(Path(f).name for f in files),
+                          [self.tr("Reload"), self.tr("Keep mine")])
+        finally:
+            self._asking = False
+        if r == 0:
+            self.props.discard()
+            self.ctl.open(self.project.master)
+        elif r == 1:
+            self.ctl.save(keep_mine=True) if saving else self.ctl.keep_mine()
+
+    def _on_save_failed(self, why: str) -> None:
+        QMessageBox.warning(self, self.tr("Not saved"),
+                            self.tr("The circuit could not be saved; your changes are still here.\n\n%s") % why)
+
+    def _on_recovery_found(self, copy, when: float) -> None:
+        """The program stopped with this circuit open: its unsaved changes are still there."""
+        at = QLocale().toString(QDateTime.fromSecsSinceEpoch(int(when)), QLocale.FormatType.ShortFormat)
+        r = self._ask(self.tr("Unsaved changes found"),
+                      self.tr("dssdraw stopped without closing this circuit. There are unsaved changes from %s.\n\n"
+                              "Restore brings them back as one step, which Ctrl+Z undoes.") % at,
+                      [self.tr("Restore"), self.tr("Discard")])
+        if r == 0:
+            self.ctl.restore(copy)
+        elif r == 1:
+            self.ctl.drop_recovery()
 
     def closeEvent(self, event) -> None:
         if not self._confirm_discard():
             event.ignore()
             return
         self._save_props_window()
+        QGuiApplication.instance().applicationStateChanged.disconnect(self._on_app_state)
         self.ctl.shutdown()
         super().closeEvent(event)

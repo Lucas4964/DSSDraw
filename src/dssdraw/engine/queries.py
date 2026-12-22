@@ -30,15 +30,48 @@ def topology(dll: DirectDLL) -> dict:
         bus, _, node = name.rpartition(".")
         per_bus.setdefault(bus.lower(), []).append(int(node) if node.isdigit() else 0)
     nodes = [tuple(per_bus.get(b.lower(), ())) for b in buses]
-    elements = []
-    for full in d.V("Circuit", 6):                     # AllElementNames
+    elements, switches, targets = [], [], []
+    props: dict[str, tuple] = {}                       # class -> what to read from its objects
+    for i, full in enumerate(d.V("Circuit", 6)):       # AllElementNames
         d.S("Circuit", 3, full)
+        cls = full.partition(".")[0].lower()
+        if cls not in props:
+            props[cls] = _attachment_props(d)
+        switch, attached = props[cls]
+        if switch and d.prop(2, switch)[:1].lower() in ("y", "t"):
+            switches.append(i)
+        for index, ref in attached:
+            target = _first_item(d.prop(2, index))
+            if target:
+                targets.append((i, target if "." in target or not ref else f"{ref}.{target}"))
+                break
         nterm = d.I("CktElement", 0)
         enabled = d.I("CktElement", 12)
         open_terms = tuple(t for t in range(1, nterm + 1) if d.I("CktElement", 5, t)) if enabled else ()
         elements.append((full, tuple(d.V("CktElement", 0)), d.I("CktElement", 2), enabled, open_terms))
     return {"bus_names": buses, "bus_x": bx, "bus_y": by, "bus_defined": defined, "bus_kvbase": kv,
-            "bus_nodes": nodes, "elements": elements}
+            "bus_nodes": nodes, "elements": elements, "switches": switches, "targets": targets}
+
+
+# Properties that name the element a control or meter acts on, best first, and
+# the class an unqualified name belongs to.
+_TARGET_PROPS = (("transformer", "Transformer"), ("capacitor", "Capacitor"), ("switchedobj", ""),
+                 ("monitoredobj", ""), ("element", ""), ("derlist", ""), ("elementlist", ""),
+                 ("pvsystemlist", "PVSystem"), ("upfclist", "UPFC"))
+
+
+def _attachment_props(d: DirectDLL) -> tuple[str, tuple]:
+    """For the class of the active object: (index of ``switch``, ((index, class), ...) of
+    the target properties).  Only classes without buses of their own have a target."""
+    names = {p.lower(): str(k) for k, p in enumerate(d.V("DSSElement", 0), 1)}
+    if "bus1" in names or "buses" in names:
+        return names.get("switch", ""), ()
+    return "", tuple((names[p], ref) for p, ref in _TARGET_PROPS if p in names)
+
+
+def _first_item(value: str) -> str:
+    items = value.strip("[](){}\"' ").replace(",", " ").split()
+    return items[0].strip("\"'") if items else ""
 
 
 def object_properties(dll: DirectDLL, cls: str, name: str) -> dict | None:

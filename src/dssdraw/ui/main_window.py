@@ -81,7 +81,7 @@ class MainWindow(QMainWindow):
         self.canvas.picked.connect(self._on_pick)
         self.canvas.hovered.connect(self._on_hover)
         self.canvas.place_clicked.connect(self._on_place_click)
-        self.canvas.buses_moved.connect(self._on_buses_moved)
+        self.canvas.items_moved.connect(self._on_items_moved)
         self.canvas.rubber_selected.connect(self._on_rubber)
         self.canvas.mode_cancelled.connect(self._cancel_place)
         self.library.itemDoubleClicked.connect(lambda item, _c: self.start_place(item.text(0)))
@@ -231,7 +231,7 @@ class MainWindow(QMainWindow):
     def _cancel_place(self) -> None:
         self.placing = None
         self.pending_terminals = []
-        self.scene.set_marker(None)
+        self.scene.marker.set_items([], [])
         self.statusBar().clearMessage()
 
     def _phases(self) -> int | None:
@@ -245,10 +245,10 @@ class MainWindow(QMainWindow):
             return
         m = self.project.model
         if self.canvas.mode == "attach":
-            if kind != "branch":
-                self.statusBar().showMessage(self.tr("Click an element (a branch)"), 4000)
+            if kind != "element":
+                self.statusBar().showMessage(self.tr("Click an element (its symbol or its line)"), 4000)
                 return
-            element = m.elem_names[int(m.branch_elem[index])]
+            element = m.elem_names[index]
             cls, name = self.placing, self.place_name.text().strip() or None
 
             def build(ops):
@@ -261,11 +261,11 @@ class MainWindow(QMainWindow):
         bus = m.bus_names[index] if kind == "bus" else None
         pos = (self.scene.px[index], self.scene.py[index]) if kind == "bus" else (x, y)
         self.pending_terminals.append((bus, pos))
-        self.scene.set_marker(pos)
+        self.scene.marker.set_items([index] if kind == "bus" else [], [])
         if len(self.pending_terminals) < terminal_count(self.ctl.schema, self.placing):
             return
         terminals, self.pending_terminals = self.pending_terminals, []
-        self.scene.set_marker(None)
+        self.scene.marker.set_items([], [])
         cls, name, phases = self.placing, self.place_name.text().strip() or None, self._phases()
         nodes = self.place_nodes.text().strip().strip(".")
         bus_names = [b.strip() for b in self.place_bus.text().split(",") if b.strip()]
@@ -290,28 +290,26 @@ class MainWindow(QMainWindow):
         self._select_object(cls, name)
         self.explorer.reveal(cls, name)
 
-    def _on_buses_moved(self, upd: dict) -> None:
+    def _on_items_moved(self, buses: dict, elems: dict) -> None:
         if self.project is None:
             return
-        names = self.project.model.bus_names
-        layout = {names[j].lower(): self._scene_to_display(x, y) for j, (x, y) in upd.items()}
-        self.ctl.apply([], self.tr("Move %d bus(es)") % len(layout), layout=layout)
+        self.ctl.apply([], self.tr("Move %d item(s)") % (len(buses) + len(elems)), layout=self.scene.drop(buses, elems))
 
-    def _on_rubber(self, buses: list, branches: list) -> None:
-        self.scene.select_many(buses, branches)
-        self.statusBar().showMessage(self.tr("%d bus(es), %d branch(es) selected") % (len(buses), len(branches)),
-                                     4000)
+    def _on_rubber(self, buses: list, elems: list) -> None:
+        self.statusBar().showMessage(self.tr("%d bus(es), %d element(s) selected") % (len(buses), len(elems)), 4000)
 
     def align(self, axis: str) -> None:
         from ..project.operations import Operations
 
-        if self.project is None or len(self.canvas.selected_buses) < 2:
-            self.statusBar().showMessage(self.tr("Select two or more buses (drag a rectangle)"), 4000)
+        elems = [e for e in self.canvas.selected_elems if self.scene.movable(e)]
+        if self.project is None or len(self.canvas.selected_buses) + len(elems) < 2:
+            self.statusBar().showMessage(self.tr("Select two or more buses or symbols (drag a rectangle)"), 4000)
             return
-        names = self.project.model.bus_names
-        pos = {names[j].lower(): self._scene_to_display(self.scene.px[j], self.scene.py[j])
-               for j in self.canvas.selected_buses}
-        self.ctl.apply([], self.tr("Align"), layout=Operations.align(pos, axis))
+        keys = {("bus", j): (self.scene.px[j], self.scene.py[j]) for j in self.canvas.selected_buses}
+        keys.update({("element", e): self.scene.symbol_pos(e) for e in elems})
+        new = Operations.align(keys, axis)
+        self._on_items_moved({k: v for (what, k), v in new.items() if what == "bus"},
+                             {k: v for (what, k), v in new.items() if what == "element"})
 
     def delete_selected(self) -> None:
         if self.props.current is None:
@@ -341,6 +339,8 @@ class MainWindow(QMainWindow):
         off = 0.04 * view.width()
         sources = [j for j in (m.elem_buses[elem] if elem is not None else []) if j >= 0]
 
+        symbol = self.scene.symbol_pos(elem) if elem is not None and self.scene.movable(elem) else None
+
         def build(ops):
             bus_map, layout, taken = {}, {}, set()
             for j in sources:
@@ -349,6 +349,8 @@ class MainWindow(QMainWindow):
                 bus_map[m.bus_names[j].lower()] = nb
                 layout[nb] = self._scene_to_display(self.scene.px[j] + off, self.scene.py[j] + off)
             c, created = ops.copy(cls, name, bus_map)
+            if symbol is not None:
+                layout[f"{cls}.{created}"] = self._scene_to_display(symbol[0] + off, symbol[1] + off)
             return [c], layout, (cls, created)
 
         def repair(ops, info):
@@ -428,7 +430,8 @@ class MainWindow(QMainWindow):
     def _on_project(self, p: LoadedProject) -> None:
         self.project = p
         self.vmin = self.vmax = self.loading_branch = None
-        self.scene.load(p.model, p.layout)
+        self.canvas.set_selection()
+        self.scene.load(p.model, p.layout, unit=p.unit)
         self.canvas.fit()
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
@@ -447,7 +450,9 @@ class MainWindow(QMainWindow):
         if not same_circuit:
             self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
         view = self.canvas.view_state()
-        self.scene.load(p.model, p.layout, keep_view=True)
+        if p.model is not self.scene.model:
+            self.canvas.set_selection()                       # indices of the previous model
+        self.scene.load(p.model, p.layout, keep_view=True, unit=p.unit)
         self.canvas.restore_view(view)
         if not same_circuit:
             self.explorer.set_objects(p.objects)
@@ -456,13 +461,13 @@ class MainWindow(QMainWindow):
         if not same_circuit and self.color_mode.currentIndex() != COLOR_LEVELS:
             self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
-        if self.props.current is not None:
+        if self.props.current is not None and not same_circuit:
             cls, name = self.props.current
             if name.lower() in (n.lower() for n in p.objects.get(cls, [])):
                 self._select_object(cls, name)
             else:
                 self.props.clear_object()
-                self.scene.select_element(None)
+                self.canvas.set_selection()
 
     def _on_dirty(self, dirty: bool) -> None:
         self.dirty = dirty
@@ -530,13 +535,12 @@ class MainWindow(QMainWindow):
         p = self.project
         if p is None:
             return
-        if kind == "branch":
-            elem = int(p.model.branch_elem[index])
-            cls, name = p.model.elem_names[elem].split(".", 1)
+        if kind == "element":
+            cls, name = p.model.elem_names[index].split(".", 1)
             self._select_object(cls, name)
             self.explorer.reveal(cls, name)
         elif kind == "bus":
-            self.scene.select_bus(index)
+            self.canvas.set_selection([index])
             self.props.clear_object()
             bus = p.model.bus_names[index]
             here = [p.model.elem_names[e] for e in p.model.elements_at_bus(index)]
@@ -546,14 +550,14 @@ class MainWindow(QMainWindow):
                 info += f", V {self.vmin[index]:.4f}-{self.vmax[index]:.4f} pu"
             self.props.where.setText(info + "\n" + ", ".join(here[:30]))
         else:
-            self.scene.select_element(None)
+            self.canvas.set_selection()
 
     def _select_object(self, cls: str, name: str) -> None:
         p = self.project
         if p is None:
             return
         elem = p.model.elem_index.get(f"{cls}.{name}".lower())
-        self.scene.select_element(elem)
+        self.canvas.set_selection([], [] if elem is None else [elem])
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
         rev = p.revision
 
@@ -573,10 +577,10 @@ class MainWindow(QMainWindow):
             if self.vmin is not None and not np.isnan(self.vmin[index]):
                 text += f"\nV min {self.vmin[index]:.4f} pu / max {self.vmax[index]:.4f} pu"
         else:
-            elem = int(p.model.branch_elem[index])
-            text = p.model.elem_names[elem]
-            if self.loading_branch is not None and not np.isnan(self.loading_branch[index]):
-                text += f"\nLoading {self.loading_branch[index]:.1f} % of NormAmps"
+            text = p.model.elem_names[index]
+            k = np.flatnonzero(p.model.branch_elem == index)
+            if len(k) and self.loading_branch is not None and not np.isnan(self.loading_branch[k[0]]):
+                text += f"\nLoading {self.loading_branch[k[0]]:.1f} % of NormAmps"
         QToolTip.showText(pos, text, self.canvas)
 
     # --------------------------------------------------------------- close

@@ -156,14 +156,14 @@ def test_move_copy_split_delete(qtbot, window, case_copy, monkeypatch):
     # move a bus (sidecar only) and undo it
     j = win.project.model.bus_index["671"]
     x0, y0 = win.scene.px[j], win.scene.py[j]
-    _wait_change(qtbot, win, lambda: win._on_buses_moved({j: (x0 + 50, y0 + 20)}))
+    _wait_change(qtbot, win, lambda: win._on_items_moved({j: (x0 + 50, y0 + 20)}, {}))
     assert win.project.layout["671"] == pytest.approx((x0 + 50, -(y0 + 20)))
     assert win.ctl.session_exec.submit(lambda: next(iter(win.project.session.buffers.values()))).result() == original
     _wait_change(qtbot, win, win.ctl.undo)
     assert "671" not in win.project.layout
 
     # align two buses horizontally
-    win.canvas.selected_buses = [win.project.model.bus_index["671"], win.project.model.bus_index["692"]]
+    win.canvas.set_selection([win.project.model.bus_index["671"], win.project.model.bus_index["692"]])
     _wait_change(qtbot, win, lambda: win.align("h"))
     lay = win.project.layout
     assert lay["671"][1] == pytest.approx(lay["692"][1])

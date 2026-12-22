@@ -31,10 +31,11 @@ from ..engine import EngineProcess, Profile
 from ..engine.commands import CommandCatalog
 from ..engine.ddll import CommandResult
 from ..engine.pool import EnginePool
-from ..layout.coords import pinned_positions, same_topology
+from ..layout.coords import displayed, pinned_positions, same_topology
+from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
 from ..project.document import Document
-from ..project.planner import ConsoleStmt, PlanError
+from ..project.planner import ConsoleStmt, Delete, PlanError
 from ..project.provenance import ProvenanceIndex
 from ..project.session import ProjectSession, TxResult
 from ..schema import curated
@@ -58,6 +59,7 @@ class LoadedProject:
     revision: int = 0
     layout: dict = None
     model_revision: int = 0            # unchanged by layout-only edits: results stay valid
+    unit: float = 1.0                  # length scale of symbols and computed element positions
 
     @property
     def engine(self) -> EngineProcess:
@@ -205,16 +207,20 @@ class ProjectController(QObject):
     def _snapshot(self, s: ProjectSession) -> LoadedProject:
         """Runs on the session thread: everything the UI needs after a change."""
         return LoadedProject(s.master, s.doc, self._model(s), s.objects, s, s.revision, dict(s.layout),
-                             s.model_revision)
+                             s.model_revision, s.sidecar.unit)
 
-    def _transact(self, s: ProjectSession, *args, **kw) -> TxResult:
+    def _transact(self, s: ProjectSession, intents, label: str, **kw) -> TxResult:
         """``session.apply`` that also keeps the drawing still: when the topology
         changed, the computed positions on the screen become stored ones, in the
         same undo entry.  Runs on the session thread."""
         before, builds, layout_before = self._model(s), s.builds, dict(s.layout)
-        r = s.apply(*args, **kw)
+        r = s.apply(intents, label, **kw)
         if r.ok and s.builds != builds and not same_topology(before, self._model(s)):
-            pins = pinned_positions(before, self._model(s), s.layout, layout_before)
+            after = self._model(s)
+            pins: dict = pinned_positions(before, after, s.layout, layout_before, s.sidecar.unit)
+            if any(isinstance(i, Delete) for i in (intents if isinstance(intents, (list, tuple)) else [intents])):
+                pins.update({k: None for k in s.layout                 # deleted elements lose their position
+                             if k in before.elem_index and k not in after.elem_index})
             if pins:
                 s.apply([], r.label, layout=pins, merge=True)
         return r
@@ -229,6 +235,10 @@ class ProjectController(QObject):
             s.open()
             if old is not None:
                 old.close()
+            m = self._model(s)
+            if s.sidecar.unit is None:
+                x, y, _ = displayed(m, s.layout)
+                s.set_unit(typical_unit(m, x, y))
             return self._snapshot(s)
 
         def ok(p: LoadedProject) -> None:
@@ -339,8 +349,6 @@ class ProjectController(QObject):
             return sorted(s.planner().dependency_closure(cls, name))
 
         def ok(objs: list[str]) -> None:
-            from ..project.planner import Delete
-
             others = [o for o in objs if o != f"{cls}.{name}".lower()]
             if others and not confirm_cascade(others):
                 return

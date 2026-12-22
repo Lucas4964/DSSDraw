@@ -15,7 +15,12 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | Pan | Drag with the right or middle button, hold Space and drag, or use the **Pan** button or the arrow keys |
 | Zoom | Mouse wheel, at the cursor |
 | See everything | **F** or the **Fit** button |
+| Select | Click a symbol, a bus or a line; the pointer highlights what a click takes. Click again at the same point for the next thing under it |
+| Move | Drag a symbol or a bus: the wires follow. Shift + drag a bus carries its loads and sources along |
+| Move a group | Drag a rectangle from an empty place, then drag any of the selected symbols |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
+
+Moving things never changes the `.dss` files: positions are stored in `<master>.dssdraw.json`.
 
 ## Status
 | Milestone | Status |
@@ -94,6 +99,9 @@ The app opens the master, draws the circuit, and inspects every engine property 
 - **After M9: diagram that is easier to use**
   - **Navigation:** there is free area around the circuit, so panning works even when everything fits on the screen. Zoom always keeps the point under the cursor.
   - **Nothing jumps while drawing:** when an edit changes the topology, the computed positions on the screen are stored in the same undo entry, and the view does not move.
+  - **Elements are objects of their own:** every element that is not a line has a symbol with its own position, wired to its buses, and can be selected, moved, aligned and stored on its own. Lines stay straight between buses.
+  - **Symbols in IEC 60617 style** (`viz/symbols.py`): transformers with 2 and 3 windings, autotransformer, regulator, switch (in its actual state), fuse, breaker/recloser, sources, machines, PV, storage, wind, converter, load, capacitor, reactor, fault, meters and controls. Any other class gets a box with its name. They follow common usage and were not checked against the paid standard.
+  - **Speed:** the renderer hands numpy memory to Qt without conversion. On the 100k-element feeder a frame takes 24 ms and a drag step 31 ms at full view, and less when zoomed in; on IEEE 8500, 2.8 ms and 4.1 ms.
   - **Results stay after a move:** layout-only edits no longer discard the results, the colours or the study engine.
 
 ## Known gaps and next steps

@@ -1,10 +1,12 @@
 """The central canvas: navigation, selection and editing gestures.
 
 Modes
-  select : click selects; drag a bus (or the selected buses) to move them;
-           drag on empty space draws a selection rectangle.
+  select : click selects (again at the same point: the next thing under it);
+           drag a symbol or a bus, or the whole selection, to move it - wires and
+           lines follow, Shift carries a bus's loads and sources along; drag on
+           empty space or on a line draws a selection rectangle.
   place  : click a bus or empty space (placing elements; see MainWindow).
-  attach : click a branch (controls/meters attach to an element).
+  attach : click an element (controls/meters attach to an element).
   pan    : drag with the left button to pan (the "Pan" tool).
 Navigation in every mode: the wheel zooms at the cursor; dragging with the
 right or the middle button, or with Space held, pans; so do the arrow keys.
@@ -30,11 +32,11 @@ _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0
 
 
 class CanvasView(QGraphicsView):
-    picked = pyqtSignal(str, int)                   # ("branch"|"bus"|"", index)
+    picked = pyqtSignal(str, int)                   # ("element"|"bus"|"", index)
     hovered = pyqtSignal(str, int, QPoint)
     place_clicked = pyqtSignal(float, float, str, int)   # scene x, y (snapped), hit kind, hit index
-    buses_moved = pyqtSignal(object)                # {bus index: (scene x, scene y)}
-    rubber_selected = pyqtSignal(object, object)    # bus indices, branch indices
+    items_moved = pyqtSignal(object, object)        # {bus: (x, y)}, {element: (x, y)} in scene coordinates
+    rubber_selected = pyqtSignal(object, object)    # bus indices, element indices
     mode_changed = pyqtSignal(str)
     mode_cancelled = pyqtSignal()
 
@@ -53,6 +55,8 @@ class CanvasView(QGraphicsView):
         self.grid = False
         self.snap = False
         self.selected_buses: list[int] = []
+        self.selected_elems: list[int] = []
+        self._cycle: tuple | None = None            # last click: position, what was under it, which was taken
         self._press: QPoint | None = None
         self._pan_from: QPoint | None = None
         self._space = False                         # Space held: the left button pans
@@ -68,6 +72,15 @@ class CanvasView(QGraphicsView):
         r = self.circuit_scene.net.boundingRect()
         if r.isValid():
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
+            self._zoomed()
+
+    def _zoomed(self) -> None:
+        self._cycle = None
+        self.circuit_scene.set_pixel(self.pixel())
+
+    def pixel(self) -> float:
+        """Scene units per pixel."""
+        return 1.0 / max(self.transform().m11(), 1e-12)
 
     def set_mode(self, mode: str) -> None:
         changed, self.mode = mode != self.mode, mode
@@ -109,6 +122,7 @@ class CanvasView(QGraphicsView):
         self.scale(new / old, new / old)
         d = self.mapFromScene(p) - pos
         self.pan_by(-d.x(), -d.y())
+        self._zoomed()
 
     def view_state(self) -> tuple:
         return self.transform(), self.horizontalScrollBar().value(), self.verticalScrollBar().value()
@@ -117,6 +131,7 @@ class CanvasView(QGraphicsView):
         self.setTransform(state[0])
         self.horizontalScrollBar().setValue(state[1])
         self.verticalScrollBar().setValue(state[2])
+        self._zoomed()
 
     def grid_step(self) -> float:
         return self.circuit_scene.grid_step
@@ -129,8 +144,49 @@ class CanvasView(QGraphicsView):
 
     def _pick_at(self, pos: QPoint):
         p = self.mapToScene(pos)
-        tol = 6.0 / max(self.transform().m11(), 1e-12)
-        return self.circuit_scene.net.pick(p.x(), p.y(), tol)
+        return self.circuit_scene.net.pick(p.x(), p.y(), self.pixel())
+
+    def _is_selected(self, hit) -> bool:
+        return hit is not None and hit[1] in (self.selected_buses if hit[0] == "bus" else self.selected_elems)
+
+    def _pick_next(self, pos: QPoint):
+        """The hit of a click: clicking again at the same point takes the next thing there."""
+        p = self.mapToScene(pos)
+        hits = self.circuit_scene.net.hits(p.x(), p.y(), self.pixel())
+        if not hits:
+            self._cycle = None
+            return None
+        k = 0
+        if self._cycle is not None and (pos - self._cycle[0]).manhattanLength() < CLICK_PX and self._cycle[1] == hits:
+            k = (self._cycle[2] + 1) % len(hits)
+        self._cycle = (pos, hits, k)
+        return hits[k]
+
+    def set_selection(self, buses=(), elems=()) -> None:
+        self.selected_buses, self.selected_elems = list(buses), list(elems)
+        self.circuit_scene.select(self.selected_buses, self.selected_elems)
+
+    def _start_drag(self, pos: QPoint, hit, carry: bool) -> None:
+        """Prepare to move ``hit`` (or the selection it belongs to)."""
+        sc = self.circuit_scene
+        if self._is_selected(hit):
+            buses, elems = self.selected_buses, self.selected_elems
+        else:
+            buses, elems = ([hit[1]], []) if hit[0] == "bus" else ([], [hit[1]])
+        elems = [e for e in elems if sc.movable(e)]
+        if carry:
+            elems = list(dict.fromkeys(elems + [e for j in buses for e in sc.hanging(j)]))
+        self._drag = {"start": self.mapToScene(pos), "hit": hit, "moved": False,
+                      "buses": {j: (float(sc.px[j]), float(sc.py[j])) for j in buses},
+                      "elems": {e: sc.symbol_pos(e) for e in elems}}
+
+    def _grabs(self, hit) -> bool:
+        """Whether pressing on ``hit`` drags it (a line has no position of its own)."""
+        if hit is None:
+            return False
+        if hit[0] == "bus" or self.circuit_scene.movable(hit[1]):
+            return True
+        return self._is_selected(hit) and bool(self.selected_buses)
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         super().drawBackground(painter, rect)
@@ -171,7 +227,6 @@ class CanvasView(QGraphicsView):
             return
         if key == Qt.Key.Key_Escape:
             self.set_mode(SELECT)
-            self.circuit_scene.set_marker(None)
             self.mode_cancelled.emit()
             return
         super().keyPressEvent(event)
@@ -204,12 +259,11 @@ class CanvasView(QGraphicsView):
         self._press = pos
         if self.mode == SELECT:
             hit = self._pick_at(pos)
-            if hit and hit[0] == "bus":
-                buses = self.selected_buses if hit[1] in self.selected_buses else [hit[1]]
-                sc = self.circuit_scene
-                self._drag = {"start": self.mapToScene(pos), "buses": buses,
-                              "orig": {j: (sc.px[j], sc.py[j]) for j in buses}, "moved": False}
-            elif not hit:
+            if self._cycle is not None and (pos - self._cycle[0]).manhattanLength() < CLICK_PX:
+                hit = self._cycle[1][self._cycle[2]]     # what the last click here selected
+            if self._grabs(hit):
+                self._start_drag(pos, hit, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            else:
                 self._band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
                 self._band.setGeometry(QRect(pos, QSize()))
                 self._band.show()
@@ -226,18 +280,25 @@ class CanvasView(QGraphicsView):
             return
         if self._drag is not None and (pos - self._press).manhattanLength() >= CLICK_PX:
             p = self.mapToScene(pos)
-            dx, dy = p.x() - self._drag["start"].x(), p.y() - self._drag["start"].y()
-            upd = {}
-            for j, (x, y) in self._drag["orig"].items():
-                upd[j] = self.snapped(x + dx, y + dy)
-            self.circuit_scene.move_buses(upd)
-            self._drag["moved"], self._drag["last"] = True, upd
+            d = self._drag
+            dx, dy = p.x() - d["start"].x(), p.y() - d["start"].y()
+            if not d["moved"]:
+                d["moved"] = True
+                self.circuit_scene.hover.set_items([], [])
+                if not self._is_selected(d["hit"]):
+                    kind, i = d["hit"]
+                    self.set_selection([i] if kind == "bus" else [], [i] if kind == "element" else [])
+            d["last"] = tuple({k: self.snapped(x + dx, y + dy) for k, (x, y) in d[what].items()}
+                              for what in ("buses", "elems"))
+            self.circuit_scene.preview_move(*d["last"])
             return
         if self._band is not None:
             self._band.setGeometry(QRect(self._press, pos).normalized())
             return
         if not event.buttons():
             hit = self._pick_at(pos)
+            self.circuit_scene.hover.set_items(*(([], []) if hit is None else ([hit[1]], []) if hit[0] == "bus"
+                                                 else ([], [hit[1]])))
             if hit:
                 self.hovered.emit(hit[0], hit[1], event.globalPosition().toPoint())
             else:
@@ -257,31 +318,26 @@ class CanvasView(QGraphicsView):
         if self._drag is not None:
             drag, self._drag = self._drag, None
             if drag["moved"]:
-                self.buses_moved.emit(drag["last"])
-                self._press = None
+                self._press = self._cycle = None
+                if len(self.selected_buses) + len(self.selected_elems) == 1:
+                    self.picked.emit(*drag["hit"])           # show what was moved in the panels
+                self.items_moved.emit(*drag["last"])
                 return
         if self._band is not None:
             band, self._band = self._band, None
             band.hide()
             if not click:
                 a, b = self.mapToScene(self._press), self.mapToScene(pos)
-                sc = self.circuit_scene
-                buses = sc.buses_in(a.x(), a.y(), b.x(), b.y())
-                inside = set(buses)
-                m = sc.model
-                branches = [k for k in range(len(m.branch_elem))
-                            if m.branch_b1[k] in inside and m.branch_b2[k] in inside] if m else []
-                self.selected_buses = buses
-                self.rubber_selected.emit(buses, branches)
-                self._press = None
+                self.set_selection(*self.circuit_scene.items_in(a.x(), a.y(), b.x(), b.y()))
+                self._press = self._cycle = None
+                self.rubber_selected.emit(self.selected_buses, self.selected_elems)
                 return
         if click:
-            hit = self._pick_at(pos)
+            hit = self._pick_next(pos) if self.mode == SELECT else self._pick_at(pos)
             if self.mode in (PLACE, ATTACH):
                 p = self.mapToScene(pos)
                 x, y = self.snapped(p.x(), p.y())
                 self.place_clicked.emit(x, y, *(hit if hit else ("", -1)))
             else:
-                self.selected_buses = [hit[1]] if hit and hit[0] == "bus" else []
                 self.picked.emit(*(hit if hit else ("", -1)))
         self._press = None

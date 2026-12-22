@@ -1,0 +1,259 @@
+"""Element symbols (IEC 60617 style), as plain geometry.
+
+Every symbol is drawn on a grid where its radius is 16 and the scene's y grows
+downwards.  Its axis is x: terminal 1 enters at the left, further terminals at
+the right, so a symbol is turned to face its buses.  ``upright`` parts (letters,
+sine waves) keep their orientation.  Each part belongs to a side (terminal),
+which gives it the colour of that side's voltage level.
+
+The set covers the common classes; any other class gets a box with its name, so
+that no class of the engine is missing from the diagram.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
+
+from ..model.circuit import ATTACHED, LINE, NO_ROLE, SHUNT, CircuitModel
+
+R = 16.0
+
+
+@dataclass
+class Symbol:
+    name: str
+    segs: list = field(default_factory=list)          # (x1, y1, x2, y2, side)
+    circles: list = field(default_factory=list)       # (x, y, r, side)
+    upright: list = field(default_factory=list)       # like segs, not turned
+    fills: list = field(default_factory=list)         # [(x, y), ...] filled polygons, side 0
+    texts: list = field(default_factory=list)         # (text, x, y, height), upright
+    ports: tuple = ((-R, 0.0), (R, 0.0))              # where the wires of the terminals end
+    reach: float = 1.0                                # half length along the axis, in radii
+    free: bool = False                                # turns to any angle beside a bus (else by quarters)
+
+    def __post_init__(self):
+        self.seg_array = np.array(self.segs, float).reshape(-1, 5)
+        self.up_array = np.array(self.upright, float).reshape(-1, 5)
+        self.circle_array = np.array(self.circles, float).reshape(-1, 4)
+        self.port_array = np.array([*self.ports, self.ports[-1]][:3], float)
+
+
+def _path(pts, side=0):
+    return [(*a, *b, side) for a, b in zip(pts, pts[1:])]
+
+
+def _rect(x, y, w, h, side=0):
+    return _path([(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)], side)
+
+
+def _wave(x, y, w, h, side=0, n=10):
+    """One period of a sine, centred at (x, y)."""
+    return _path([(x - w / 2 + w * k / n, y - h * math.sin(2 * math.pi * k / n)) for k in range(n + 1)], side)
+
+
+def _arc(x, y, r, a0, a1, side=0, n=6):
+    return _path([(x + r * math.cos(a0 + (a1 - a0) * k / n), y + r * math.sin(a0 + (a1 - a0) * k / n))
+                  for k in range(n + 1)], side)
+
+
+def _hang(segs, shift=0.0):
+    """A part drawn hanging from its bus (y down, away from the bus) -> axis x."""
+    return [(y1 - shift, -x1, y2 - shift, -x2, s) for x1, y1, x2, y2, s in segs]
+
+
+def _box(name, label, w=22.0, h=14.0, size=13.0):
+    return Symbol(name, upright=_rect(-w, -h, 2 * w, 2 * h), texts=[(label, 0, 0, size)],
+                  ports=((-w, 0), (w, 0)), reach=w / R)
+
+
+_GROUND = [(-12, 14, 12, 14, 0), (-8, 19, 8, 19, 0), (-4, 24, 4, 24, 0)]
+_VARY = [(-20, 24, 20, -24, 0), (12, -21, 20, -24, 0), (19, -15, 20, -24, 0)]     # adjustable: arrow across
+_BEZIER = [(28, 0), (27, -9), (23, -17), (16, -22), (8, -21), (0, -15)]
+_COIL_HANG = [s for k in range(3) for s in _arc(0, -18 + 6 + 12 * k, 6, -math.pi / 2, math.pi / 2)]
+_COIL_AXIS = [s for k in range(3) for s in _arc(-12 + 12 * k, 0, 6, math.pi, 2 * math.pi)]
+
+_ALL = [
+    Symbol("xfmr2", circles=[(-10, 0, 16, 0), (10, 0, 16, 1)], ports=((-26, 0), (26, 0)), reach=1.65),
+    Symbol("xfmr3", circles=[(-11, 0, 14, 0), (8, -11, 14, 1), (8, 11, 14, 2)],
+           ports=((-25, 0), (22, -11), (22, 11)), reach=1.6),
+    Symbol("xfmr3j", circles=[(-11, 0, 14, 0), (8, -11, 14, 1), (8, 11, 14, 1)],     # both secondaries on one bus
+           segs=[(22, -11, 29, 0, 1), (22, 11, 29, 0, 1)], ports=((-25, 0), (29, 0)), reach=1.8),
+    Symbol("auto", circles=[(0, 0, 15, 0)], segs=_path(_BEZIER, 1), ports=((-15, 0), (28, 0)), reach=1.6),
+    # a switch in its actual state: closed (the line itself is the blade), or blade lifted
+    Symbol("switch", circles=[(-16, 0, 3, 0)], segs=[(16, -9, 16, 9, 0)],
+           ports=((-13, 0), (16, 0))),
+    Symbol("switch_open", circles=[(-16, 0, 3, 0)], segs=[(-14, -2, 13, -18, 0), (16, -9, 16, 9, 0)],
+           ports=((-19, 0), (16, 0))),
+    Symbol("fuse", segs=_rect(-18, -8, 36, 16), ports=((-18, 0), (18, 0)), reach=1.1),
+    Symbol("breaker", segs=[(-6, -6, 6, 6, 0), (-6, 6, 6, -6, 0)], ports=((0, 0), (0, 0)), reach=0.7),
+    Symbol("vsource", circles=[(0, 0, 16, 0)], upright=_wave(0, 0, 20, 7)),
+    Symbol("isource", circles=[(0, 0, 16, 0)], segs=[(0, -16, 0, 16, 0)]),
+    Symbol("generator", circles=[(0, 0, 16, 0)], texts=[("G", 0, -3, 16)], upright=_wave(0, 9, 12, 2.5)),
+    Symbol("motor", circles=[(0, 0, 16, 0)], texts=[("M", 0, -3, 15)], upright=_wave(0, 9, 12, 2.5)),
+    Symbol("pv", segs=_hang(_rect(-19, -16, 38, 32) + _path([(-19, -16), (0, 2), (19, -16)])
+                            + [(-42, -20, -27, -8, 0), (-34, -8, -27, -8, 0), (-29, -15, -27, -8, 0),
+                               (-42, -6, -27, 6, 0), (-34, 6, -27, 6, 0), (-29, -1, -27, 6, 0)])),
+    Symbol("storage", segs=_hang([(-17, -12, 17, -12, 0), (-8, -4, 8, -4, 0), (-17, 4, 17, 4, 0), (-8, 12, 8, 12, 0)]),
+           ports=((-12, 0), (12, 0))),
+    Symbol("wind", circles=[(0, 0, 16, 0), (0, 0, 2, 0)],
+           upright=[(0, -2, 0, -13, 0), (1.7, 1, 11.3, 6.5, 0), (-1.7, 1, -11.3, 6.5, 0)]),
+    Symbol("converter", upright=_rect(-17, -17, 34, 34) + [(-17, 17, 17, -17, 0), (-13, -10, -4, -10, 0),
+                                                         (-13, -6, -4, -6, 0)] + _wave(8, 9, 12, 3),
+           ports=((-17, 0), (17, 0))),
+    Symbol("load", fills=[[(-2, 8.5), (-2, -8.5), (16, 0)]], ports=((-2, 0), (16, 0)), free=True),
+    Symbol("cap_shunt", segs=_hang([(-17, -4, 17, -4, 0), (-17, 4, 17, 4, 0), (0, 4, 0, 14, 0)] + _GROUND, 10),
+           ports=((-14, 0), (14, 0))),
+    Symbol("cap_series", segs=[(-4, -16, -4, 16, 0), (4, -16, 4, 16, 1)], ports=((-4, 0), (4, 0))),
+    Symbol("reactor_shunt", segs=_hang(_COIL_HANG + [(0, 18, 0, 22, 0)]
+                                       + [(a, b + 8, c, d + 8, s) for a, b, c, d, s in _GROUND], 4),
+           ports=((-22, 0), (28, 0)), reach=1.7),
+    Symbol("reactor_series", segs=_COIL_AXIS, ports=((-18, 0), (18, 0)), reach=1.15),
+    Symbol("fault", segs=_hang(_path([(0, -16), (-9, 3), (7, -1), (-3, 18)]) + [(-8, 11, -3, 18, 0), (4, 14, -3, 18, 0)]),
+           ports=((-16, 0), (18, 0)), free=True),
+    Symbol("energymeter", upright=_rect(-17, -17, 34, 34) + [(-17, -8, 17, -8, 0)], texts=[("Wh", 0, 5, 14)],
+           ports=((-17, 0), (17, 0))),
+    Symbol("monitor", upright=_rect(-17, -17, 34, 34) + _path([(-12, 7), (-6, -7), (0, 7), (6, -7), (12, 7)]),
+           ports=((-17, 0), (17, 0))),
+    Symbol("sensor", circles=[(0, 0, 16, 0)], texts=[("V,A", 0, 0, 12)]),
+]
+SYMBOLS: list[Symbol] = list(_ALL)
+INDEX: dict[str, int] = {s.name: i for i, s in enumerate(SYMBOLS)}
+
+_BY_CLASS = {
+    "vsource": "vsource", "gicsource": "vsource", "isource": "isource", "generator": "generator",
+    "indmach012": "motor", "pvsystem": "pv", "storage": "storage", "windgen": "wind", "vsconverter": "converter",
+    "load": "load", "fault": "fault", "fuse": "fuse", "relay": "breaker", "recloser": "breaker",
+    "energymeter": "energymeter", "monitor": "monitor", "sensor": "sensor",
+}
+
+
+def _named(name: str, make) -> int:
+    if name not in INDEX:
+        INDEX[name] = len(SYMBOLS)
+        SYMBOLS.append(make())
+    return INDEX[name]
+
+
+def _varying(base: str) -> int:
+    """The symbol with an arrow across it: a transformer whose tap a RegControl moves."""
+    b = SYMBOLS[INDEX[base]]
+    return _named(base + "+reg", lambda: Symbol(base + "+reg", b.segs + _VARY, b.circles, b.upright, b.fills, b.texts,
+                                                b.ports, b.reach))
+
+
+def kind_for_class(cls: str, role: int, terminals: int = 2, buses: int = 1) -> int:
+    """Symbol of an element of class ``cls`` (used for the toolbar icons too)."""
+    c = cls.lower()
+    if c in ("transformer", "autotrans", "gictransformer"):
+        if c == "autotrans":
+            return INDEX["auto"]
+        return INDEX["xfmr2" if terminals < 3 else "xfmr3" if buses > 2 else "xfmr3j"]
+    if c in ("capacitor", "reactor"):
+        return INDEX[("cap" if c == "capacitor" else "reactor") + ("_shunt" if role == SHUNT else "_series")]
+    if c in _BY_CLASS:
+        return INDEX[_BY_CLASS[c]]
+    if c.endswith("control") or c.endswith("controller") or role == ATTACHED:
+        label = cls
+        for tail in ("Controller", "Control"):
+            label = label.removesuffix(tail)
+        return _named("ctl:" + c, lambda: _box("ctl:" + c, label[:4]))
+    return _named("box:" + c, lambda: _box("box:" + c, cls[:9], 26, 13, min(13, 78 / max(len(cls[:9]), 6))))
+
+
+def symbol_kinds(m: CircuitModel) -> np.ndarray:
+    """Symbol index of every element (-1: drawn without a symbol)."""
+    out = np.full(len(m.elem_names), -1, np.int32)
+    cache: dict[tuple, int] = {}
+    for i, (cls, role, specs, nbus) in enumerate(zip(m.elem_class, m.elem_role.tolist(), m.elem_specs,
+                                                     m.elem_nbus.tolist())):
+        if role in (NO_ROLE, LINE):
+            continue
+        key = (cls, role, len(specs), nbus)
+        if key not in cache:
+            cache[key] = kind_for_class(cls, role, len(specs), nbus)
+        out[i] = cache[key]
+    for i in np.flatnonzero(m.elem_switch & (m.elem_role == LINE)).tolist():
+        out[i] = INDEX["switch_open" if m.elem_open[i] else "switch"]
+    for i, t in m.elem_target.items():
+        if out[i] < 0:                                      # a control on a disabled element, for instance
+            out[i] = kind_for_class(m.elem_class[i], ATTACHED)
+        if m.elem_class[i].lower() == "regcontrol" and out[t] >= 0:
+            base = SYMBOLS[out[t]].name
+            if base in ("xfmr2", "xfmr3", "xfmr3j", "auto"):
+                out[t] = _varying(base)
+    return out
+
+
+def circle_points(n: int) -> np.ndarray:
+    """Unit polygon with ``n`` sides as segments (n, 4)."""
+    a = np.arange(n + 1) * (2 * np.pi / n)
+    x, y = np.cos(a), np.sin(a)
+    return np.stack([x[:-1], y[:-1], x[1:], y[1:]], axis=1)
+
+
+def draw(painter: QPainter, kind: int, x: float, y: float, radius: float, angle: float = 0.0,
+         color: QColor = QColor("#2b2d42"), width: float = 1.4) -> None:
+    """Draw one symbol with plain painter calls (icons and previews)."""
+    s = SYMBOLS[kind]
+    k = radius / R
+    c, sn = math.cos(angle), math.sin(angle)
+    pen = QPen(color, width)
+    pen.setCosmetic(True)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    def at(u, v):
+        return QPointF(x + k * (c * u - sn * v), y + k * (sn * u + c * v))
+
+    painter.drawLines([QLineF(at(a, b), at(d, e)) for a, b, d, e, _s in s.segs]
+                      + [QLineF(x + k * a, y + k * b, x + k * d, y + k * e) for a, b, d, e, _s in s.upright])
+    for u, v, r, _s in s.circles:
+        painter.drawEllipse(at(u, v), k * r, k * r)
+    painter.setBrush(color)
+    for poly in s.fills:
+        painter.drawPolygon(QPolygonF([at(u, v) for u, v in poly]))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    draw_texts(painter, [(s, x, y, radius)], color)
+
+
+def draw_texts(painter: QPainter, items, color: QColor | None = None) -> None:
+    """Letters of the symbols: ``items`` = (symbol, x, y, radius[, colour]) in scene coordinates."""
+    t = painter.worldTransform()
+    scale = math.hypot(t.m11(), t.m12())
+    painter.save()
+    painter.resetTransform()
+    font = QFont(painter.font())
+    font.setBold(True)
+    size = -1
+    for it in items:
+        s, x, y, radius = it[:4]
+        k = radius * scale / R
+        p = t.map(QPointF(x, y))
+        painter.setPen(it[4] if len(it) > 4 else color)
+        for text, u, v, h in s.texts:
+            px = max(int(round(h * k)), 1)
+            if px != size:
+                size = px
+                font.setPixelSize(px)
+                painter.setFont(font)
+            w = 60 * k
+            painter.drawText(QRectF(p.x() + u * k - w, p.y() + v * k - h * k, 2 * w, 2 * h * k),
+                             Qt.AlignmentFlag.AlignCenter, text)
+    painter.restore()
+
+
+def icon(kind: int, size: int = 24, color: str = "#2b2d42") -> QIcon:
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    s = SYMBOLS[kind]
+    draw(p, kind, size / 2, size / 2, 0.46 * size / max(s.reach, 1.0), 0.0, QColor(color), 1.3)
+    p.end()
+    return QIcon(pm)

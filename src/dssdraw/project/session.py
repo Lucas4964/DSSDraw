@@ -201,6 +201,13 @@ class ProjectSession:
     def layout(self) -> dict[str, tuple[float, float]]:
         return self.sidecar.positions
 
+    def set_unit(self, unit: float) -> None:
+        """Fix the length scale of the drawing; on its own it is nothing to save."""
+        dirty = self.layout_dirty
+        self.sidecar.unit = unit
+        if not dirty:
+            self._sidecar_saved = self.sidecar.to_json()
+
     def _set_layout(self, values: dict) -> None:
         for bus, pos in values.items():
             if pos is None:

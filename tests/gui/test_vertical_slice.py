@@ -31,7 +31,8 @@ def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
     p = _open(qtbot, win, case_copy("ieee13"))
     m = p.model
     assert m.n_buses >= 15 and len(m.branch_elem) >= 12
-    assert len(win.scene.net.x1) == len(m.branch_elem)
+    drawn = set(win.scene.net.seg_elem.tolist())                 # every branch element has its line or wires
+    assert drawn == set(m.branch_elem.tolist()) and np.isfinite(win.scene.net.x2).all()
     assert win.library.topLevelItemCount() == 3
     assert "Line" in p.objects and "650632" in p.objects["Line"]
 
@@ -61,10 +62,10 @@ def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
                     timeout=T)
 
     # picking on the canvas selects the element under the cursor
-    k = 0
-    x = (win.scene.net.x1[k] + win.scene.net.x2[k]) / 2
-    y = (win.scene.net.y1[k] + win.scene.net.y2[k]) / 2
-    assert win.scene.net.pick(x, y, 1e-6) == ("branch", k)
+    net, e = win.scene.net, m.elem_index["line.650632"]
+    k = int(np.flatnonzero(net.seg_elem == e)[0])
+    x, y = (net.x1[k] + net.x2[k]) / 2, (net.y1[k] + net.y2[k]) / 2
+    assert net.pick(x, y, 1e-6) == ("element", e)
 
     # native console on the Study engine
     got = []

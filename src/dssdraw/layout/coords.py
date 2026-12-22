@@ -21,9 +21,9 @@ from collections import deque
 
 import numpy as np
 
-from ..model.circuit import CircuitModel
+from ..model.circuit import ATTACHED, CircuitModel
 
-COORD, DERIVED, AUTO = 0, 1, 2
+COORD, DERIVED, AUTO, STORED = 0, 1, 2, 3     # STORED: from the project sidecar
 
 
 def _adjacency(m: CircuitModel) -> list[list[int]]:
@@ -115,39 +115,57 @@ def same_topology(a: CircuitModel, b: CircuitModel) -> bool:
     return a is b or (a.bus_names == b.bus_names and a.elem_buses == b.elem_buses)
 
 
-def pinned_positions(before: CircuitModel, after: CircuitModel,
-                     layout: dict[str, tuple[float, float]],
-                     layout_before: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+def displayed(m: CircuitModel, layout: dict[str, tuple[float, float]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Bus positions as drawn: the stored ones over the computed ones."""
+    x, y, kind = display_positions(m)
+    for key, (px, py) in layout.items():
+        j = m.bus_index.get(key)
+        if j is not None:
+            x[j], y[j], kind[j] = px, py, STORED
+    return x, y, kind
+
+
+def pinned_positions(before: CircuitModel, after: CircuitModel, layout: dict[str, tuple[float, float]],
+                     layout_before: dict[str, tuple[float, float]], unit: float) -> dict[str, tuple[float, float]]:
     """Positions to add to ``layout`` so that a topology change moves nothing.
 
-    Buses that exist in both revisions keep the position they were displayed at
-    (``layout_before`` over the computed one); new buses are placed next to their
-    neighbours.  Buses with engine coordinates are left to the engine."""
-    free = [j for j, b in enumerate(after.bus_names) if b.lower() not in layout and not after.bus_defined[j]]
-    if not free:
-        return {}
-    bx, by, _ = display_positions(before)
-    n = after.n_buses
-    x, y, known = np.zeros(n), np.zeros(n), np.zeros(n, dtype=bool)
+    A bus or element that exists in both revisions and would move keeps the
+    position it was displayed at; new buses are placed next to their neighbours.
+    Buses with engine coordinates are left to the engine, and elements that were
+    reconnected are left to the automatic placement."""
+    from .elements import place
+
+    bx, by, _ = displayed(before, layout_before)
+    ax, ay, kind = displayed(after, layout)
+    eps = 1e-9 * max(unit, 1e-9)
+    pins: dict[str, tuple[float, float]] = {}
+    known = np.ones(after.n_buses, dtype=bool)
     for j, b in enumerate(after.bus_names):
-        key = b.lower()
-        old = before.bus_index.get(key)
-        if key in layout:
-            x[j], y[j] = layout[key]
-        elif after.bus_defined[j]:
-            x[j], y[j] = after.bus_x[j], after.bus_y[j]
-        elif key in layout_before:
-            x[j], y[j] = layout_before[key]
-        elif old is not None:
-            x[j], y[j] = bx[old], by[old]
-        else:
+        if kind[j] in (STORED, COORD):
             continue
-        known[j] = True
-    if not known.all():
-        step = _typical_step(after, x, y, known)
-        _fan_out(_adjacency(after), x, y, known, step)
-        _islands(x, y, known, step)
-    return {after.bus_names[j].lower(): (float(x[j]), float(y[j])) for j in free}
+        old = before.bus_index.get(b.lower())
+        if old is None:
+            known[j] = False
+        elif abs(ax[j] - bx[old]) > eps or abs(ay[j] - by[old]) > eps:
+            ax[j], ay[j] = bx[old], by[old]
+            pins[b.lower()] = (float(ax[j]), float(ay[j]))
+    new = np.flatnonzero(~known)
+    if len(new):
+        step = _typical_step(after, ax, ay, known)
+        _fan_out(_adjacency(after), ax, ay, known, step)
+        _islands(ax, ay, known, step)
+        for j in new.tolist():
+            pins[after.bus_names[j].lower()] = (float(ax[j]), float(ay[j]))
+
+    p, q = place(before, bx, by, unit, layout_before), place(after, ax, ay, unit, layout)
+    for i in np.flatnonzero(~np.isnan(q.x) & ~q.stored & ~q.fixed & (after.elem_role != ATTACHED)).tolist():
+        key = after.elem_names[i].lower()
+        old = before.elem_index.get(key)
+        if old is None or np.isnan(p.x[old]) or abs(p.x[old] - q.x[i]) <= eps and abs(p.y[old] - q.y[i]) <= eps:
+            continue
+        if [before.bus_names[j] for j in before.elem_ends[old]] == [after.bus_names[j] for j in after.elem_ends[i]]:
+            pins[key] = (float(p.x[old]), float(p.y[old]))
+    return pins
 
 
 def display_positions(m: CircuitModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

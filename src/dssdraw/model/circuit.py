@@ -4,6 +4,10 @@ Built from one ``topology`` RPC.  Purely a *view* of engine data: bus names,
 coordinates, kV bases, element terminals.  A "branch" is an element whose
 terminals sit on two different buses; a "shunt" is one whose terminals sit on
 a single bus (classification by actual connections, not by class name).
+
+For the diagram every element also has a *role*: lines are drawn from bus to
+bus; everything else has a symbol of its own, wired to its buses (``SERIES``,
+``SHUNT``) or placed at the element it acts on (``ATTACHED``: controls, meters).
 """
 
 from __future__ import annotations
@@ -11,6 +15,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+
+
+NO_ROLE, LINE, SERIES, SHUNT, ATTACHED = 0, 1, 2, 3, 4
 
 
 def bus_of(spec: str) -> str:
@@ -42,6 +49,11 @@ class CircuitModel:
     shunt_elem: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
     shunt_bus: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))
     virtual_buses: list[str] = field(default_factory=list)  # referenced only by disabled elements
+    elem_role: np.ndarray = field(default_factory=lambda: np.empty(0, np.int8))
+    elem_ends: np.ndarray = field(default_factory=lambda: np.empty((0, 3), np.int64))  # distinct buses, last repeated
+    elem_nbus: np.ndarray = field(default_factory=lambda: np.empty(0, np.int64))       # number of distinct buses
+    elem_switch: np.ndarray = field(default_factory=lambda: np.empty(0, bool))         # Line with switch=yes
+    elem_target: dict[int, int] = field(default_factory=dict)                          # control/meter -> element
 
     @classmethod
     def from_topology(cls, t: dict) -> "CircuitModel":
@@ -55,6 +67,13 @@ class CircuitModel:
             [tuple(e[4]) for e in elems],
         )
         m._index()
+        m.elem_switch = np.zeros(len(elems), bool)
+        m.elem_switch[t.get("switches", [])] = True
+        for i, name in t.get("targets", []):
+            j = m.elem_index.get(name.lower())
+            if j is not None and j != i:
+                m.elem_target[i] = j
+                m.elem_role[i] = ATTACHED
         return m
 
     def _index(self) -> None:
@@ -64,6 +83,7 @@ class CircuitModel:
         virtual: dict[str, int] = {}
         be, b1, b2, se, sb = [], [], [], [], []
         self.elem_buses = []
+        role, ends, nbus = [], [], []
         for i, specs in enumerate(self.elem_specs):
             idx = []
             for s in specs:
@@ -74,14 +94,26 @@ class CircuitModel:
                 idx.append(j)
             self.elem_buses.append(tuple(idx))
             distinct = [j for j in dict.fromkeys(idx) if j >= 0]
+            nbus.append(len(distinct))
             if len(distinct) >= 2:
+                role.append(LINE if self.elem_class[i].lower() == "line" else SERIES)
+                ends.append((distinct[0], distinct[1], distinct[2] if len(distinct) > 2 else distinct[1]))
                 for j in distinct[1:]:       # N-terminal elements: one edge per extra terminal bus
                     be.append(i), b1.append(distinct[0]), b2.append(j)
             elif len(distinct) == 1:
+                role.append(SHUNT)
+                ends.append((distinct[0],) * 3)
                 se.append(i), sb.append(distinct[0])
+            else:
+                role.append(NO_ROLE)
+                ends.append((-1, -1, -1))
         self.branch_elem, self.branch_b1, self.branch_b2 = (np.array(a, dtype=np.int64) for a in (be, b1, b2))
         self.shunt_elem, self.shunt_bus = np.array(se, dtype=np.int64), np.array(sb, dtype=np.int64)
         self.virtual_buses = list(virtual)
+        self.elem_role = np.array(role, dtype=np.int8)
+        self.elem_ends = np.array(ends, dtype=np.int64).reshape(-1, 3)
+        self.elem_nbus = np.array(nbus, dtype=np.int64)
+        self.elem_switch = np.zeros(len(role), bool)
 
     @property
     def n_buses(self) -> int:

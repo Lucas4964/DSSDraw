@@ -43,14 +43,15 @@ def apply_edits(buffers: dict[str, bytes], edits: list[TextEdit]) -> list[Applie
 
     Edits of one file are applied from the end of the file to its start, so
     the offsets of the remaining edits stay valid; the returned list is in
-    application order (undo = inverses in reverse order).
+    application order (undo = inverses in reverse order).  Texts inserted at the
+    same place end up in the order given.
     """
     by_file: dict[str, list[TextEdit]] = {}
     for e in edits:
         by_file.setdefault(norm(e.path), []).append(e)
     applied: list[AppliedEdit] = []
     for path, es in by_file.items():
-        es.sort(key=lambda e: (e.start, e.end), reverse=True)
+        es = [e for _, e in sorted(enumerate(es), key=lambda ke: (ke[1].start, ke[1].end, ke[0]), reverse=True)]
         for a, b in zip(es[1:], es):
             if a.end > b.start:
                 raise EditConflict(f"overlapping edits in {path}")

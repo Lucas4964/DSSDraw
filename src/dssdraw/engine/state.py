@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from .ddll import DirectDLL
 from .protocol import StateDump
+from .queries import long_lists
 
 FAULT = "<read-fault>"
 
@@ -38,12 +39,14 @@ def iter_class_objects(dll: DirectDLL, cls: str):
         i = dll.I("ActiveClass", 1)           # Next
 
 
-def read_active_properties(dll: DirectDLL, faults: list[str] | None = None, where: str = "") -> list[str]:
+def read_active_properties(dll: DirectDLL, faults: list[str] | None = None, where: str = "",
+                           long: dict[int, str] | None = None) -> list[str]:
+    """``long``: values that must not be read as text (see :func:`~.queries.long_lists`)."""
     n = dll.I("DSSElement", 0)
     out = []
     for k in range(1, n + 1):
         try:
-            out.append(dll.prop(2, str(k)))
+            out.append(long[k] if long and k in long else dll.prop(2, str(k)))
         except OSError:
             out.append(FAULT)
             if faults is not None:
@@ -72,7 +75,8 @@ def collect_state(dll: DirectDLL, *, include_options: bool = True) -> StateDump:
             for name in iter_class_objects(dll, cls):
                 if cls not in prop_names:
                     prop_names[cls] = dll.V("DSSElement", 0)
-                objs[name.lower()] = read_active_properties(dll, faults, f"{cls}.{name}")
+                objs[name.lower()] = read_active_properties(dll, faults, f"{cls}.{name}",
+                                                           long_lists(dll, cls, name, prop_names[cls]))
             classes[cls] = objs
 
     elements: dict[str, tuple] = {}

@@ -74,6 +74,18 @@ def test_curated_entries_exist_in_engine(schema):
         assert p is not None and p.name.lower() == e["name"].lower(), f"curated {e['class']}.{e['name']} unknown"
 
 
+def test_curated_tables_exist_in_engine(schema):
+    assert "linecode" in curated.copied_at_assignment()             # read from the top of the file
+    tables = curated.tables()
+    assert {"loadshape", "xycurve", "tcc_curve", "spectrum", "priceshape", "tshape", "linecode"} <= set(tables)
+    for t in tables.values():
+        ci = schema.cls(t["class"])
+        names = [t[k] for k in ("count", "hours", "pairs", "order") if k in t]
+        names += t.get("columns", []) + t.get("matrices", []) + t.get("files", []) + t.get("optional", [])
+        names += [n for k, v in t.get("synonyms", {}).items() for n in (k, *v)]
+        assert names and all(n in [p.name for p in ci.properties] for n in names), t["class"]
+
+
 def test_hints_only_apply_to_live_names(schema):
     applied = sum(1 for c in schema.classes.values() for p in c.properties if p.kind_source == "capi-hint")
     assert applied > 500

@@ -82,6 +82,7 @@ class PropertyPanel(QWidget):
     edit_requested = pyqtSignal(str, str, str, str, object)   # cls, name, prop, value, winding|None
     dock_requested = pyqtSignal()                             # the dock / float button
     close_requested = pyqtSignal()                            # Esc
+    values_requested = pyqtSignal(str, str)                   # cls, name: edit its lists in a grid
 
     COLS = ["Property", "Defined", "Operating", "Default", "Unit", "Type"]
 
@@ -106,6 +107,12 @@ class PropertyPanel(QWidget):
         self.winding = QSpinBox(minimum=1, maximum=1)
         wrow.addWidget(self.winding_label)
         wrow.addWidget(self.winding)
+        self.values_button = QToolButton()
+        self.values_button.setText(self.tr("Edit values..."))
+        self.values_button.setToolTip(self.tr("Edit the lists or matrices of this object in a table"))
+        self.values_button.clicked.connect(lambda: self.current and self.values_requested.emit(*self.current))
+        self.values_button.hide()
+        wrow.addWidget(self.values_button)
         wrow.addStretch(1)
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels([self.tr(c) for c in self.COLS])
@@ -159,6 +166,7 @@ class PropertyPanel(QWidget):
     def set_read_only(self, on: bool, why: str = "") -> None:
         self.read_only = on
         self.table.setToolTip(why if on else "")
+        self.values_button.setEnabled(not on)
         self._refill()
 
     def clear_object(self, title: str = "", where: str = "") -> None:
@@ -169,6 +177,7 @@ class PropertyPanel(QWidget):
         self.where.setText(where)
         self.table.setRowCount(0)
         self.help.clear()
+        self.values_button.hide()
         self._set_winding_visible(False)
 
     def _set_winding_visible(self, on: bool) -> None:
@@ -200,6 +209,7 @@ class PropertyPanel(QWidget):
                 self.winding.setValue(1)
             self.winding.blockSignals(False)
         self._set_winding_visible(bool(pw))
+        self.values_button.setVisible(bool(defined) and cls.lower() in curated.tables())
         row = self.table.currentRow()
         self._refill()
         if same and 0 <= row < self.table.rowCount():

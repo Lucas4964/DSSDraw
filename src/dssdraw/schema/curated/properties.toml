@@ -2,6 +2,13 @@
 # hints provide for engine 11.x.  A test fails if an entry names a class or a
 # property that the live engine does not have.
 
+# Classes whose data other objects COPY when they reference them (Line.linecode,
+# Line.geometry, Line.spacing, Transformer.XfmrCode, geometries' wires...).
+# Editing such an object with an "Edit" at the end does not reach objects
+# already defined with it - only a rebuild does: never incremental.
+copied_at_assignment = ["LineCode", "LineGeometry", "LineSpacing", "XfmrCode", "WireData", "CNData", "TSData"]
+# (Keys without a table must come before the first [[...]]: below one they belong to it.)
+
 # Per-winding selector: following bus/conn/kV/kVA/tap/%R apply to this winding.
 [[property]]
 class = "Transformer"
@@ -80,8 +87,60 @@ class = "LineCode"
 props = ["r1", "x1", "r0", "x0", "C1", "C0", "B1", "B0", "rmatrix", "xmatrix", "cmatrix"]
 before = ["units"]
 
-# Classes whose data other objects COPY when they reference them (Line.linecode,
-# Line.geometry, Line.spacing, Transformer.XfmrCode, geometries' wires...).
-# Editing such an object with an "Edit" at the end does not reach objects
-# already defined with it - only a rebuild does: never incremental.
-copied_at_assignment = ["LineCode", "LineGeometry", "LineSpacing", "XfmrCode", "WireData", "CNData", "TSData"]
+# Data edited as a table ("Edit values..." in the properties).
+# Curves: one row per point.  "count" holds the number of rows and must come before
+# the lists; "hours" is the list with the hour of each row, used when interval = 0
+# (otherwise the rows are one interval apart); "files" load the lists from a file;
+# "pairs" is a property that sets the two columns at once (x1 y1 x2 y2...).
+[[table]]
+class = "LoadShape"
+count = "npts"
+columns = ["mult", "qmult"]
+optional = ["qmult"]
+synonyms = { mult = ["Pmult"] }
+hours = "hour"
+files = ["csvfile", "sngfile", "dblfile", "PQCSVFile"]
+plot = "steps"
+
+[[table]]
+class = "PriceShape"
+count = "npts"
+columns = ["price"]
+hours = "hour"
+files = ["csvfile", "sngfile", "dblfile"]
+plot = "steps"
+
+[[table]]
+class = "TShape"
+count = "npts"
+columns = ["temp"]
+hours = "hour"
+files = ["csvfile", "sngfile", "dblfile"]
+plot = "steps"
+
+[[table]]
+class = "XYcurve"
+count = "npts"
+columns = ["Xarray", "Yarray"]
+pairs = "Points"
+files = ["csvfile", "sngfile", "dblfile"]
+plot = "line"
+
+[[table]]
+class = "TCC_Curve"
+count = "npts"
+columns = ["C_array", "T_array"]
+plot = "loglog"
+
+[[table]]
+class = "Spectrum"
+count = "NumHarm"
+columns = ["harmonic", "%mag", "angle"]
+files = ["CSVFile"]
+plot = "bars"
+
+# Symmetric matrices, one tab each, of the order given by "order".
+[[table]]
+class = "LineCode"
+order = "nphases"
+matrices = ["rmatrix", "xmatrix", "cmatrix"]

@@ -38,6 +38,7 @@ from ..project.document import Document
 from ..project.planner import ConsoleStmt, Delete, PlanError
 from ..project.provenance import ProvenanceIndex
 from ..project.session import ProjectSession, TxResult
+from ..project.tables import read_table
 from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PD, Schema
@@ -606,6 +607,13 @@ class ProjectController(QObject):
             return defined, operating, locs
 
         return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
+
+    def request_table(self, cls: str, name: str, on_result) -> Future | None:
+        """The lists or matrices of an object, to edit them in a grid."""
+        s = self.session
+        if s is None:
+            return None
+        return self._run(self.session_exec, self.tr("Reading values"), lambda: read_table(s, cls, name), on_result)
 
     def shutdown(self) -> None:
         """Stop everything without waiting on engine calls.

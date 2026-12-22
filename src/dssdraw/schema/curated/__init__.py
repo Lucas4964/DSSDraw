@@ -41,6 +41,11 @@ def insert_before() -> dict[str, tuple[set[str], set[str]]]:
             for e in load("properties").get("insert_before", [])}
 
 
+def tables() -> dict[str, dict]:
+    """class (lower) -> how its lists or matrices are edited as a table (see properties.toml)."""
+    return {e["class"].lower(): e for e in load("properties").get("table", [])}
+
+
 def copied_at_assignment() -> set[str]:
     """Classes (lower case) whose objects are copied by the objects referencing them."""
     return {c.lower() for c in load("properties").get("copied_at_assignment", [])}

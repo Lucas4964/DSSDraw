@@ -74,6 +74,45 @@ def _first_item(value: str) -> str:
     return items[0].strip("\"'") if items else ""
 
 
+# Reading a value whose text passes ~264,000 characters kills the engine (11.0.0.1), e.g.
+# the "mult" of a year of quarter hours.  Above this many points (14 characters each) the
+# lists are read as vectors, where the engine offers that, or not at all.
+LONG_LIST = 18_000
+TOO_LONG = "<too long for OpenDSS to show>"
+_VECTORS = {                                 # class: (family, {property: mode of its V interface})
+    "loadshape": ("LoadShapes", {"mult": 1, "pmult": 1, "qmult": 3, "hour": 5}),
+    "xycurve": ("XYCurves", {"xarray": 0, "yarray": 2}),
+}
+_LISTS = {"mult", "pmult", "qmult", "hour", "price", "temp", "year", "points", "xarray", "yarray", "c_array", "t_array"}
+
+
+def long_lists(dll: DirectDLL, cls: str, name: str, names: list[str]) -> dict[int, str]:
+    """1-based index -> text of the lists of the active object that must not be read as text."""
+    low = [n.lower() for n in names]
+    if "npts" not in low:
+        return {}
+    try:
+        n = int(float(dll.prop(2, str(low.index("npts") + 1))))
+    except ValueError:
+        return {}
+    if n <= LONG_LIST:
+        return {}
+    family, modes = _VECTORS.get(cls.lower(), ("", {}))
+    out = {}
+    if family:
+        dll.S(family, 1, name)                         # make it the active one of its interface
+    for k, p in enumerate(low, 1):
+        if p in modes:
+            v = dll.V(family, modes[p])
+            # an unset list comes back as a single zero
+            out[k] = "[ " + " ".join(map("%.10g".__mod__, v.tolist())) + "]" if len(v) == n else ""
+        elif p in _LISTS:
+            out[k] = TOO_LONG
+    dll.S("Circuit", 5, cls)
+    dll.S("ActiveClass", 1, name)                      # the active object, as before
+    return out
+
+
 def object_properties(dll: DirectDLL, cls: str, name: str) -> dict | None:
     d = dll
     d.S("Circuit", 5, cls)                             # SetActiveClass
@@ -82,9 +121,10 @@ def object_properties(dll: DirectDLL, cls: str, name: str) -> dict | None:
         return None
     names = d.V("DSSElement", 0)
     values = []
+    long = long_lists(d, cls, name, names)
     for k in range(1, len(names) + 1):
         try:
-            values.append(d.prop(2, str(k)))
+            values.append(long[k] if k in long else d.prop(2, str(k)))
         except OSError:
             values.append("<read-fault>")
     return {"names": names, "values": values}

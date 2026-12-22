@@ -29,6 +29,7 @@ from pathlib import Path
 from ..engine import EngineProcess, Profile
 from ..engine.protocol import ACTIVE_POINTER_OPTIONS
 from ..engine.pool import EnginePool
+from ..engine.queries import TOO_LONG
 from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import Schema
@@ -110,17 +111,30 @@ def _sha(data: bytes) -> str:
 _NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 
 
-def same_value(requested: str, engine: str) -> bool:
-    """Loose comparison of a requested value with the engine's formatting."""
+def _whole_matrix(text: str) -> str:
+    """A symmetric matrix given by its lower triangle, with every element."""
+    rows = [re.split(r"[\s,]+", r.strip(" ,\t")) for r in text.split("|")]
+    if any(len(r) != i + 1 for i, r in enumerate(rows)):
+        return text
+    n = len(rows)
+    return " | ".join(" ".join(rows[max(i, j)][min(i, j)] for j in range(n)) for i in range(n))
+
+
+def same_value(requested: str, engine: str, list_tol: float = 1e-9) -> bool:
+    """Loose comparison of a requested value with the engine's formatting.
+    ``list_tol``: relative tolerance of the numbers of a list (the engine shows 6 digits)."""
     a, b = requested.strip().strip("[](){}\"'").lower(), engine.strip().strip("[](){}\"'").lower()
     if a == b:
         return True
+    if "|" in a and "|" in b:
+        a, b = _whole_matrix(a), _whole_matrix(b)
     ta = [x for x in re.split(r"[\s,|]+", a) if x]
     tb = [x for x in re.split(r"[\s,|]+", b) if x]
     if len(ta) == len(tb) and ta:
         for x, y in zip(ta, tb):
             if _NUM.match(x) and _NUM.match(y):
-                if abs(float(x) - float(y)) > 1e-9 * max(1.0, abs(float(x))):
+                tol = list_tol if len(ta) > 1 or engine.lstrip()[:1] in ("[", "(") else 1e-9
+                if abs(float(x) - float(y)) > max(1e-9, tol * abs(float(x))):
                     return False
             elif x != y and not ({x, y} <= {"yes", "true", "y", "t"} or {x, y} <= {"no", "false", "n", "f"}):
                 return False
@@ -426,7 +440,7 @@ class ProjectSession:
             if p is None or (it.winding not in (None, 1) and p.name.lower() != "wdg"):
                 continue                           # per-winding reads need the winding selected
             got = self.property_value(ci.name, it.name, p.name)
-            if got is not None and not same_value(it.value, got):
+            if got is not None and got != TOO_LONG and not same_value(it.value, got, list_tol=1e-5):
                 out.append(f"{ci.name}.{it.name}.{p.name}: requested {it.value!r}, engine has {got!r} "
                            f"(normalized by the engine or overridden later in the script)")
         return out

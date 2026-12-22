@@ -23,9 +23,12 @@ The app opens the master, draws the circuit, and inspects every engine property 
 | Draw a transformer | **T**, then click two buses, or drag from one to the other |
 | Draw a load, generator, capacitor or reactor | **O**, **G**, **C** or **R**, then click a bus. Press on the bus and drag to choose where the symbol goes |
 | Any other class | Double click it in the **Library**, with a circuit open. Data (WireData, LineCode, LoadShape...) is not on the diagram: it is created at once and its properties open, to be filled in |
+| Fill in a curve or a matrix | Open its properties and click **Edit values...** (LoadShape, PriceShape, TShape, XYcurve, TCC_Curve, Spectrum and LineCode) |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 
 The properties are one floating window that follows the selection; Esc closes it, and it opens again where it was left. **Dock on the right** keeps it at the side of the main window instead, and **Float** undoes that; the choice is remembered. The right-click menu also has Copy, Delete and, for lines, Split line.
+
+**Edit values...** opens a grid that works like a spreadsheet: type, Enter goes down, Ctrl+C / Ctrl+V to and from Excel (a decimal comma is fine), Ctrl+Z. **Import CSV...** takes a column of values, or the hour and the values. The curve is drawn beside it, and only **OK** changes the circuit, as a single step to undo. For a LoadShape, the interval is the time between rows; with 0, each row has its own hour.
 
 While drawing, the nearest bus attracts the pointer and a label tells whether a click uses it or creates a new one. Dashed orange elements are waiting for OpenDSS; drawing can go on meanwhile. The one-letter shortcuts work while the diagram has the focus (**S** selects, **H** pans).
 

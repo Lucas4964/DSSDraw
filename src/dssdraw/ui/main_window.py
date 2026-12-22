@@ -24,6 +24,7 @@ from .results_panel import ResultsPanel
 from .study_dialog import StudyDialog
 from .property_panel import PropertyPanel
 from .script_editor import ScriptEditor
+from .table_dialog import TableDialog
 
 PROPS_SIZE = QSize(460, 620)             # properties window, the first time
 
@@ -113,6 +114,7 @@ class MainWindow(QMainWindow):
         self.explorer.object_menu.connect(self._on_explorer_menu)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
         self.props.edit_requested.connect(self._edit_property)
+        self.props.values_requested.connect(lambda cls, name: c.request_table(cls, name, self._open_table))
         self.script.commit_requested.connect(self._commit_script)
         self.script.pending_changed.connect(self._on_script_pending)
         self._update_title()
@@ -611,6 +613,29 @@ class MainWindow(QMainWindow):
     def _edit_property(self, cls: str, name: str, prop: str, value: str, winding) -> None:
         label = f"{cls}.{name}.{prop}" + (f" [w{winding}]" if winding else "") + f" = {value}"
         self.ctl.apply(SetProperty(cls, name, prop, value, winding=winding), label)
+
+    def _open_table(self, table) -> None:
+        if table is not None:
+            d = TableDialog(table, self)
+            d.accepted_edits.connect(lambda edits: self._save_table(d, edits))
+            d.show()
+
+    def _save_table(self, d: TableDialog, edits: list) -> None:
+        """One undoable edit; the grid stays open if OpenDSS refuses it."""
+        taken, errors = [], []
+
+        def heard(level: str, text: str) -> None:
+            if level == "error":
+                errors.append(text)
+
+        def end() -> None:
+            self.ctl.message.disconnect(heard)
+            d.finish(bool(taken), errors[-1] if errors else "")
+
+        self.ctl.message.connect(heard)
+        if self.ctl.edit(self.tr("Values of %s.%s") % (d.table.cls, d.table.name), lambda _ops: (edits, None, None),
+                         on_done=lambda _info: taken.append(True), on_end=end) is None:
+            end()
 
     def _commit_script(self, path: str, start: int, end: int, data: bytes) -> None:
         self.ctl.apply(RawText(path, start, end, data), f"Script edit ({Path(path).name})")

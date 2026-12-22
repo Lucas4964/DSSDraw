@@ -31,7 +31,7 @@ from ..dsl.cst import SourceFile
 from ..dsl.lexer import tokenize
 from ..dsl.params import resolve_name
 from ..engine.commands import CommandCatalog
-from ..dsl.writer import format_value, reads_back
+from ..dsl.writer import engine_value, format_value, reads_back
 from ..engine.textfile import PhysicalLine
 from ..schema import curated
 from ..schema.model import K_ARRAY_NUM, K_FLOAT, K_INT, K_MATRIX, Schema
@@ -50,6 +50,7 @@ class SetProperty:
     value: str
     winding: int | None = None
     force: bool = False
+    anew: bool = False            # write it after everything the script says of the object, not in place
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,8 @@ class Plan:
     notes: list[str] = field(default_factory=list)
 
 
+# a list or matrix of numbers (or read from a file): parentheses around it are not RPN
+_PLAIN_LIST = re.compile(r"^[\s,|]*(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:[\s,|]+|$))*$|^\s*\w*file\s*=", re.I)
 _NAME_OK = re.compile(r"^[^\s.=,\[\]()\"'{}!]+$")
 
 
@@ -193,16 +196,17 @@ class EditPlanner:
         pos = pl.start + (toks[-1].value_span[1] if toks else len(pl.content))
         return TextEdit(str(sf.path), pos, pos, b" " + data)
 
-    def _replace_token(self, i: int, k: int, value: str, numeric: bool, force: bool) -> TextEdit:
+    def _replace_token(self, i: int, k: int, value: str, numeric: bool, force: bool, listed: bool = False) -> TextEdit:
         sf, pl = self._loc(i)
         self._writable(sf)
         tok = sf.tokens(self.doc.statements[i].line)[k]
         old = tok.value
-        if not force and (old.startswith("@") or (tok.quote == "(" and numeric)):
+        if not force and (old.startswith("@") or (tok.quote == "(" and numeric and not (listed and _PLAIN_LIST.match(old)))):
             raise PlanError(f"{self.doc.location(self.doc.statements[i])}: value {old!r} is an expression "
                             f"(@variable or RPN); replacing it needs confirmation (force=True)")
         enc = self._enc(sf)
-        if tok.quoted and tok.value_span[1] > tok.inner_span[1]:
+        bracketed = format_value(value) == value and engine_value(value) != value      # brings its own brackets
+        if tok.quoted and tok.value_span[1] > tok.inner_span[1] and not bracketed:
             closing = {"(": ")", '"': '"', "'": "'", "[": "]", "{": "}"}[tok.quote]
             if closing not in value and reads_back(f"{tok.quote}{value}{closing}", value):
                 s, e = tok.inner_span
@@ -286,9 +290,12 @@ class EditPlanner:
         if per_winding:
             value_text = f"wdg={w} {value_text}"
         numeric = p.kind in (K_INT, K_FLOAT, K_ARRAY_NUM, K_MATRIX)
+        listed = p.kind in (K_ARRAY_NUM, K_MATRIX)
         last = self.writers.last(obj, pn, w)
+        if it.anew and last is not None and last.kind in (TOKEN, LIKE):
+            last = None
         if last is not None and last.kind == TOKEN and not self.prov.resolutions[last.stmt].opaque:
-            return Plan([self._replace_token(last.stmt, last.tok, it.value, numeric, it.force)],
+            return Plan([self._replace_token(last.stmt, last.tok, it.value, numeric, it.force, listed)],
                         [f"replaced in {self.doc.location(self.doc.statements[last.stmt])}"])
         if last is not None and last.kind == LIKE and not self.prov.resolutions[last.stmt].opaque:
             return Plan([self._append_to_statement(last.stmt, value_text)],
@@ -301,7 +308,7 @@ class EditPlanner:
         if stmts:
             anchor = stmts[-1]
             rule = self.before.get(ci.name.lower())
-            before = rule[1] if rule and pn in rule[0] else None
+            before = rule[1] if rule and pn in rule[0] and not it.anew else None
             names = [q.name.lower() for q in ci.properties]
             return Plan([self._append_to_statement(anchor, value_text, before, names)],
                         [f"appended to {self.doc.location(self.doc.statements[anchor])}"])

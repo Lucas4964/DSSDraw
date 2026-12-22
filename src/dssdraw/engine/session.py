@@ -21,7 +21,7 @@ from .state import collect_state
 RPC_METHODS = frozenset({
     "info", "command", "commands", "replay", "compile_native", "state_dump",
     "tokenize", "executive_catalog", "ping", "getcwd", "debug_block", "active_info", "probe_class",
-    "topology", "object_properties", "solution_results", "class_names", "study_results",
+    "topology", "bus_names", "object_properties", "solution_results", "class_names", "study_results",
 })
 
 
@@ -88,6 +88,9 @@ class EngineSession:
         from .queries import topology
 
         return topology(self.dll)
+
+    def bus_names(self) -> list[str]:
+        return self.dll.V("Circuit", 7) if self.dll.I("DSS", 0) else []
 
     def object_properties(self, cls: str, name: str) -> dict | None:
         from .queries import object_properties

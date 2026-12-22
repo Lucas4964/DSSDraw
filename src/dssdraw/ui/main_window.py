@@ -5,17 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtCore import QSettings, QSize, Qt
+from PyQt6.QtGui import QAction, QKeySequence, QPalette
 from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
                              QProgressBar, QTabWidget, QToolBar, QToolTip)
 
+from ..model.circuit import LINE, SERIES, SHUNT
 from ..project.planner import RawText, SetProperty
 from ..results import mapping
+from ..viz import symbols
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from .controller import LoadedProject, ProjectController
 from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
+from .place_tool import PlaceTool
 from .results_panel import ResultsPanel
 from .study_dialog import StudyDialog
 from .property_panel import PropertyPanel
@@ -80,13 +83,20 @@ class MainWindow(QMainWindow):
         c.busy.connect(self._on_busy)
         self.canvas.picked.connect(self._on_pick)
         self.canvas.hovered.connect(self._on_hover)
-        self.canvas.place_clicked.connect(self._on_place_click)
+        self.canvas.attach_clicked.connect(self._on_attach_click)
+        self.tool = PlaceTool(self)
+        self.canvas.place_pressed.connect(self.tool.press)
+        self.canvas.place_moved.connect(self.tool.moved)
+        self.canvas.place_released.connect(self.tool.release)
+        self.canvas.place_left.connect(self.tool.left)
+        self.canvas.finish_requested.connect(self._on_finish)
+        self.tool.created.connect(self._after_create)
+        self.tool.prompt.connect(self.statusBar().showMessage)
         self.canvas.items_moved.connect(self._on_items_moved)
         self.canvas.rubber_selected.connect(self._on_rubber)
         self.canvas.mode_cancelled.connect(self._cancel_place)
         self.library.itemDoubleClicked.connect(lambda item, _c: self.start_place(item.text(0)))
-        self.placing: str | None = None
-        self.pending_terminals: list[tuple[str | None, tuple[float, float]]] = []
+        self.placing: str | None = None                       # class being drawn or attached
         self.clipboard: tuple[str, str] | None = None
         self.explorer.object_selected.connect(self._select_object)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
@@ -116,9 +126,6 @@ class MainWindow(QMainWindow):
         self.act_redo = QAction(self.tr("Redo"), self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.ctl.redo)
         self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.ctl.solve)
         self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
-        self.act_pan = QAction(self.tr("Pan"), self, checkable=True, toggled=self._on_pan_tool)
-        self.act_pan.setToolTip(self.tr("Drag to move the view (also: right or middle button, or Space + drag)"))
-        self.canvas.mode_changed.connect(lambda mode: self.act_pan.setChecked(mode == "pan"))
         self.act_study = QAction(self.tr("Study..."), self, shortcut=QKeySequence("Ctrl+F5"), triggered=self.study_dialog)
         self.act_cancel = QAction(self.tr("Cancel study"), self, triggered=self.ctl.cancel_study)
         self.act_cancel.setEnabled(False)
@@ -128,7 +135,7 @@ class MainWindow(QMainWindow):
             self.props.addAction(a)
             self.explorer.addAction(a)
         for a in (self.act_open, self.act_save, None, self.act_undo, self.act_redo, None, self.act_solve,
-                  self.act_study, self.act_cancel, None, self.act_pan, self.act_fit):
+                  self.act_study, self.act_cancel, None, self.act_fit):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addWidget(QLabel(self.tr(" Color: ")))
@@ -141,6 +148,52 @@ class MainWindow(QMainWindow):
         for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve, self.act_study):
             a.setEnabled(False)
         self._edit_toolbar()
+        self._draw_toolbar()
+
+    def _draw_toolbar(self) -> None:
+        """Select, pan and the most used classes; every other class is in the Library."""
+        tb = QToolBar(self.tr("Draw"), self)
+        tb.setObjectName("draw-toolbar")
+        tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        tb.setIconSize(QSize(26, 26))
+        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, tb)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+
+        def add(text, icon, key, tip, slot) -> QAction:
+            a = QAction(icon, text, self, checkable=True, triggered=slot)
+            if key:
+                a.setShortcut(QKeySequence(key))
+                a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)      # not while typing elsewhere
+                self.canvas.addAction(a)
+                tip += f" ({key})"
+            a.setToolTip(tip)
+            tb.addAction(a)
+            return a
+
+        self.act_select = add(self.tr("Select"), symbols.tool_icon("select", ink), "S",
+                              self.tr("Select and move"), lambda: self._use_mode("select"))
+        self.act_pan = add(self.tr("Pan"), symbols.tool_icon("pan", ink), "H",
+                           self.tr("Drag to move the view; also with the right or middle button, or Space + drag"),
+                           self._on_pan_tool)
+        self.canvas.mode_changed.connect(lambda _mode: self._sync_tools())
+        tb.addSeparator()
+        self.draw_actions: dict[str, QAction] = {}
+        for cls, key, role in (("Line", "L", LINE), ("Transformer", "T", SERIES), ("Load", "O", SHUNT),
+                               ("Generator", "G", SHUNT), ("Capacitor", "C", SHUNT), ("Reactor", "R", SHUNT)):
+            pic = symbols.tool_icon("line", ink) if cls == "Line" else symbols.icon(
+                symbols.kind_for_class(cls, role), 26, ink.name())
+            self.draw_actions[cls] = add(cls, pic, key, self.tr("Draw: %s") % cls,
+                                         lambda _on, c=cls: self._draw_action(c))
+            self.draw_actions[cls].setEnabled(False)
+        self._sync_tools()
+
+    def _draw_action(self, cls: str) -> None:
+        if self.placing == cls:
+            self._use_mode("select")                           # the button again: leave the tool
+        else:
+            self.start_place(cls)
+            self._sync_tools()
 
     def _edit_toolbar(self) -> None:
         tb = QToolBar(self.tr("Edit"), self)
@@ -202,9 +255,12 @@ class MainWindow(QMainWindow):
             self.messages.add("warning", f"{cls}: {ci.probe_error if ci else 'unknown class'}")
             return
         name = self.place_name.text().strip() or None
+        self.tool.stop()
         if ci.category in ("Control", "Meter"):
             self.placing = ci.name
             self.canvas.set_mode("attach")
+            self.canvas.setFocus()
+            self._sync_tools()
             self.statusBar().showMessage(self.tr("%s: click the element it acts on (Esc to stop)") % ci.name)
             return
         n = terminal_count(self.ctl.schema, ci.name)
@@ -217,74 +273,67 @@ class MainWindow(QMainWindow):
             self.ctl.edit(f"New {ci.name}", build, on_done=lambda info: self._after_create(*info))
             return
         self.placing = ci.name
-        self.pending_terminals = []
         self.canvas.set_mode("place")
-        self.statusBar().showMessage(self.tr("%s: click %d bus(es) or empty space (Esc to stop)") % (ci.name, n))
+        self.canvas.setFocus()                          # Enter and Esc belong to the drawing now
+        self.tool.start(ci.name)
+        self._sync_tools()
 
-    def _on_pan_tool(self, on: bool) -> None:
-        if on:
+    def take_place_options(self) -> tuple[str | None, int | None, str, list[str]]:
+        """Name, phases, nodes and new bus names typed in the toolbar; names are used once."""
+        name = self.place_name.text().strip() or None
+        nodes = self.place_nodes.text().strip().strip(".")
+        buses = [b.strip() for b in self.place_bus.text().split(",") if b.strip()]
+        self.place_name.clear()
+        self.place_bus.clear()
+        return name, self._phases(), nodes, buses
+
+    def _on_finish(self) -> None:
+        """Enter or right click: end the sequence of lines, or leave the tool if there is none."""
+        if self.placing is not None and not self.tool.end_sequence():
             self._cancel_place()
-            self.canvas.set_mode("pan")
-        elif self.canvas.mode == "pan":
             self.canvas.set_mode("select")
+
+    def _sync_tools(self) -> None:
+        """Check the toolbar button of the tool in use."""
+        mode = self.canvas.mode
+        self.act_select.setChecked(mode == "select")
+        self.act_pan.setChecked(mode == "pan")
+        for cls, a in self.draw_actions.items():
+            a.setChecked(mode == "place" and self.placing == cls)
+
+    def _use_mode(self, mode: str) -> None:
+        self._cancel_place()
+        self.canvas.set_mode(mode)
+        self._sync_tools()
+
+    def _on_pan_tool(self) -> None:
+        self._use_mode("select" if self.canvas.mode == "pan" else "pan")
 
     def _cancel_place(self) -> None:
         self.placing = None
-        self.pending_terminals = []
-        self.scene.marker.set_items([], [])
+        self.tool.stop()
+        self._sync_tools()
         self.statusBar().clearMessage()
 
     def _phases(self) -> int | None:
         t = self.place_phases.currentText()
         return int(t) if t.isdigit() else None
 
-    def _on_place_click(self, x: float, y: float, kind: str, index: int) -> None:
-        from ..project.operations import terminal_count
-
+    def _on_attach_click(self, kind: str, index: int) -> None:
         if self.project is None or self.placing is None:
             return
-        m = self.project.model
-        if self.canvas.mode == "attach":
-            if kind != "element":
-                self.statusBar().showMessage(self.tr("Click an element (its symbol or its line)"), 4000)
-                return
-            element = m.elem_names[index]
-            cls, name = self.placing, self.place_name.text().strip() or None
-
-            def build(ops):
-                c, created = ops.attach_control(cls, element, name)
-                return [c], None, (cls, created)
-
-            self.place_name.clear()
-            self.ctl.edit(f"New {cls} on {element}", build, on_done=lambda info: self._after_create(*info))
+        if kind != "element":
+            self.statusBar().showMessage(self.tr("Click an element (its symbol or its line)"), 4000)
             return
-        bus = m.bus_names[index] if kind == "bus" else None
-        pos = (self.scene.px[index], self.scene.py[index]) if kind == "bus" else (x, y)
-        self.pending_terminals.append((bus, pos))
-        self.scene.marker.set_items([index] if kind == "bus" else [], [])
-        if len(self.pending_terminals) < terminal_count(self.ctl.schema, self.placing):
-            return
-        terminals, self.pending_terminals = self.pending_terminals, []
-        self.scene.marker.set_items([], [])
-        cls, name, phases = self.placing, self.place_name.text().strip() or None, self._phases()
-        nodes = self.place_nodes.text().strip().strip(".")
-        bus_names = [b.strip() for b in self.place_bus.text().split(",") if b.strip()]
-        self.place_bus.clear()
+        element = self.project.model.elem_names[index]
+        cls, name = self.placing, self.place_name.text().strip() or None
 
         def build(ops):
-            names, layout, taken = [], {}, set()
-            wanted = list(bus_names)
-            for b, (sx, sy) in terminals:
-                if b is None:
-                    b = wanted.pop(0) if wanted else ops.unique_bus(taken)
-                    taken.add(b)
-                    layout[b] = self._scene_to_display(sx, sy)
-                names.append(b + (f".{nodes}" if nodes else ""))
-            c, created = ops.create_element(cls, names, name=name, phases=phases)
-            return [c], layout, (cls, created)
+            c, created = ops.attach_control(cls, element, name)
+            return [c], None, (cls, created)
 
         self.place_name.clear()
-        self.ctl.edit(f"New {cls}", build, on_done=lambda info: self._after_create(*info))
+        self.ctl.edit(f"New {cls} on {element}", build, on_done=lambda info: self._after_create(*info))
 
     def _after_create(self, cls: str, name: str) -> None:
         self._select_object(cls, name)
@@ -430,6 +479,9 @@ class MainWindow(QMainWindow):
     def _on_project(self, p: LoadedProject) -> None:
         self.project = p
         self.vmin = self.vmax = self.loading_branch = None
+        self.tool.reset()
+        if self.placing is not None:
+            self._use_mode("select")
         self.canvas.set_selection()
         self.scene.load(p.model, p.layout, unit=p.unit)
         self.canvas.fit()
@@ -437,11 +489,13 @@ class MainWindow(QMainWindow):
         self.props.set_objects(p.objects)
         self.props.clear_object()
         self.script.set_document(p.doc)
-        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study):
+        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study,
+                  *self.draw_actions.values()):
             a.setEnabled(True)
         self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
         self._update_title()
+        self.canvas.setFocus()                          # the drawing shortcuts work at once
 
     def _on_model_changed(self, p: LoadedProject) -> None:
         """After a transaction/undo/redo: refresh everything, keep the view."""
@@ -454,6 +508,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_selection()                       # indices of the previous model
         self.scene.load(p.model, p.layout, keep_view=True, unit=p.unit)
         self.canvas.restore_view(view)
+        self.tool.model_changed()
         if not same_circuit:
             self.explorer.set_objects(p.objects)
             self.props.set_objects(p.objects)

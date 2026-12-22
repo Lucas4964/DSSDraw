@@ -5,7 +5,7 @@ Modes
            drag a symbol or a bus, or the whole selection, to move it - wires and
            lines follow, Shift carries a bus's loads and sources along; drag on
            empty space or on a line draws a selection rectangle.
-  place  : click a bus or empty space (placing elements; see MainWindow).
+  place  : clicks, drags and moves go to the drawing tool (see ui/place_tool.py).
   attach : click an element (controls/meters attach to an element).
   pan    : drag with the left button to pan (the "Pan" tool).
 Navigation in every mode: the wheel zooms at the cursor; dragging with the
@@ -26,6 +26,7 @@ from .scene import CircuitScene
 
 SELECT, PLACE, ATTACH, PAN = "select", "place", "attach", "pan"
 CLICK_PX = 4               # a press that moves less than this is a click
+DRAW_PX = 10               # ... and while drawing (a fast click may slip a little)
 MAX_EXTENT_PX = 1e9        # largest zoomed scene (the scroll bars hold 32-bit integers)
 
 _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
@@ -34,7 +35,12 @@ _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0
 class CanvasView(QGraphicsView):
     picked = pyqtSignal(str, int)                   # ("element"|"bus"|"", index)
     hovered = pyqtSignal(str, int, QPoint)
-    place_clicked = pyqtSignal(float, float, str, int)   # scene x, y (snapped), hit kind, hit index
+    place_pressed = pyqtSignal(float, float)        # drawing: scene x, y
+    place_moved = pyqtSignal(float, float, bool)    # ... and whether the button is dragging
+    place_released = pyqtSignal(float, float, bool)
+    place_left = pyqtSignal()                       # the pointer left the canvas
+    finish_requested = pyqtSignal()                 # Enter or a right click
+    attach_clicked = pyqtSignal(str, int)           # hit kind, hit index
     items_moved = pyqtSignal(object, object)        # {bus: (x, y)}, {element: (x, y)} in scene coordinates
     rubber_selected = pyqtSignal(object, object)    # bus indices, element indices
     mode_changed = pyqtSignal(str)
@@ -84,6 +90,7 @@ class CanvasView(QGraphicsView):
 
     def set_mode(self, mode: str) -> None:
         changed, self.mode = mode != self.mode, mode
+        self.circuit_scene.hover.set_items([], [])
         self._update_cursor()
         if changed:
             self.mode_changed.emit(mode)
@@ -225,6 +232,9 @@ class CanvasView(QGraphicsView):
             ux, uy = _ARROWS[key]
             self.pan_by(-60 * ux, -60 * uy)              # the view moves in the arrow's direction
             return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.finish_requested.emit()
+            return
         if key == Qt.Key.Key_Escape:
             self.set_mode(SELECT)
             self.mode_cancelled.emit()
@@ -251,13 +261,16 @@ class CanvasView(QGraphicsView):
             return                                       # another button during a gesture
         if b in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton) or \
                 b == Qt.MouseButton.LeftButton and (self._space or self.mode == PAN):
-            self._pan_from, self._pan_button = pos, b
+            self._pan_from, self._pan_button, self._pan_start = pos, b, pos
             self._update_cursor()
             return
         if b != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
         self._press = pos
-        if self.mode == SELECT:
+        if self.mode == PLACE:
+            p = self.mapToScene(pos)
+            self.place_pressed.emit(p.x(), p.y())
+        elif self.mode == SELECT:
             hit = self._pick_at(pos)
             if self._cycle is not None and (pos - self._cycle[0]).manhattanLength() < CLICK_PX:
                 hit = self._cycle[1][self._cycle[2]]     # what the last click here selected
@@ -277,6 +290,10 @@ class CanvasView(QGraphicsView):
             d = pos - self._pan_from
             self._pan_from = pos
             self.pan_by(d.x(), d.y())
+            return
+        if self.mode == PLACE:
+            p = self.mapToScene(pos)
+            self.place_moved.emit(p.x(), p.y(), self._drawing(pos))
             return
         if self._drag is not None and (pos - self._press).manhattanLength() >= CLICK_PX:
             p = self.mapToScene(pos)
@@ -305,15 +322,32 @@ class CanvasView(QGraphicsView):
                 QToolTip.hideText()
         super().mouseMoveEvent(event)
 
+    def _drawing(self, pos: QPoint) -> bool:
+        return self._press is not None and (pos - self._press).manhattanLength() >= DRAW_PX
+
+    def leaveEvent(self, event) -> None:
+        self.circuit_scene.hover.set_items([], [])
+        self.place_left.emit()
+        super().leaveEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:
         pos = event.position().toPoint()
         if self._pan_from is not None:
             if event.button() == self._pan_button:
                 self._pan_from = None
                 self._update_cursor()
+                if self._pan_button == Qt.MouseButton.RightButton and \
+                        (pos - self._pan_start).manhattanLength() < CLICK_PX:
+                    self.finish_requested.emit()
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)
+        if self.mode == PLACE:
+            drawing, pressed, self._press = self._drawing(pos), self._press is not None, None
+            if pressed:
+                p = self.mapToScene(pos)
+                self.place_released.emit(p.x(), p.y(), drawing)
+            return
         click = self._press is not None and (pos - self._press).manhattanLength() < CLICK_PX
         if self._drag is not None:
             drag, self._drag = self._drag, None
@@ -334,10 +368,8 @@ class CanvasView(QGraphicsView):
                 return
         if click:
             hit = self._pick_next(pos) if self.mode == SELECT else self._pick_at(pos)
-            if self.mode in (PLACE, ATTACH):
-                p = self.mapToScene(pos)
-                x, y = self.snapped(p.x(), p.y())
-                self.place_clicked.emit(x, y, *(hit if hit else ("", -1)))
+            if self.mode == ATTACH:
+                self.attach_clicked.emit(*(hit if hit else ("", -1)))
             else:
                 self.picked.emit(*(hit if hit else ("", -1)))
         self._press = None

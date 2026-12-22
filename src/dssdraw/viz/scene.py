@@ -13,6 +13,7 @@ from ..layout.coords import STORED, display_positions
 from ..layout.elements import Placement, place, place_attached
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
 from ..results import mapping
+from .ghost import GhostItem
 from .network import HOVER_COLOR, SELECT_COLOR, HighlightItem, NetworkItem, rgba
 
 GREY = rgba("#c9c9c9")
@@ -42,9 +43,12 @@ class CircuitScene(QGraphicsScene):
         self.net = NetworkItem()
         self.sel = HighlightItem(self.net, SELECT_COLOR, z=-1, width=8.0, alpha=150)
         self.hover = HighlightItem(self.net, HOVER_COLOR, z=-2, width=8.0, alpha=95)
-        self.marker = HighlightItem(self.net, SELECT_COLOR, z=2)
-        for it in (self.net, self.sel, self.hover, self.marker):
+        self.ghost = GhostItem(z=5, alpha=235)                     # what a click would create
+        self.provisional = GhostItem(z=4, alpha=170)               # sent to the engine, not confirmed yet
+        for it in (self.net, self.sel, self.hover, self.ghost, self.provisional):
             self.addItem(it)
+        self.sceneRectChanged.connect(self.ghost.set_area)
+        self.sceneRectChanged.connect(self.provisional.set_area)
         self.px = self.py = np.empty(0)
         self.pos_kind = np.empty(0, np.int8)
         self.sym: Placement | None = None                         # y up, like the layout
@@ -93,7 +97,7 @@ class CircuitScene(QGraphicsScene):
     def _show(self) -> None:
         s = self.sym
         self.net.set_positions(self.px, self.py, s.x, -s.y, s.size, -s.angle)
-        for it in (self.sel, self.hover, self.marker):
+        for it in (self.sel, self.hover):
             it.refresh()
 
     def preview_move(self, buses: dict[int, tuple[float, float]], elems: dict[int, tuple[float, float]]) -> None:
@@ -193,7 +197,7 @@ class CircuitScene(QGraphicsScene):
 
     def set_pixel(self, px: float) -> None:
         """The zoom changed: scene units per pixel (sizes of the highlights)."""
-        for it in (self.sel, self.hover, self.marker):
+        for it in (self.sel, self.hover):
             it.px = px
             if it.buses or it.elems:
                 it.refresh()

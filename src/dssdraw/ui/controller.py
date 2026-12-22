@@ -133,7 +133,8 @@ class ProjectController(QObject):
         self._session_model: tuple[tuple, CircuitModel] | None = None
 
     # ------------------------------------------------------------ helpers
-    def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False) -> Future:
+    def _run(self, executor: ThreadPoolExecutor, label: str, job, on_ok, quiet: bool = False, on_end=None) -> Future:
+        """``on_ok(value)`` when the job succeeds; ``on_end()`` in any case, last."""
         if not quiet:
             self.busy.emit(True, label)
         fut = executor.submit(job)
@@ -145,6 +146,13 @@ class ProjectController(QObject):
                 return
             if not quiet:
                 self.busy.emit(False, "")
+            try:
+                finish(f)
+            finally:
+                if on_end is not None:
+                    on_end()
+
+        def finish(f: Future) -> None:
             try:
                 value = f.result()
             except PlanError as e:
@@ -309,10 +317,11 @@ class ProjectController(QObject):
 
         return self._run(self.session_exec, label or self.tr("Editing"), job, self._after_tx)
 
-    def edit(self, label: str, build, post=None, on_done=None) -> Future | None:
+    def edit(self, label: str, build, post=None, on_done=None, on_end=None) -> Future | None:
         """Graphical edit: ``build(ops) -> (intents, layout, info)`` runs on the session
         thread (unique names, new buses); ``post(ops, info) -> intents`` is applied
-        after the rebuild and merged into the same undo entry (e.g. copy repair)."""
+        after the rebuild and merged into the same undo entry (e.g. copy repair).
+        ``on_done(info)`` runs when the engine accepted the edit, ``on_end()`` in any case."""
         s = self.session
         if s is None:
             return None
@@ -337,7 +346,7 @@ class ProjectController(QObject):
             if r.ok and on_done is not None:
                 on_done(info)
 
-        return self._run(self.session_exec, label, job, ok)
+        return self._run(self.session_exec, label, job, ok, on_end=on_end)
 
     def delete_object(self, cls: str, name: str, confirm_cascade) -> Future | None:
         """Delete; if other objects reference it, ``confirm_cascade(list)`` decides."""

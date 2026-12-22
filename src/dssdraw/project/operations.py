@@ -63,7 +63,7 @@ class Operations:
         return f"{base}{k}"
 
     def unique_bus(self, taken: set[str], base: str = "bus_") -> str:
-        known = {b.lower() for b in self.s.built.engine.call("topology")["bus_names"]} | set(self.s.layout) | taken
+        known = self.s.bus_names() | set(self.s.layout) | taken
         k = 1
         while f"{base}{k}" in known:
             k += 1

@@ -227,3 +227,36 @@ def place_attached(m: CircuitModel, p: Placement, bx, by, unit,
             p.x[i], p.y[i], p.stored[i] = *moved[i], True
             if inline:
                 p.angle[i] = 0.0
+
+
+def free_spot(m: CircuitModel, p: Placement, bx, by, unit: float, bus: int | None, at: tuple[float, float],
+              taken: list[tuple[float, float]] = ()) -> tuple[float, float]:
+    """A place for one more symbol beside a bus (``None``: a new bus at ``at``): below it
+    if possible, away from its branches and from the symbols already there."""
+    x0, y0 = at
+    dirs, reach = np.empty(0), unit
+    if bus is not None:
+        far, near = [], []
+        for a, b in ((m.branch_b1, m.branch_b2), (m.branch_b2, m.branch_b1)):
+            k = np.flatnonzero(a == bus)
+            e = m.branch_elem[k]
+            series = m.elem_role[e] == SERIES
+            tx, ty = np.where(series, p.x[e], bx[b[k]]), np.where(series, p.y[e], by[b[k]])
+            far.append(np.arctan2(ty - y0, tx - x0))
+            near.append(np.hypot(bx[b[k]] - x0, by[b[k]] - y0))
+        dirs, near = np.concatenate(far), np.concatenate(near)
+        near = near[near > 0]
+        reach = float(near.min()) if len(near) else unit
+    dist = float(np.clip(0.45 * reach, 0.1 * unit, 0.45 * unit))
+    ok = ~np.isnan(p.x) & (np.hypot(p.x - x0, p.y - y0) < 6 * dist)
+    sx, sy = np.r_[p.x[ok], [t[0] for t in taken]], np.r_[p.y[ok], [t[1] for t in taken]]
+    for ring in (1.0, 1.8, 2.6):
+        for k in range(15):
+            ang = DOWN + np.radians(25.0) * ((k + 1) // 2) * (1 if k % 2 else -1)
+            x, y = x0 + ring * dist * np.cos(ang), y0 + ring * dist * np.sin(ang)
+            if len(dirs) and np.abs((dirs - ang + np.pi) % (2 * np.pi) - np.pi).min() < np.radians(30.0):
+                continue
+            if len(sx) and np.hypot(sx - x, sy - y).min() < 0.75 * dist:
+                continue
+            return float(x), float(y)
+    return float(x0), float(y0 - dist)

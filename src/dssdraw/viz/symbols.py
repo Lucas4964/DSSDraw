@@ -257,3 +257,33 @@ def icon(kind: int, size: int = 24, color: str = "#2b2d42") -> QIcon:
     draw(p, kind, size / 2, size / 2, 0.46 * size / max(s.reach, 1.0), 0.0, QColor(color), 1.3)
     p.end()
     return QIcon(pm)
+
+
+def tool_icon(name: str, color, size: int = 26) -> QIcon:
+    """Icons of the tools that are not elements: ``select``, ``pan`` and ``line``."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(size / 26, size / 26)
+    ink = QColor(color)
+    pen = QPen(ink, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    if name == "select":                                       # a pointer
+        p.setBrush(ink)
+        p.drawPolygon(QPolygonF([QPointF(*q) for q in ((8, 4), (8, 20), (12, 16), (14.7, 22), (17, 21), (14.4, 15.2),
+                                                       (20, 15))]))
+    elif name == "pan":                                        # four arrows
+        for ux, uy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            tip = QPointF(13 + 9.5 * ux, 13 + 9.5 * uy)
+            p.drawLine(QPointF(13, 13), tip)
+            for side in (1, -1):
+                p.drawLine(tip, tip + QPointF(-3 * ux + 3 * side * uy, -3 * uy + 3 * side * ux))
+    else:                                                      # two buses and a line
+        p.drawLine(QPointF(5, 20), QPointF(21, 6))
+        p.setBrush(ink)
+        for x, y in ((5, 20), (21, 6)):
+            p.drawRect(QRectF(x - 2, y - 2, 4, 4))
+    p.end()
+    return QIcon(pm)

@@ -145,6 +145,7 @@ class ProjectSession:
         self.revision = 0             # every transaction, undo and redo
         self.model_revision = 0       # the circuit changed (not for layout-only changes)
         self.builds = 0               # engine rebuilds: the topology can only change with them
+        self._bus_names: tuple[int, set[str]] | None = None
         self.built: _Built | None = None
         self.fastpath = load_fastpath(schema.dll_sha256)
         self.incremental_enabled = True
@@ -301,6 +302,12 @@ class ProjectSession:
         diagnostics = self._verify_intents(intents)
         self._push(Transaction(label, applied, tuple(intents), layout_before, layout), merge)
         return TxResult(True, label, notes, diagnostics)
+
+    def bus_names(self) -> set[str]:
+        """Lower-case names of the engine's buses (read once per build)."""
+        if self._bus_names is None or self._bus_names[0] != self.builds:
+            self._bus_names = self.builds, {b.lower() for b in self.engine.call("bus_names")}
+        return self._bus_names[1]
 
     # ----------------------------------------------------- incremental path
     def _incremental_candidate(self, intents) -> tuple | None:

@@ -366,7 +366,7 @@ class ProjectSession:
         self._swap(built)
         self._set_layout(layout)
         self._push(Transaction(label, applied, tuple(intents), layout_before, layout), merge)
-        return TxResult(True, label, notes, self._verify_intents(intents))
+        return TxResult(True, label, list(dict.fromkeys(notes)), self._verify_intents(intents))
 
     def bus_names(self) -> set[str]:
         """Lower-case names of the engine's buses (read once per build)."""
@@ -497,9 +497,11 @@ class ProjectSession:
                 continue
             ci = self.schema.cls(it.cls)
             p = ci.resolve(it.prop) if ci else None
-            if p is None or (it.winding not in (None, 1) and p.name.lower() != "wdg"):
-                continue                           # per-winding reads need the winding selected
+            if p is None:
+                continue
             try:
+                if it.winding is not None and self.property_value(ci.name, it.name, "wdg") != str(it.winding):
+                    continue                       # the engine would answer for the winding selected last
                 got = self.property_value(ci.name, it.name, p.name)
             except EngineCrashed as e:                     # the edit is in; only this check is missing
                 out.append(f"{ci.name}.{it.name}.{p.name}: not checked ({e})")

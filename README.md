@@ -11,9 +11,9 @@ The app opens the master, draws the circuit, and inspects every engine property 
 
 ## From nothing to a result
 1. **New...** (Ctrl+N) asks for the source voltage, the frequency, the short-circuit power and the **voltage bases** (one line-to-line voltage for each level, such as `13.8 0.38`), and then for the file.
-2. Draw lines (**L**), transformers (**T**) and loads (**O**). A new element starts with the kV of its bus.
+2. Draw transformers (**T**), lines (**L**) and loads (**O**), with the phases of the **A B C N** buttons. A new element starts with the kV of its bus.
 3. Double click an element to fill in its data; **OK** takes it to the circuit.
-4. **F5** solves, and the diagram shows the voltages.
+4. **F5** solves, and the colours of the diagram show the voltages. With **Labels** on **Values**, it also writes the voltages, powers and loadings.
 
 If a bus has no voltage base, or a transformer has a voltage that is not among the bases, a yellow line above the diagram says so: OpenDSS cannot give the right voltage in pu there. **Circuit settings...** opens the window that solves it: **Suggest** adds the missing voltages, and OK is one step to undo. The same window changes the source and the frequency of any circuit.
 

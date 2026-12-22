@@ -350,10 +350,11 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         tb.setIconSize(QSize(26, 26))
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, tb)
-        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        self._icons: list[tuple[QAction, object]] = []             # and how to draw each one in a colour
 
         def add(text, icon, key, tip, slot) -> QAction:
-            a = QAction(icon, text, self, checkable=True, triggered=slot)
+            a = QAction(text, self, checkable=True, triggered=slot)
+            self._icons.append((a, icon))
             if key:
                 a.setShortcut(QKeySequence(key))
                 a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)      # not while typing elsewhere
@@ -363,9 +364,9 @@ class MainWindow(QMainWindow):
             tb.addAction(a)
             return a
 
-        self.act_select = add(self.tr("Select"), symbols.tool_icon("select", ink), "S",
+        self.act_select = add(self.tr("Select"), lambda ink: symbols.tool_icon("select", ink), "S",
                               self.tr("Select and move"), lambda: self._use_mode("select"))
-        self.act_pan = add(self.tr("Pan"), symbols.tool_icon("pan", ink), "H",
+        self.act_pan = add(self.tr("Pan"), lambda ink: symbols.tool_icon("pan", ink), "H",
                            self.tr("Drag to move the view; also with the right or middle button, or Space + drag"),
                            self._on_pan_tool)
         self.canvas.mode_changed.connect(lambda _mode: self._sync_tools())
@@ -373,12 +374,23 @@ class MainWindow(QMainWindow):
         self.draw_actions: dict[str, QAction] = {}
         for cls, key, role in (("Line", "L", LINE), ("Transformer", "T", SERIES), ("Load", "O", SHUNT),
                                ("Generator", "G", SHUNT), ("Capacitor", "C", SHUNT), ("Reactor", "R", SHUNT)):
-            pic = symbols.tool_icon("line", ink) if cls == "Line" else symbols.icon(
-                symbols.kind_for_class(cls, role), 26, ink.name())
-            self.draw_actions[cls] = add(cls, pic, key, self.tr("Draw: %s") % cls,
+            kind = symbols.kind_for_class(cls, role)
+            self.draw_actions[cls] = add(cls, (lambda ink: symbols.tool_icon("line", ink)) if cls == "Line" else
+                                         lambda ink, k=kind: symbols.icon(k, 26, ink.name()), key, self.tr("Draw: %s") % cls,
                                          lambda _on, c=cls: self._draw_action(c))
             self.draw_actions[cls].setEnabled(False)
+        self._draw_icons()
         self._sync_tools()
+
+    def _draw_icons(self) -> None:
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        for a, icon in self._icons:
+            a.setIcon(icon(ink))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_icons"):
+            self._draw_icons()                                     # Windows went from light to dark, or back
 
     def _draw_action(self, cls: str) -> None:
         if self.placing == cls:

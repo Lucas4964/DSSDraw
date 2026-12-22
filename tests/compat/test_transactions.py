@@ -91,6 +91,12 @@ def test_targeted_edits_ieee13(open_session, pool, case_copy):
     assert s.apply(Delete("Load", "tx1")).ok
     assert s.check_consistency() == []
 
+    # several windings at once: each value is checked against its own winding, or not at all
+    r = s.apply([SetProperty("Transformer", "XFM1", "conn", "delta", winding=1), SetProperty("Transformer", "XFM1", "kVA", "750", winding=1),
+                 SetProperty("Transformer", "XFM1", "kVA", "750", winding=2)])
+    assert r.ok and r.diagnostics == [] and len(r.notes) == len(set(r.notes))
+    assert s.property_value("Transformer", "XFM1", "conns").replace(" ", "").lower().startswith("[delta,wye")
+
     # saved files: a fresh engine reading them from disk holds the same state
     s.save()
     assert _fresh_state_from_disk(pool, s).diff(s.state_dump()) == []

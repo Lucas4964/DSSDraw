@@ -1,38 +1,68 @@
-"""The properties window, laid out like the component dialog of ATPDraw: the data on
-the left, the connections on the right, OK, Cancel and Help below.
+"""The window of what is selected, laid out like the component dialog of ATPDraw: the data on the
+left, the connections and the help on the right, OK, Cancel and Help below.
 
-The same two tables serve every class, driven by the schema (no per-class dialogs).
-Only the white cells take values, with an editor chosen by the property kind.  A typed
-value waits in the window (``pending``) until OK, or until something else needs the
-circuit (see ``flush``); then all of them go out in one ``edit_requested``, in the order
-they were typed.  Whoever applies them answers with ``finished``.
+It shows an element ("Component: Load.671"), several of them ("Group: 3 elements", with the values
+that those of one class have in common) or a bus ("Node: 671").  The same grids serve every class,
+driven by the schema: there are no dialogs of their own.
+
+Only the white cells take values.  A typed value waits in the window (``pending``) until OK, or
+until something else needs the circuit (see ``flush``); then all of them go out in one
+``edit_requested``, in the order they were typed.  Whoever applies them answers with ``finished``.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
-from PyQt6.QtCore import QEvent, QPersistentModelIndex, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QPalette
-from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QBoxLayout, QButtonGroup, QCheckBox, QComboBox,
-                             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStyle,
-                             QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
+                             QPushButton, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
-from ..model.circuit import phase_names
+from ..model.circuit import CircuitModel, phase_names
+from ..project import connection
 from ..project.tables import number
 from ..schema import curated
 from ..schema import model as sm
-from . import settings
+from . import icons, settings, theme
+from .node_page import NodePage
+from .property_grid import HINT, Cell, PropertyGrid
+from .table_dialog import Characteristic
 
 # per-winding property -> array property holding all windings
 _PW_ARRAY = {"bus": "buses", "conn": "conns", "kv": "kvs", "kva": "kvas", "tap": "taps", "%r": "%rs"}
 
-COL_NAME, COL_UNIT, COL_VALUE = range(3)         # then one value column per winding, Operating, Default
+ATTRIBUTES, ALL, CHARACTERISTIC, NODE, EMPTY = range(5)         # the tabs; only those with something to show are there
+COL_NAME, COL_UNIT, COL_VALUE = range(3)         # then one value column per winding, Solved, Default
 TERM_NAME, TERM_PHASES, TERM_BUS = range(3)
-SIDE_BY_SIDE = 520                               # narrower than this, the connections go below the data
-MIN_VALUE = 80                                   # width of a value column
+SIDE_BY_SIDE = 480                               # narrower than this, the connections go below the data
+MIN_VALUE, MIN_OTHER = 62, 50                    # width of a column of values; of Solved or Default
 _YES, _NO = ("yes", "true", "y", "t"), ("no", "false", "n", "f")
+_TYPED, _CHANGED = "#0033cc", "#c1121f"          # not in the circuit yet; operating, not as defined
+
+
+class Mixed(str):
+    """What a group shows for a property that its elements do not have in common: nothing;
+    ``seen`` is what they have."""
+
+    seen: tuple[str, ...] = ()
+
+
+def in_common(objects: list[dict]) -> dict:
+    """The values of several objects of a class, in the form of one: a :class:`Mixed` where they differ."""
+    def one(values) -> str:
+        seen = tuple(dict.fromkeys(values))
+        if len(seen) == 1:
+            return seen[0]
+        m = Mixed()
+        m.seen = seen
+        return m
+
+    first = objects[0]
+    out = {"names": first["names"], "values": [one(v) for v in zip(*(o["values"] for o in objects))]}
+    if "windings" in first:                                         # as many as all of them have
+        out["windings"] = {p: [one(v) for v in zip(*(o["windings"][p] for o in objects))] for p in first["windings"]}
+    return out
 
 
 def split_array(value: str) -> list[str]:
@@ -41,201 +71,42 @@ def split_array(value: str) -> list[str]:
 
 
 def same_value(info: sm.PropertyInfo, a: str, b: str) -> bool:
+    if isinstance(b, Mixed):
+        return not a.strip()
     a, b = a.strip(), b.strip()
     if info.kind == sm.K_BOOL or a.lower() in _YES + _NO and b.lower() in _YES + _NO:
         return (a.lower() in _YES) == (b.lower() in _YES)
-    return a == b
+    return a.lower() == b.lower() if info.kind == sm.K_ENUM else a == b
 
 
-def _mix(a: QColor, b: QColor, t: float) -> QColor:
-    return QColor(*(round(x + (y - x) * t) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+class _Button(QPushButton):
+    """As wide as the others in its row; narrower only when there is no room."""
 
+    def __init__(self, text: str, action):
+        super().__init__(text)
+        self.setAutoDefault(False)
+        self.clicked.connect(lambda _on: action())
 
-@dataclass(frozen=True)
-class Cell:
-    """What a white cell edits."""
-    info: sm.PropertyInfo
-    winding: int | None = None
+    def sizeHint(self) -> QSize:
+        s = super().sizeHint()
+        return QSize(max(s.width(), 90), s.height())
 
-
-class _Delegate(QStyledItemDelegate):
-    def __init__(self, table: "_Table"):
-        super().__init__(table)
-        self.table = table
-
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        option.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_HasFocus)
-        if (index.row(), index.column()) == (self.table.currentRow(), self.table.currentColumn()) and \
-                (index.row(), index.column()) in self.table.cells:
-            option.backgroundBrush = QBrush(self.table.current_color)
-
-    def createEditor(self, parent, option, index):
-        cell = self.table.cells.get((index.row(), index.column()))
-        if cell is None:
-            return None
-        info, panel = cell.info, self.table.panel
-        if info.kind == sm.K_BOOL:
-            w = QComboBox(parent)
-            w.addItems(["Yes", "No"])
-        elif info.kind == sm.K_ENUM and info.enum:
-            w = QComboBox(parent)
-            w.setEditable(True)
-            w.addItems(info.enum)
-        elif info.kind == sm.K_REF:
-            w = QComboBox(parent)
-            w.setEditable(True)
-            w.addItem("")
-            for cls in info.ref_classes:
-                names = panel.objects.get(cls) or next(
-                    (v for k, v in panel.objects.items() if k.lower() == cls.lower()), [])
-                w.addItems(sorted(names, key=str.lower))
-        else:
-            w = QLineEdit(parent)
-        self.table.editor = w
-        return w
-
-    def setEditorData(self, editor, index):
-        text = (index.data() or "").strip()
-        if not isinstance(editor, QComboBox):
-            editor.setText(text)
-        elif not editor.isEditable():
-            editor.setCurrentIndex(0 if text.lower() in _YES else 1)
-        else:
-            i = editor.findText(text, Qt.MatchFlag.MatchFixedString)
-            if i >= 0:
-                editor.setCurrentIndex(i)
-            else:
-                editor.setEditText(text)
-
-    def setModelData(self, editor, model, index):
-        cell = self.table.cells.get((index.row(), index.column()))
-        if cell is not None:
-            value = editor.currentText() if isinstance(editor, QComboBox) else editor.text()
-            self.table.panel.set_value(cell.info.name, value, cell.winding)
-
-
-class _Table(QTableWidget):
-    """Grey cells tell, white cells take a value; Enter and Tab go to the next one down."""
-
-    def __init__(self, panel: "PropertyPanel"):
-        super().__init__(0, 0)
-        self.panel = panel
-        self.cells: dict[tuple[int, int], Cell] = {}
-        self.current_color = QColor()
-        self.editor: QWidget | None = None
-        self.setItemDelegate(_Delegate(self))
-        t = QAbstractItemView.EditTrigger
-        self.setEditTriggers(t.EditKeyPressed | t.AnyKeyPressed)     # and a click, see _clicked
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        self.setWordWrap(False)
-        self.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.setTabKeyNavigation(False)
-        v, h = self.verticalHeader(), self.horizontalHeader()
-        v.setVisible(False)
-        v.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        v.setDefaultSectionSize(self.fontMetrics().height() + 8)
-        h.setHighlightSections(False)
-        h.setSectionsClickable(False)
-        h.setMinimumSectionSize(30)
-        h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.currentCellChanged.connect(self._moved)
-        self.cellClicked.connect(self._clicked)
-
-    def _moved(self, row: int, _col: int, old_row: int, _old_col: int) -> None:
-        self.viewport().update()
-        self.panel.show_help(self)
-
-    def _clicked(self, row: int, col: int) -> None:
-        """A click on a value opens it for typing; on the name of the property, it selects the value."""
-        if (row, col) in self.cells:
-            self.edit(self.model().index(row, col))
-        elif (first := self._first(row)) is not None:
-            self.setCurrentCell(row, first)
-
-    def _first(self, row: int, col: int = -1) -> int | None:
-        cols = [c for r, c in self.cells if r == row]
-        return col if col in cols else min(cols, default=None)
-
-    def closeEditor(self, editor, hint) -> None:
-        h = QAbstractItemDelegate.EndEditHint
-        step = {h.SubmitModelCache: 1, h.EditNextItem: 1, h.EditPreviousItem: -1}.get(hint, 0)
-        super().closeEditor(editor, h.NoHint if step else hint)
-        self.editor = None
-        if step:
-            self.step(step, edit=hint != h.SubmitModelCache)
-
-    def step(self, by: int, edit: bool = False) -> None:
-        r, c = self.currentRow() + by, self.currentColumn()
-        while 0 <= r < self.rowCount():
-            if not self.isRowHidden(r) and (to := self._first(r, c)) is not None:
-                self.setCurrentCell(r, to)
-                if edit:
-                    self.edit(self.currentIndex())
-                return
-            r += by
-
-    def commit_editor(self, keep: bool = True) -> None:
-        """Close the open editor, taking what is typed in it (or not)."""
-        w, self.editor = self.editor, None
-        if w is not None and self.state() == QAbstractItemView.State.EditingState:
-            if keep:
-                self.commitData(w)
-            super().closeEditor(w, QAbstractItemDelegate.EndEditHint.NoHint)
-
-    def interrupt(self) -> tuple | None:
-        """Close the open editor for a moment; what :meth:`resume` needs to go on with it."""
-        w, cell = self.editor, self.cells.get((self.currentRow(), self.currentColumn()))
-        if w is None or cell is None or self.state() != QAbstractItemView.State.EditingState:
-            return None
-        line = w.lineEdit() if isinstance(w, QComboBox) else w
-        out = (cell.info.name, cell.winding, w.currentText() if isinstance(w, QComboBox) else w.text(),
-               (line.cursorPosition(), line.selectionStart(), len(line.selectedText())) if line else None)
-        self.commit_editor(keep=False)
-        return out
-
-    def resume(self, typing: tuple) -> None:
-        name, winding, text, place = typing
-        at = next((k for k, c in self.cells.items() if (c.info.name, c.winding) == (name, winding)), None)
-        if at is None or self.isRowHidden(at[0]):
-            self.panel.set_value(name, text, winding)
-            return
-        self.setCurrentCell(*at)
-        self.edit(self.currentIndex())
-        w = self.editor
-        if not isinstance(w, QComboBox):
-            w.setText(text)
-        elif w.isEditable():
-            w.setEditText(text)
-        else:
-            w.setCurrentText(text)
-        line = w.lineEdit() if isinstance(w, QComboBox) else w
-        if line is not None and place is not None:
-            cursor, start, length = place
-            line.setCursorPosition(cursor)
-            if start >= 0:
-                line.setSelection(start, length)
-
-    def put(self, r: int, c: int, text: str, cell: Cell | None = None, tip: str = "") -> QTableWidgetItem:
-        it = QTableWidgetItem(text)
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if cell is not None:
-            self.cells[r, c] = cell
-            flags |= Qt.ItemFlag.ItemIsEditable
-        else:
-            it.setBackground(QBrush(self.panel.fixed_color))
-        it.setFlags(flags)
-        it.setToolTip(tip)
-        self.setItem(r, c, it)
-        return it
+    def minimumSizeHint(self) -> QSize:
+        return super().sizeHint()
 
 
 class PropertyPanel(QWidget):
-    edit_requested = pyqtSignal(str, str, object)             # cls, name, [(prop, value, winding|None), ...]
-    dock_requested = pyqtSignal()                             # the dock / float button
+    # class, name (of a group: the names, in a tuple), [(property, value, winding or None), ...]
+    edit_requested = pyqtSignal(str, object, object)
+    connection_requested = pyqtSignal()
+    values_requested = pyqtSignal(str, str)                   # class, name: edit its lists in a grid
+    table_requested = pyqtSignal(str, str)                    # class, name: its lists, to look at (see show_table)
+    class_chosen = pyqtSignal(str)                            # the class of the group to show
+    element_chosen = pyqtSignal(str, str)                     # class, name: one that is connected to the node
+    help_requested = pyqtSignal(str)                          # about a class, or "node"
+    dock_requested = pyqtSignal()
     close_requested = pyqtSignal()                            # OK, Cancel or Esc in the floating window
-    values_requested = pyqtSignal(str, str)                   # cls, name: edit its lists in a grid
+    titled = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -245,8 +116,9 @@ class PropertyPanel(QWidget):
         self._written: frozenset[str] = frozenset()
         self._pw: dict | None = None                          # curated per-winding names, if the class has windings
         self.windings = 0
-        self.current: tuple[str, str] | None = None
-        self.objects: dict[str, list[str]] = {}
+        self.current: tuple | None = None                     # (class, name), or (class, names) of a group
+        self.is_node = False
+        self.title = ""
         self.read_only = False
         # (property, winding) -> (property name, value), in the order typed
         self._pending: dict[tuple[str, int | None], tuple[str, str]] = {}
@@ -254,125 +126,152 @@ class PropertyPanel(QWidget):
         self._waiting = self._closing = False
         self._ends: list[tuple[str, sm.PropertyInfo, int | None]] = []       # the rows of the connections
         self._refused: tuple | None = None                    # (cls, name, edits, error) to show again
-
-        self.title = QLabel(self.tr("No selection"))
-        f = self.title.font()
-        f.setBold(True)
-        self.title.setFont(f)
-        self.essentials_button = QPushButton(self.tr("Essentials"), checkable=True)
-        self.essentials_button.setToolTip(self.tr("The main properties, and those the script sets"))
-        self.all_button = QPushButton(self.tr("All"), checkable=True)
-        self.all_button.setToolTip(self.tr("Every property OpenDSS has for this class"))
-        self.mode = QButtonGroup(self)
-        for b in (self.essentials_button, self.all_button):
-            b.setAutoDefault(False)
-            self.mode.addButton(b)
-        self.count = QLabel()
+        self._at_curve = False                                # the tab chosen for the objects that have a curve
         self.show_all = str(settings.store().value("properties/all", "false")).lower() == "true"
-        (self.all_button if self.show_all else self.essentials_button).setChecked(True)
-        self.all_button.toggled.connect(self.set_show_all)
-        self.dock_button = QToolButton()
-        self.dock_button.clicked.connect(self.dock_requested)
-        head = QHBoxLayout()
-        head.addWidget(self.title, 1)
-        for w in (self.essentials_button, self.all_button, self.count, self.dock_button):
-            head.addWidget(w)
-        self.where = QLabel()
-        self.where.setWordWrap(True)
-        self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        self._colors()
-        self.table = _Table(self)
-        self.terminals = _Table(self)
+        self.table, self.terminals = PropertyGrid(), PropertyGrid()
+        for t in (self.table, self.terminals):
+            t.typed.connect(lambda cell, text: self.set_value(cell.info.name, text, cell.winding))
+            t.moved.connect(lambda t=t: self.show_help(t))
         self.terminals.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.help = QPlainTextEdit(readOnly=True)
-        side = QVBoxLayout()
-        side.addWidget(self.terminals)
-        side.addWidget(self.help, 1)
-        side.addStretch(0)
-        self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.body.addWidget(self.table, 5)
-        self.body.addLayout(side, 4)
+        self.curve, self.node = Characteristic(), NodePage()
+        self.curve.opened.connect(self._edit_values)
+        self.node.opened.connect(self.element_chosen)
+        self.empty = QLabel(wordWrap=True, alignment=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self._sheet = self._make_sheet()
+        self.tabs = QTabWidget()
+        for title, page in ((self.tr("Attributes"), self._sheet), (self.tr("All properties"), None),
+                            (self.tr("Characteristic"), self.curve), (self.tr("Node"), self.node), (self.tr("Attributes"), self.empty)):
+            holder = QWidget()
+            lay = QVBoxLayout(holder)
+            lay.setContentsMargins(8, 8, 8, 8)
+            if page is not None:
+                lay.addWidget(page)
+            self.tabs.addTab(holder, title)
+        self.tabs.currentChanged.connect(self._on_tab)
+        self.dock_button = QToolButton(icon=icons.icon("dock"))
+        self.dock_button.setFixedSize(20, 18)
+        self.dock_button.setToolTip(self.tr("Keep this window at the right side of the main window"))
+        self.dock_button.clicked.connect(self.dock_requested)
+        self.tabs.setCornerWidget(self.dock_button, Qt.Corner.TopRightCorner)
 
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet("color: #e5383b")
+        self.status = QLabel(wordWrap=True)
+        self.status.setStyleSheet(f"color: {theme.ERROR}")
         self.status.hide()
-        self.enabled = QCheckBox(self.tr("Enabled"))
-        self.enabled.setToolTip(self.tr("Off: OpenDSS ignores this element"))
-        self.enabled.clicked.connect(lambda on: self.set_value("enabled", "Yes" if on else "No"))
-        self.values_button = QPushButton(self.tr("Edit values..."))
+        self.connection_button = _Button(self.tr("Connection..."), self._connect)
+        self.connection_button.setToolTip(self.tr("Bus, phases, wye or delta of each terminal"))
+        self.values_button = _Button(self.tr("Edit values..."), self._edit_values)
         self.values_button.setToolTip(self.tr("Edit the lists or matrices of this object in a table"))
-        self.values_button.clicked.connect(self._edit_values)
-        self.ok_button = QPushButton(self.tr("OK"))
-        self.ok_button.clicked.connect(self.ok)
-        self.cancel_button = QPushButton(self.tr("Cancel"))
-        self.cancel_button.clicked.connect(self.cancel)
-        self.help_button = QPushButton(self.tr("Help"))
-        self.help_button.setToolTip(self.tr("Show or hide what OpenDSS says about the property"))
-        self.help_button.clicked.connect(self._toggle_help)
-        self.help.setVisible(str(settings.store().value("properties/help", "true")).lower() == "true")
-        for b in (self.values_button, self.cancel_button, self.help_button):
-            b.setAutoDefault(False)
+        self.ok_button = _Button(self.tr("OK"), self.ok)
         self.ok_button.setDefault(True)
+        self.cancel_button = _Button(self.tr("Cancel"), self.cancel)
+        self.help_button = _Button(self.tr("Help"), self._ask_help)
         foot = QHBoxLayout()
-        foot.addWidget(self.enabled)
+        foot.setSpacing(6)
+        foot.addWidget(self.connection_button)
         foot.addWidget(self.values_button)
         foot.addStretch(1)
         for b in (self.ok_button, self.cancel_button, self.help_button):
             foot.addWidget(b)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 8)
-        lay.addLayout(head)
-        lay.addWidget(self.where)
-        lay.addLayout(self.body, 1)
+        lay.setContentsMargins(8, 5, 8, 8)
+        lay.setSpacing(8)
+        lay.addWidget(self.tabs, 1)
         lay.addWidget(self.status)
         lay.addLayout(foot)
         self.set_floating(True)
-        self.clear_object()
+        self.clear()
+
+    def _make_sheet(self) -> QWidget:
+        """What the first two tabs share: they are the same grids with fewer or more rows."""
+        self.name = QLineEdit(readOnly=True)
+        self.name_label = QLabel(self.tr("Name"))
+        self.class_label, self.classes = QLabel(self.tr("Class")), QComboBox()
+        self.classes.activated.connect(lambda k: self.class_chosen.emit(self.classes.itemData(k)))
+        self.members = QListWidget()
+        self.members.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.members.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.help = QPlainTextEdit(readOnly=True)
+        self.help.setMinimumHeight(40)
+        self.enabled = QCheckBox(self.tr("Enabled"))
+        self.enabled.setToolTip(self.tr("Off: OpenDSS ignores this element"))
+        self.enabled.clicked.connect(lambda on: self.set_value("enabled", "Yes" if on else "No"))
+        name, group, left, right = QHBoxLayout(), QHBoxLayout(), QVBoxLayout(), QVBoxLayout()
+        name.addWidget(self.name_label)
+        name.addWidget(self.name, 1)
+        group.addWidget(self.class_label)
+        group.addWidget(self.classes, 1)
+        left.addWidget(self.table, 1)
+        left.addLayout(name)
+        right.addLayout(group)
+        right.addWidget(self.members, 1)
+        right.addWidget(self.terminals)
+        right.addSpacing(2)
+        right.addWidget(QLabel(self.tr("Help")))
+        right.addWidget(self.help, 1)
+        right.addWidget(self.enabled)
+        for lay in (left, right):
+            lay.setSpacing(6)
+        w = QWidget()
+        self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight, w)
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(10)
+        self.body.addLayout(left, 1)
+        self.body.addLayout(right, 1)
+        return w
 
     # ---------------------------------------------------------- appearance
-    def _colors(self) -> None:
-        """Grey, white and yellow as in ATPDraw, from the theme in use."""
-        base, text = (self.palette().color(r) for r in (QPalette.ColorRole.Base, QPalette.ColorRole.Text))
-        dark = base.lightness() < 128
-        self.fixed_color = _mix(base, text, 0.16 if dark else 0.09)
-        self._yellow = QColor("#6b5d14" if dark else "#fff0a0")
-        self._changed = QColor("#ff9d9d" if dark else "#c1121f")      # operating, not as defined
-        self._ink = QColor("#7fb4ff" if dark else "#0b57d0")           # typed, not in the circuit yet
-
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "ok_button"):
-            self._colors()
-            self._refill()
-
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         d = QBoxLayout.Direction
-        self.body.setDirection(d.LeftToRight if self.width() >= SIDE_BY_SIDE else d.TopToBottom)
+        for body in (self.body, self.node.body):
+            body.setDirection(d.LeftToRight if self.width() >= SIDE_BY_SIDE else d.TopToBottom)
         if self.table.columnCount():
             self.layout().activate()
             self._fit_columns(COL_VALUE + max(1, self.windings))
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._ask_table()
+
     def set_floating(self, floating: bool) -> None:
         self.floating = floating
-        self.dock_button.setText(self.tr("Dock on the right") if floating else self.tr("Float"))
-        self.dock_button.setToolTip(self.tr("Keep the properties at the right side of the main window") if floating
-                                    else self.tr("Show the properties in a window of their own"))
+        self.dock_button.setVisible(floating)                 # docked, its title bar has the button to float
 
     def set_show_all(self, on: bool) -> None:
-        self.show_all = on
+        self.show_all, self._at_curve = on, False
         settings.store().setValue("properties/all", on)
-        for t in (self.table, self.terminals):
-            t.commit_editor()
         self._refill()
 
-    def _toggle_help(self) -> None:
-        on = self.help.isHidden()
-        self.help.setVisible(on)
-        settings.store().setValue("properties/help", on)
+    def _on_tab(self, k: int) -> None:
+        """The user chose a tab."""
+        for t in (self.table, self.terminals):
+            t.commit_editor()
+        self._at_curve = k == CHARACTERISTIC
+        if self._at_curve:
+            self._ask_table()
+        elif self.tabs.isTabVisible(ALL):
+            self.set_show_all(k == ALL)
+
+    def _sync_tabs(self) -> None:
+        """The tabs that what is shown has, and the one that was chosen."""
+        on = [NODE if self.is_node else EMPTY]
+        if self._defined is not None:
+            on = [ATTRIBUTES] + [ALL] * (self._main() is not None) + [CHARACTERISTIC] * self._has_table()
+        at = CHARACTERISTIC if self._at_curve and CHARACTERISTIC in on else ALL if self.show_all and ALL in on else on[0]
+        t = self.tabs
+        t.blockSignals(True)
+        for k in on:
+            t.setTabVisible(k, True)
+        t.setCurrentIndex(at)
+        for k in range(t.count()):
+            if k not in on:
+                t.setTabVisible(k, False)
+        t.blockSignals(False)
+        home = t.widget(at if at in (ATTRIBUTES, ALL) else ALL if self.show_all else ATTRIBUTES)
+        if self._sheet.parent() is not home:
+            home.layout().addWidget(self._sheet)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:                         # (an open cell editor takes its own Esc)
@@ -380,45 +279,95 @@ class PropertyPanel(QWidget):
             return
         super().keyPressEvent(event)
 
+    def first(self) -> QWidget:
+        """What takes the keyboard when the window opens."""
+        return self.node.name if self.is_node else self.table
+
     # -------------------------------------------------------------- state
+    @property
+    def is_group(self) -> bool:
+        return self.current is not None and isinstance(self.current[1], tuple)
+
     def set_objects(self, objects: dict[str, list[str]]) -> None:
-        self.objects = objects
+        for t in (self.table, self.terminals):
+            t.objects = objects
 
     def set_read_only(self, on: bool, why: str = "") -> None:
         self.read_only = on
         for t in (self.table, self.terminals):
             t.setToolTip(why if on else "")
-        self.values_button.setEnabled(not on)
+        for b in (self.values_button, self.connection_button):
+            b.setEnabled(not on)
         self._refill()
 
-    def clear_object(self, title: str = "", where: str = "") -> None:
-        """No tables: nothing is selected, or a bus (``title`` and ``where`` describe it)."""
-        self._leave()
-        self.current = self._ci = self._defined = self._operating = self._pw = None
-        self.title.setText(title or self.tr("No selection"))
-        self.title.setToolTip("")
-        self.where.setText(where)
-        self.where.setVisible(bool(where))
+    def clear(self, title: str = "", text: str = "") -> None:
+        """Nothing to show, and ``text`` says why; with a ``title``, the values are on their way."""
+        self._forget()
+        self.empty.setText(text if text or title else self.tr("Nothing is selected: click an element or a bus on the drawing."))
+        self._set_title(title or self.tr("Component"))
+        self._refill()
+
+    def show_node(self, m: CircuitModel, j: int, volts: dict[int, tuple[float, float]]) -> None:
+        """A bus.  ``volts``: node -> its voltage in pu and in kV, after a solution."""
+        self._forget()
+        self.is_node = True
+        self.node.show_node(m, j, volts)
+        self._set_title(self.tr("Node: %s") % m.bus_names[j])
         self._refill()
 
     def show_object(self, ci: sm.ClassInfo | None, cls: str, name: str, defined: dict | None,
                     operating: dict | None, locations: list[str], written=frozenset()) -> None:
         """``written``: lower-case names of the properties the script sets for this object."""
+        self._show(ci, cls, name, defined, operating, written)
+        self.name.setText(name)
+        self.name.setToolTip(self.tr("Defined/edited at: ") + (", ".join(locations[:12]) + (" ..." if len(locations) > 12 else "")
+                                                               if locations else self.tr("(engine default object)")))
+        self._set_title(self.tr("Component: %s.%s") % (cls, name))
+
+    def show_group(self, ci: sm.ClassInfo | None, cls: str, counts: dict[str, int], names: tuple[str, ...], objects: list[dict],
+                   written=frozenset()) -> None:
+        """What several elements of a class have in common; what is typed goes to all of them.
+        ``counts``: how many of each class are selected."""
+        self._show(ci, cls, names, in_common(objects), None, written)
+        self.classes.clear()
+        for c, n in counts.items():
+            self.classes.addItem(f"{c} ({n})", c)
+        self.classes.setCurrentIndex(list(counts).index(cls))
+        self.members.clear()
+        self.members.addItems(names[:1000])
+        self._set_title(self.tr("Group: %d elements") % sum(counts.values()))
+
+    def show_table(self, table) -> None:
+        """The answer to ``table_requested``."""
+        if table is None or self.current is not None and not self.is_group and \
+                (table.cls.lower(), table.name.lower()) == (self.current[0].lower(), self.current[1].lower()):
+            self.curve.show_table(table)
+
+    def _set_title(self, title: str) -> None:
+        self.title = title
+        self.titled.emit(title)
+
+    def _forget(self) -> None:
+        self._leave()
+        self.current = self._ci = self._defined = self._operating = self._pw = None
+        self.is_node = False
+        self.windings = 0
+
+    def _show(self, ci: sm.ClassInfo | None, cls: str, name, defined: dict | None, operating: dict | None, written) -> None:
         same = self.current == (cls, name)
         if not same:
             self._leave()
-        self.current = (cls, name)
-        self._ci, self._defined, self._operating, self._written = ci, defined, operating, frozenset(written)
+            self.curve.show_table(None)
+        self.current, self.is_node = (cls, name), False
+        self._ci, self._defined, self._operating, self._written = ci, defined if ci else None, operating, frozenset(written)
         self._sent = {}
-        self.title.setText(f"{cls}: {name}")
-        self.title.setToolTip(self.tr("Defined/edited at: ") + (", ".join(locations[:12]) +
-                              (" ..." if len(locations) > 12 else "") if locations else self.tr("(engine default object)")))
-        self.where.hide()
         self._pw = curated.per_winding().get(cls.lower()) if ci else None
         self.windings = 0
         if self._pw and defined:
+            count = self._raw(defined, "windings")
             try:
-                self.windings = max(1, int(float(self._raw(defined, "windings") or 2)))
+                self.windings = max(1, min((len(v) for v in defined.get("windings", {}).values()), default=2)
+                                    if isinstance(count, Mixed) else int(float(count or 2)))
             except ValueError:
                 self.windings = 2
         if self._refused is not None and self._refused[:2] == self.current:
@@ -426,13 +375,11 @@ class PropertyPanel(QWidget):
             self._refused = None
             self._pending = {(p.lower(), w): (p, v) for p, v, w in edits}
             self.say(error)
-        at = (self.table.currentRow(), self.table.currentColumn()) if same else (-1, -1)
         self._refill()
-        if not same:                                                 # ready to type, like the first cell of ATPDraw
-            at = min((k for k in self.table.cells if not self.table.isRowHidden(k[0])), default=(-1, -1))
+        if not same and self.table.cells and self.table.editor is None:       # ready to type, like the first cell of ATPDraw
             self.terminals.setCurrentCell(-1, -1)
-        if at in self.table.cells and self.table.editor is None:
-            self.table.setCurrentCell(*at)
+            self.table.setCurrentCell(*min(self.table.cells))
+        self._ask_table()
 
     def _leave(self) -> None:
         """The window goes to something else: nothing typed may be lost on the way."""
@@ -460,12 +407,16 @@ class PropertyPanel(QWidget):
         if winding is not None:
             per = props.get("windings", {}).get(low)
             if per is not None:
-                return per[winding - 1].strip() if winding <= len(per) else ""
+                return self._trim(per[winding - 1]) if winding <= len(per) else ""
             if low in _PW_ARRAY:
                 items = split_array(self._raw(props, _PW_ARRAY[low]))
                 return items[winding - 1] if winding <= len(items) else ""
             return "?"                                               # the engine tells it of one winding only
         return self._raw(props, low)
+
+    @staticmethod
+    def _trim(value: str) -> str:
+        return value if isinstance(value, Mixed) else value.strip()
 
     def _of(self, prop: str, winding: int | None) -> tuple[sm.PropertyInfo, int | None]:
         info = self._ci.resolve(prop)
@@ -541,16 +492,31 @@ class PropertyPanel(QWidget):
         if self.floating:
             self.close_requested.emit()
 
+    def _connect(self) -> None:
+        self.flush()
+        self.connection_requested.emit()
+
     def _edit_values(self) -> None:
         self.flush()
         if self.current:
             self.values_requested.emit(*self.current)
 
+    def _ask_help(self) -> None:
+        self.help_requested.emit("node" if self.is_node else self.current[0] if self.current else "component")
+
+    def _has_table(self) -> bool:
+        return self.current is not None and not self.is_group and self.current[0].lower() in curated.tables()
+
+    def _ask_table(self) -> None:
+        """The curve is read when it is looked at."""
+        if self.tabs.currentIndex() == CHARACTERISTIC and self.isVisible():
+            self.table_requested.emit(*self.current)
+
     def _set_busy(self, on: bool) -> None:
-        for w in (self.table, self.terminals, self.enabled, self.ok_button):
+        for w in (self.table, self.terminals, self.enabled, self.classes, self.ok_button):
             w.setEnabled(not on)
 
-    def finished(self, cls: str, name: str, edits: list, error: str, moved_on: bool) -> bool:
+    def finished(self, cls: str, name, edits: list, error: str, moved_on: bool) -> bool:
         """The answer to ``edit_requested`` ("" when OpenDSS took the values).  ``moved_on``:
         something else is selected now.  False: the values were refused after that - select
         that object again, and they come back with it."""
@@ -577,129 +543,149 @@ class PropertyPanel(QWidget):
         return True
 
     # ---------------------------------------------------------------- show
-    def _main(self) -> set[str] | None:
-        """Lower-case names shown in Essentials; None if the class has no list."""
+    def _main(self) -> list[str] | None:
+        """Lower-case names shown in Attributes, in this order: the main ones, and what else the
+        script sets.  None if the class has no list: it shows everything."""
         names = curated.essentials().get(self.current[0].lower()) if self.current else None
-        if names is None:
+        if names is None or self._defined is None:
             return None
-        written = set(self._written)
-        if self._pw:                                                 # the columns of the windings show these
-            back = {v: k for k, v in _PW_ARRAY.items()}
-            written = {back.get(n, n) for n in written if n != "wdg"}
-        return {n.lower() for n in names} | written
+        back = {v: k for k, v in _PW_ARRAY.items()} if self._pw else {}       # the columns of the windings show these
+        written = {back.get(n, n) for n in self._written if not (self._pw and n == "wdg")}
+        return list(dict.fromkeys([n.lower() for n in names] + [n.lower() for n in self._defined["names"] if n.lower() in written]))
+
+    def _rows(self, main: list[str] | None) -> list[tuple[str, str, sm.PropertyInfo | None]]:
+        """(name, value, what it is) of the properties of this tab.  None: not in the schema."""
+        ci, d = self._ci, self._defined
+        rows = [(n, v, ci.properties[r] if r < len(ci.properties) and ci.properties[r].name == n else None)
+                for r, (n, v) in enumerate(zip(d["names"], d["values"]))]
+        if self.show_all or main is None:
+            return rows
+        order = {n: k for k, n in enumerate(main)}
+        return sorted((x for x in rows if x[0].lower() in order), key=lambda x: order[x[0].lower()])
 
     def _refill(self) -> None:
-        ci, defined, t, x = self._ci, self._defined, self.table, self.terminals
-        at = {w: (w.currentRow(), w.currentColumn()) for w in (t, x)}
+        t, x = self.table, self.terminals
+        was = {w: w.cells.get((w.currentRow(), w.currentColumn())) for w in (t, x)}
         typing = [(w, w.interrupt()) for w in (t, x)]                # the engine's values may come while typing
-        for w in (t, x):
-            w.blockSignals(True)
-            w.cells = {}
-            w.current_color = self._yellow
-            w.clearSpans()
-            w.setRowCount(0)
-        main = self._main()
-        for w in (self.essentials_button, self.all_button, self.count):
-            w.setVisible(main is not None and defined is not None)
-        self.values_button.setVisible(bool(defined) and self.current[0].lower() in curated.tables())
-        if ci is None or defined is None:
-            self.enabled.hide()
-            x.hide()
+        self._sync_tabs()
+        cls = self.current[0].lower() if self.current and self._defined is not None else ""
+        self.values_button.setVisible(self._has_table() and bool(cls))
+        self.connection_button.setVisible(bool(cls) and not self.is_group and connection.has_buses(self._ci))
+        for w in (self.class_label, self.classes, self.members):
+            w.setVisible(self.is_group)
+        for w in (self.name_label, self.name):
+            w.setVisible(not self.is_group)
+        if not cls:
             for w in (t, x):
-                w.blockSignals(False)
+                w.set_columns([])
             self.help.clear()
             return
+        for w in (t, x):
+            w.blockSignals(True)
+        main = self._main()
         everything = self.show_all or main is None
-        infos = [ci.properties[r] if r < len(ci.properties) and ci.properties[r].name == n else None
-                 for r, n in enumerate(defined["names"])]
-        total = len(infos)
+        rows = self._rows(main)
         n_val = max(1, self.windings)
         op, default = COL_VALUE + n_val, COL_VALUE + n_val + 1
-        t.setColumnCount(default + 1)
-        t.setHorizontalHeaderLabels([self.tr("Property"), self.tr("Unit")] +
-                                    ([self.tr("Winding %d") % (k + 1) for k in range(n_val)] if self.windings
-                                     else [self.tr("Value")]) + [self.tr("Operating"), self.tr("Default")])
-        t.setRowCount(total)
+        t.set_columns([self.tr("PROPERTY"), self.tr("UNIT")] +
+                      ([self.tr("WINDING %d") % (k + 1) for k in range(n_val)] if self.windings else [self.tr("VALUE")]) +
+                      [self.tr("SOLVED"), self.tr("DEFAULT")])
+        t.horizontalHeaderItem(op).setToolTip(self.tr("In the last solution, where it is not as defined: "
+                                                      "a regulator moved its tap, for instance"))
         ends: list[tuple[str, sm.PropertyInfo, int | None]] = []
-        shown = 0
-        differs = False
-        for r, info in enumerate(infos):
-            if info is None:                                         # not in the schema: show it, no more
-                t.put(r, COL_NAME, defined["names"][r])
-                t.put(r, COL_VALUE, defined["values"][r])
-                shown += 1
-                continue
-            low = info.name.lower()
-            here = everything or low in main
-            per = self._pw is not None and low in self._pw["names"]
-            if "terminal" in info.roles and not (self._pw and not per):          # (buses= stays with the data)
-                if here:
-                    shown += 1
+        differs, r = False, 0
+        for name, text, info in rows:
+            per = info is not None and self._pw is not None and name.lower() in self._pw["names"]
+            if info is not None and "terminal" in info.roles and not (self._pw and not per):     # (buses= stays with the data)
+                if not self.is_group:                                # each element has its own place in the circuit
                     ends += [(str(w), info, w) for w in range(1, self.windings + 1)] if per else [
                         (info.name[3:] or info.name, info, None)]
-                t.put(r, COL_NAME, info.name)                        # (row = index of the property)
-                t.setRowHidden(r, True)
                 continue
-            if low == "enabled" and not everything:
-                here = False
-                t.setRowHidden(r, True)
+            if name.lower() == "enabled" and not everything:
+                continue
+            t.setRowCount(r + 1)
+            if info is None:
+                t.put(r, COL_NAME, name)
+                t.put(r, COL_VALUE, text)
             else:
-                t.setRowHidden(r, not here)
-                shown += here
-            differs |= self._fill_row(r, info, per, op, default) and here
-            if here and self.windings > 1 and not per:               # (Qt also paints the spans of hidden rows)
-                t.setSpan(r, COL_VALUE, 1, self.windings)
+                differs |= self._fill_row(r, info, per, op, default)
+                if self.windings > 1 and not per:
+                    t.setSpan(r, COL_VALUE, 1, self.windings)
+            r += 1
         for c in range(t.columnCount()):
             t.setColumnHidden(c, c == op and not differs or c == default and not everything)
         self._fill_terminals(ends)
-        self.count.setText(self.tr("%d of %d") % (shown, total))
-        on = next((i for i in infos if i is not None and i.name.lower() == "enabled"), None)
-        self.enabled.setVisible(on is not None)
-        if on is not None:
-            self.enabled.setChecked(self.value("enabled").strip().lower() in _YES)
-            self.enabled.setEnabled(not self.read_only and not self._waiting)
+        total = len(self._defined["names"])
+        for k, tip in ((ATTRIBUTES, self.tr("The main properties, and those the script sets")),
+                       (ALL, self.tr("Every property OpenDSS has for this class"))):
+            n = total if k == ALL or main is None else sum(n.lower() in set(main) for n in self._defined["names"])
+            self.tabs.setTabToolTip(k, f"{tip} ({self.tr('%d of %d') % (n, total)})")
+        self.enabled.setVisible(any(n.lower() == "enabled" for n in self._defined["names"]))
+        self._show_enabled()
+        wide = self.windings > 1 or everything or differs            # more columns need the room
+        self.body.setStretch(0, 3 if wide else 1)
+        self.body.setStretch(1, 2 if wide else 1)
+        self.layout().activate()
         self._fit_columns(op)
         for w in (t, x):
-            r, c = at[w]
-            if (r, c) in w.cells and not w.isRowHidden(r):
-                w.setCurrentCell(r, c)
+            cell = was[w]
+            at = next((k for k, c in w.cells.items() if cell and (c.info.name, c.winding) == (cell.info.name, cell.winding)), None)
+            if at is not None:
+                w.setCurrentCell(*at)
             w.blockSignals(False)
-        for w, was in typing:
-            if was is not None:
-                w.resume(was)
+        for w, what in typing:
+            if what is not None:
+                w.resume(what)
         self.show_help(x if x.hasFocus() else t)
 
     def _fit_columns(self, op: int) -> None:
-        """The values take the room that is left; if there is too little, the table scrolls."""
-        t, h = self.table, self.table.horizontalHeader()
-        rest = [c for c in range(t.columnCount()) if not COL_VALUE <= c < op and not t.isColumnHidden(c)]
-        for c in rest:
+        """The names as wide as they are, and the values in the room that is left; with too little, the table
+        scrolls.  ``op``: the column of Solved, after those of the values."""
+        t, h, fm = self.table, self.table.horizontalHeader(), self.table.fontMetrics()
+
+        def width(c: int) -> int:
+            texts = [t.horizontalHeaderItem(c).text()] + [it.text() for r in range(t.rowCount()) if (it := t.item(r, c))]
+            return min(max(map(fm.horizontalAdvance, texts)) + 9, 130)
+
+        self.body.activate()
+        scrolls = t.rows_height(t.rowCount()) > t.height()
+        room = t.width() - 2 * t.frameWidth() - (t.verticalScrollBar().sizeHint().width() if scrolls else 0)
+        least = max(fm.horizontalAdvance(t.horizontalHeaderItem(COL_VALUE).text()) + 9, MIN_VALUE)
+        others = [c for c in (op, op + 1) if not t.isColumnHidden(c)]
+        for c in (COL_NAME, COL_UNIT):
             h.setSectionResizeMode(c, h.ResizeMode.Interactive)
-            t.resizeColumnToContents(c)
-            t.setColumnWidth(c, min(t.columnWidth(c) + 6, 130))
-        room = (t.viewport().width() - sum(t.columnWidth(c) for c in rest)) / max(1, op - COL_VALUE)
+            t.setColumnWidth(c, width(c))
+            room -= t.columnWidth(c)
+        spare = room - least * (op - COL_VALUE)
+        for c in others:
+            h.setSectionResizeMode(c, h.ResizeMode.Interactive)
+            t.setColumnWidth(c, max(MIN_OTHER, min(width(c), spare // len(others))))
+            room -= t.columnWidth(c)
+        fits = room >= least * (op - COL_VALUE)
         for c in range(COL_VALUE, op):
-            h.setSectionResizeMode(c, h.ResizeMode.Stretch if room >= MIN_VALUE else h.ResizeMode.Interactive)
-            if room < MIN_VALUE:
-                t.setColumnWidth(c, MIN_VALUE)
+            h.setSectionResizeMode(c, h.ResizeMode.Stretch if fits else h.ResizeMode.Interactive)
+            if not fits:
+                t.setColumnWidth(c, least)
 
     def _editable(self, info: sm.PropertyInfo) -> bool:
         return not self.read_only and info.kind != sm.K_ACTION and not info.read_fault
 
-    def _value_cell(self, t: _Table, r: int, c: int, info: sm.PropertyInfo, w: int | None) -> None:
+    def _value_cell(self, t: PropertyGrid, r: int, c: int, info: sm.PropertyInfo, w: int | None) -> None:
         self._write(t.put(r, c, "", Cell(info, w) if self._editable(info) else None), info, w)
 
     def _write(self, it: QTableWidgetItem, info: sm.PropertyInfo, w: int | None) -> None:
         text = self.value(info.name, w)
+        mixed = isinstance(text, Mixed)
         if info.kind == sm.K_BOOL and text:
             text = "Yes" if text.strip().lower() in _YES else "No"
         it.setText(text)
-        it.setToolTip(text if len(text) > 16 else info.help)
-        typed = (info.name.lower(), w) in self._pending
-        not_default = (self.show_all and w is None and info.default_kind == sm.STATIC and "terminal" not in info.roles
+        it.setData(HINT, ", ".join(text.seen[:8]) + (" ..." if len(text.seen) > 8 else "") if mixed else None)
+        it.setToolTip(self.tr("Not the same in all of them: %s") % it.data(HINT) if mixed else text if len(text) > 16 else info.help)
+        typed, bus = (info.name.lower(), w) in self._pending, "terminal" in info.roles
+        not_default = (self.show_all and w is None and info.default_kind == sm.STATIC and not bus and not mixed
                        and not same_value(info, text, info.default))
-        it.setFont(self._bold() if typed or not_default else self.font())
-        it.setForeground(QBrush(self._ink) if typed else QBrush())
+        it.setFont(self._font(bold=typed or not_default))
+        it.setForeground(theme.brush(_TYPED if typed else theme.BUS_NAME if bus else theme.TEXT))
 
     def _update_cells(self) -> None:
         """Show the typed values, in the same table: a cell may be open in it."""
@@ -707,12 +693,21 @@ class PropertyPanel(QWidget):
             for (r, c), cell in t.cells.items():
                 self._write(t.item(r, c), cell.info, cell.winding)
         self._phases()
-        if not self.enabled.isHidden():
-            self.enabled.setChecked(self.value("enabled").strip().lower() in _YES)
+        self._show_enabled()
 
-    def _bold(self) -> QFont:
+    def _show_enabled(self) -> None:
+        if self.enabled.isHidden() or self._defined is None:
+            return
+        text, state = self.value("enabled"), Qt.CheckState
+        self.enabled.setTristate(isinstance(text, Mixed))
+        self.enabled.setCheckState(state.PartiallyChecked if isinstance(text, Mixed) else
+                                   state.Checked if text.strip().lower() in _YES else state.Unchecked)
+        self.enabled.setEnabled(not self.read_only and not self._waiting)
+
+    def _font(self, bold: bool = False, italic: bool = False) -> QFont:
         f = QFont(self.font())
-        f.setBold(True)
+        f.setBold(bold)
+        f.setItalic(italic)
         return f
 
     def _fill_row(self, r: int, info: sm.PropertyInfo, per: bool, op: int, default: int) -> bool:
@@ -727,45 +722,36 @@ class PropertyPanel(QWidget):
             self._value_cell(t, r, COL_VALUE, info, None)
         known = info.default_kind != sm.UNKNOWN
         d = t.put(r, default, info.default if known else "?", tip=info.default if len(info.default) > 16 else info.help)
-        d.setForeground(QBrush(self.palette().color(QPalette.ColorRole.PlaceholderText)))
+        d.setForeground(theme.brush(theme.DISABLED))
         if info.default_kind != sm.STATIC:
-            f = QFont(self.font())
-            f.setItalic(True)
-            d.setFont(f)
+            d.setFont(self._font(italic=True))
             d.setToolTip(self.tr("Default is %s (not a fixed value)") % info.default_kind)
         windings = range(1, self.windings + 1) if per else (None,)
         now = [self._from(self._operating, info, w) for w in windings]
         was = [self._from(self._defined, info, w) for w in windings]
-        differs = self._operating is not None and "?" not in now and now != was
-        text = ", ".join(now) if self._operating is not None and "?" not in now else ""
-        it = t.put(r, op, text, tip=text if len(text) > 16 else info.help)
-        if differs:
-            it.setForeground(QBrush(self._changed))
+        differs = self._operating is not None and "?" not in now and not all(same_value(info, a, b) for a, b in zip(now, was))
+        text = ", ".join(now) if differs else ""
+        t.put(r, op, text, tip=text).setForeground(theme.brush(_CHANGED))
         return differs
 
     def _fill_terminals(self, ends: list[tuple[str, sm.PropertyInfo, int | None]]) -> None:
         x = self.terminals
+        self._ends = ends
         x.setVisible(bool(ends))
-        if not ends:
-            return
-        x.setColumnCount(3)
-        x.setHorizontalHeaderLabels([self.tr("Winding") if self.windings else self.tr("Terminal"), self.tr("Phases"),
-                                     self.tr("Bus")])
+        x.set_columns([self.tr("WINDING") if self.windings else self.tr("TERMINAL"), self.tr("PHASES"), self.tr("BUS")])
         x.setRowCount(len(ends))
         for r, (label, info, w) in enumerate(ends):
             x.put(r, TERM_NAME, label, tip=info.help)
             x.put(r, TERM_PHASES, "", tip=self.tr("The phases this connection uses (gnd: the ground)"))
             self._value_cell(x, r, TERM_BUS, info, w)
-        self._ends = ends
         self._phases()
         h = x.horizontalHeader()
         for c in range(3):
             h.setSectionResizeMode(c, h.ResizeMode.Stretch if c == TERM_BUS else h.ResizeMode.ResizeToContents)
-        rows = min(len(ends), 6) * x.verticalHeader().defaultSectionSize()
-        x.setFixedHeight(h.sizeHint().height() + rows + 2 * x.frameWidth())
+        x.setFixedHeight(x.rows_height(min(len(ends), 6)))
 
     def _phases(self) -> None:
-        if self.terminals.isHidden():
+        if self.terminals.isHidden() or self._ci is None:
             return
         has = {p.name.lower() for p in self._ci.properties}
         try:
@@ -775,7 +761,7 @@ class PropertyPanel(QWidget):
         for r, (_label, info, w) in enumerate(self._ends):
             self.terminals.item(r, TERM_PHASES).setText(phase_names(self.value(info.name, w), phases))
 
-    def show_help(self, table: _Table) -> None:
+    def show_help(self, table: PropertyGrid) -> None:
         cell = table.cells.get((table.currentRow(), table.currentColumn()))
         if cell is None:
             if not self.table.cells and not self.terminals.cells:
@@ -787,7 +773,4 @@ class PropertyPanel(QWidget):
             extra.append(self.tr("Values: ") + ", ".join(info.enum))
         if info.ref_classes:
             extra.append(self.tr("References: ") + ", ".join(info.ref_classes))
-        extra.append(self.tr("Type: %s (%s)") % (info.kind, info.kind_source))
-        if info.roles:
-            extra.append(self.tr("Roles: ") + ", ".join(info.roles))
-        self.help.setPlainText(info.name + "\n" + info.help + "\n\n" + "\n".join(extra))
+        self.help.setPlainText("\n\n".join([f"{info.name}: {info.help}"] + extra))

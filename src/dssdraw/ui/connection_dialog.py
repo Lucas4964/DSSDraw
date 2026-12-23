@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel,
-                             QLineEdit, QSpinBox, QVBoxLayout)
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QSpinBox
 
 from ..project.connection import IN_BUS, TWO_ENDS, Connection
 from ..project.tables import number
+from .dialog import Dialog
 
 _ALIASES = {"y", "ln", "ll"}                    # other names of wye and delta
 
@@ -25,15 +25,12 @@ class _Row:
         self.kv: QLineEdit | None = None
 
 
-class ConnectionDialog(QDialog):
-    """``submitted`` when OK is clicked; whoever takes ``value`` calls :meth:`finish`."""
-
-    submitted = pyqtSignal()
+class ConnectionDialog(Dialog):
+    """The connection as it is in the window is ``value``."""
 
     def __init__(self, connection: Connection, buses: list[str], parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(self.tr("Connection of %s.%s") % (connection.cls, connection.name))
+        super().__init__("connection", parent)
+        self.setWindowTitle(self.tr("Connection: %s.%s") % (connection.cls, connection.name))
         self.old = self.value = connection
         self._filling = False
         winding = connection.ends[0].winding is not None
@@ -88,18 +85,7 @@ class ConnectionDialog(QDialog):
         count.addStretch(1)
         self.note = QLabel(wordWrap=True)
         self.note.setMinimumWidth(420)
-        self.error = QLabel(wordWrap=True)
-        self.error.setStyleSheet("color: #d62828")
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.buttons.accepted.connect(self._submit)
-        self.buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        for part in (grid, count):
-            lay.addLayout(part)
-        for w in (self.note, self.error, self.buttons):
-            lay.addWidget(w)
-        lay.insertStretch(4, 1)
+        self.fill(grid, count, self.note)
         self._show()
 
     # ------------------------------------------------------------ changes
@@ -149,10 +135,8 @@ class ConnectionDialog(QDialog):
         self.phases.setValue(v.phases)
         self._filling = False
         self.note.setText(self._describe())
-        wrong = self._wrong()
-        self.error.setText(wrong)
-        self.error.setVisible(bool(wrong))
-        self.ok.setEnabled(not wrong)
+        self.say(self.wrong())
+        self.ok.setEnabled(not self.wrong())
 
     def _describe(self) -> str:
         """In words, where a table of nodes says little."""
@@ -170,7 +154,7 @@ class ConnectionDialog(QDialog):
         text = self.tr("One phase, connected between %s and %s.") % (a, to)
         return text + (" " + self.tr("Check N to connect each one to the neutral.") if v.kind == IN_BUS else "")
 
-    def _wrong(self) -> str:
+    def wrong(self) -> str:
         for end in self.value.ends:
             if not end.bus or re.search(r"[\s.,=\"'\[\](){}|!]", end.bus):
                 return self.tr("Bus: type a name without spaces or points")
@@ -179,14 +163,3 @@ class ConnectionDialog(QDialog):
             if end.kv is not None and (number(end.kv) is None or float(number(end.kv)) <= 0):
                 return self.tr("kV: type a number above zero")
         return ""
-
-    def _submit(self) -> None:
-        if not self._wrong():
-            self.submitted.emit()
-
-    def finish(self, taken: bool, error: str = "") -> None:
-        if taken:
-            self.accept()
-        else:
-            self.error.setText(error)
-            self.error.setVisible(True)

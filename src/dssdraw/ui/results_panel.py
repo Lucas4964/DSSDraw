@@ -1,22 +1,31 @@
-"""Results panel: tables and charts of engine results (no calculation here
+"""The results window: tables and charts of what OpenDSS calculated (no calculation here
 beyond re-arranging and labelled ratios such as I2/I1)."""
 
 from __future__ import annotations
 
+import matplotlib
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+
+from . import help, theme
+
+matplotlib.rcParams.update({                              # the letters and the thin lines of the windows
+    "font.family": [theme.FONT, "sans-serif"], "font.size": 8, "lines.linewidth": 1.0, "legend.frameon": False,
+    "axes.edgecolor": theme.FIELD, "axes.linewidth": 0.8, "axes.grid": True, "grid.color": theme.FACE, "grid.linewidth": 0.8,
+    "xtick.color": theme.FIELD, "ytick.color": theme.FIELD, "xtick.labelcolor": theme.TEXT, "ytick.labelcolor": theme.TEXT})
 
 
 def _table(headers: list[str]) -> QTableWidget:
     t = QTableWidget(0, len(headers))
     t.setHorizontalHeaderLabels(headers)
     t.verticalHeader().setVisible(False)
-    t.verticalHeader().setDefaultSectionSize(20)
+    t.verticalHeader().setDefaultSectionSize(theme.ROW)
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    t.horizontalHeader().setHighlightSections(False)
     t.horizontalHeader().setStretchLastSection(True)
     t.setSortingEnabled(True)
     return t
@@ -28,6 +37,7 @@ class _Num(QTableWidgetItem):
     def __init__(self, value: float, fmt: str = "{:.4g}"):
         super().__init__("" if value is None or (isinstance(value, float) and np.isnan(value)) else fmt.format(value))
         self.v = -np.inf if value is None or (isinstance(value, float) and np.isnan(value)) else float(value)
+        self.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def __lt__(self, other):
         return self.v < getattr(other, "v", -np.inf)
@@ -54,10 +64,27 @@ class Chart(FigureCanvasQTAgg):
         self.ax = self.fig.add_subplot(111)
         return self.ax
 
+    def tell(self, text: str) -> None:
+        """There is no curve: say why, in the middle of an empty page."""
+        self.ax.set_axis_off()
+        self.ax.text(0.5, 0.5, text, ha="center", va="center", transform=self.ax.transAxes)
 
-class ResultsPanel(QTabWidget):
+
+class ResultsPanel(QWidget):
+    close_requested = pyqtSignal()                            # its OK
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.tabs = QTabWidget()
+        kinds = QDialogButtonBox.StandardButton
+        self.buttons = QDialogButtonBox(kinds.Ok | kinds.Help)
+        self.buttons.accepted.connect(self.close_requested)
+        self.buttons.helpRequested.connect(lambda: help.show_topic("results", self))
+        out = QVBoxLayout(self)
+        out.setSpacing(8)
+        out.addWidget(self.tabs, 1)
+        out.addWidget(self.buttons)
+        self.set_floating(True)
         # Summary
         w = QWidget()
         lay = QVBoxLayout(w)
@@ -68,18 +95,20 @@ class ResultsPanel(QTabWidget):
         self.table = _table([self.tr("Bus"), self.tr("Min V (pu)"), self.tr("Max V (pu)"), self.tr("VUF % (derived)")])
         lay.addWidget(self.summary)
         lay.addWidget(self.table, 1)
-        self.addTab(w, self.tr("Summary"))
+        self.tabs.addTab(w, self.tr("Summary"))
         # Elements
         self.elements = _table([self.tr("Element"), "P (kW)", "Q (kvar)", self.tr("Losses (kW)"), "|I| max (A)",
                                 self.tr("Loading (%)"), "I2/I1 % (derived)"])
-        self.addTab(self.elements, self.tr("Elements"))
+        self.tabs.addTab(self.elements, self.tr("Elements"))
         # Meters
         self.meters = _table([self.tr("Register")])
-        self.addTab(self.meters, self.tr("Meters"))
+        self.tabs.addTab(self.meters, self.tr("Meters"))
         # Monitors
         w = self.monitor_page = QWidget()
         lay = QHBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
         left = QVBoxLayout()
+        left.setSpacing(4)
         self.monitor = QComboBox()
         self.channels = QListWidget()
         left.addWidget(self.monitor)
@@ -89,22 +118,27 @@ class ResultsPanel(QTabWidget):
         lay.addWidget(self.monitor_chart, 3)
         self.monitor.currentTextChanged.connect(self._fill_channels)
         self.channels.itemChanged.connect(lambda _i: self._plot_monitor())
-        self.addTab(w, self.tr("Monitors"))
+        self.tabs.addTab(w, self.tr("Monitors"))
         # Profile
         self.profile_chart = Chart()
-        self.addTab(self.profile_chart, self.tr("Profile"))
+        self.tabs.addTab(self.profile_chart, self.tr("Profile"))
         # Faults
         self.faults = _table([self.tr("Bus"), self.tr("Max Isc (A)"), self.tr("Node currents (A)")])
-        self.addTab(self.faults, self.tr("Faults"))
+        self.tabs.addTab(self.faults, self.tr("Faults"))
         self._monitors: dict = {}
+
+    def set_floating(self, floating: bool) -> None:
+        """Docked, it has no buttons of its own."""
+        self.buttons.setVisible(floating)
+        self.layout().setContentsMargins(*((8, 5, 8, 8) if floating else (0, 2, 0, 0)))
 
     def turn_to(self, plot: bool) -> None:
         """The curves (of the monitors, or else the voltage profile), or the tables."""
-        curves = [self.indexOf(w) for w in (self.monitor_page, self.profile_chart)]
+        curves = [self.monitor_page, self.profile_chart]
         if plot:
-            self.setCurrentIndex(curves[0 if any(len(m["hours"]) for m in self._monitors.values()) else 1])
-        elif self.currentIndex() in curves:
-            self.setCurrentIndex(0)
+            self.tabs.setCurrentWidget(curves[0 if any(len(m["hours"]) for m in self._monitors.values()) else 1])
+        elif self.tabs.currentWidget() in curves:
+            self.tabs.setCurrentIndex(0)
 
     # ---------------------------------------------------------------- fill
     def show_results(self, res: dict, model, vmin: np.ndarray, vmax: np.ndarray, vuf: np.ndarray | None = None) -> None:
@@ -171,30 +205,31 @@ class ResultsPanel(QTabWidget):
             for k in range(self.channels.count()):
                 if self.channels.item(k).checkState() == Qt.CheckState.Checked and k < len(mon["channels"]):
                     ax.plot(mon["hours"], mon["channels"][k], label=self.channels.item(k).text())
-            ax.set_xlabel("hour")
+            ax.set_xlabel(self.tr("hour"))
             if ax.lines:
-                ax.legend(fontsize=7)
+                ax.legend()
+        else:
+            self.monitor_chart.tell(self.tr("No curves: they need a Monitor in the circuit,\n"
+                                            "and a mode with steps in time, such as Daily"))
         self.monitor_chart.draw_idle()
 
     def _plot_profile(self, prof: dict | None, lim: dict, unknown: set[str] = frozenset()) -> None:
         ax = self.profile_chart.reset()
         if prof and "error" not in prof:
-            colors = {1: "#d62828", 2: "#2a9d8f", 3: "#3d5a80"}
             any_data = False
             for ph, d in prof.items():
                 dist, v = np.asarray(d["dist"]), np.asarray(d["vpu"])
                 if unknown and len(v) == len(d["names"]):              # these are in volts
                     v = np.where([n.rpartition(".")[0].lower() in unknown for n in d["names"]], np.nan, v)
                 if len(dist) and len(v) == len(dist) and np.any(dist > 0):
-                    ax.plot(dist, v, ".", ms=3, color=colors.get(ph), label=f"phase {ph}")
+                    ax.plot(dist, v, ".", ms=3, color=theme.PHASES.get(ph), label=self.tr("phase %s") % "ABC"[ph - 1])
                     any_data = True
             if any_data:
                 for y in (lim["norm_min"], lim["norm_max"]):
-                    ax.axhline(y, ls="--", lw=0.8, color="#888888")
-                ax.set_xlabel("distance from the EnergyMeter")
+                    ax.axhline(y, ls="--", lw=0.8, color=theme.FIELD)
+                ax.set_xlabel(self.tr("distance from the EnergyMeter"))
                 ax.set_ylabel("V (pu)")
-                ax.legend(fontsize=7)
-            else:
-                ax.text(0.5, 0.5, "Voltage profile needs an EnergyMeter (distances)", ha="center",
-                        transform=ax.transAxes)
+                ax.legend()
+        if not ax.lines:
+            self.profile_chart.tell(self.tr("The voltage profile needs an EnergyMeter: the distances are measured from it"))
         self.profile_chart.draw_idle()

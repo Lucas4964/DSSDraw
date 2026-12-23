@@ -21,13 +21,12 @@ from ..schema import curated
 from ..viz import labels
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
-from . import errors, icons, settings, theme
+from . import errors, help, icons, settings, theme
 from .actions import Actions
 from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
 from .editing import Editing
-from .help import KeysDialog
 from .map_window import MapView
 from .panels import ConsolePanel, MessagesPanel
 from .place_tool import PlaceTool
@@ -77,10 +76,11 @@ class MainWindow(QMainWindow):
         self.vmin = self.vmax = self.powers = self.loading_branch = self.flow_branch = self.losses_branch = self.vuf = None
         self.dirty = False
         self.placing: str | None = None                       # class being drawn, placed or attached
-        # The object shown in the properties (class, name), at once, before the engine answers; or the
-        # bus.  None for a group: the canvas has what is selected on the drawing.
+        # What the component window is about, at once, before the engine answers: an object (class, name),
+        # or a bus, or of a group the class that is shown and its names (the canvas has all that is selected).
         self.selected: tuple[str, str] | None = None
         self.selected_bus: str | None = None
+        self.group: tuple[str, tuple[str, ...]] | None = None
         self.menu: QMenu | None = None                        # the last one of the right button
         self.select_menu = QMenu(self)                        # the one of an empty place: what to put there
         self._clicked_at: QPointF | None = None               # where it was opened
@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
         def window(key, title, widget, w, h, side, room, corner) -> ToolWindow:
             return ToolWindow(self, key, title, widget, QSize(w, h), side, room, corner)
 
-        self.props_dock = window("properties", self.tr("Component"), self.props, 700, 430, RIGHT, 380, beside(page))
+        self.props_dock = window("component", self.tr("Component"), self.props, 565, 400, RIGHT, 380, beside(page))
         self.script_dock = window("script", self.tr("Script"), self.script, 760, 520, BELOW, 260, over(page))
         self.results_dock = window("results", self.tr("Results"), self.results, 720, 460, BELOW, 260, over(page, 24, 24))
         self.messages_dock = window("messages", self.tr("Messages"), self.messages, 620, 200, BELOW, 160, low)
@@ -157,10 +157,14 @@ class MainWindow(QMainWindow):
         self.props.set_floating(self.props_dock.isFloating())
         self.props_dock.docked.connect(lambda on: self.props.set_floating(not on))
         self.props_dock.closing.connect(self.props.discard)                      # the X of the window is Cancel
-        self.props.dock_requested.connect(lambda: self.props_dock.set_docked(self.props_dock.isFloating()))
+        self.props.dock_requested.connect(lambda: self.props_dock.set_docked(True))
         self.props.close_requested.connect(self.props_dock.close)
+        self.props.titled.connect(self.props_dock.setWindowTitle)
         self.messages_dock.visibilityChanged.connect(lambda on: on and self.status.set_unread(False))
         self.results_dock.visibilityChanged.connect(lambda on: on and self._with_details())
+        self.results.set_floating(self.results_dock.isFloating())
+        self.results_dock.docked.connect(lambda on: self.results.set_floating(not on))
+        self.results.close_requested.connect(self.results_dock.close)
 
     def _connect(self) -> None:
         c = self.ctl
@@ -212,6 +216,11 @@ class MainWindow(QMainWindow):
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
         self.props.edit_requested.connect(self._edit_properties)
         self.props.values_requested.connect(self._request_table)
+        self.props.table_requested.connect(lambda cls, name: c.request_table(cls, name, self.props.show_table))
+        self.props.connection_requested.connect(self.connection_dialog)
+        self.props.class_chosen.connect(self._show_group)
+        self.props.element_chosen.connect(self.show_created)
+        self.props.help_requested.connect(self.show_help)
         self.script.commit_requested.connect(self._commit_script)
         self.script.pending_changed.connect(self._on_script_pending)
         self.color_mode.currentIndexChanged.connect(self._on_color_mode)
@@ -232,10 +241,18 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ windows
     def open_properties(self) -> None:
-        """Show the properties of the selected element or bus."""
-        if not self.props_dock.isVisible() and self.selected is not None and self.props.current != self.selected:
-            self.props.clear_object("%s: %s" % self.selected)          # until the engine answers
-        self.props_dock.open(self.props.table)
+        """Open the component window: the element, the bus or the group that is selected."""
+        shown = self.props_dock.isVisible()
+        if not shown and self.selected is not None and self.props.current != self.selected:
+            self.props.clear(self.tr("Component: %s.%s") % self.selected)          # until the engine answers
+        self.props_dock.open(self.props.first())
+        if not shown and self.group is not None:
+            self._show_group()
+
+    def show_help(self, what: str) -> None:
+        """Help of the component window: about a class of OpenDSS, or about the window."""
+        ci = self.ctl.schema.cls(what) if self.ctl.schema else None
+        help.show_class(ci, self.props_dock) if ci is not None else help.show_topic(what, self.props_dock)
 
     def all_classes(self) -> None:
         d = ClassDialog(self.ctl.schema, self)
@@ -243,7 +260,7 @@ class MainWindow(QMainWindow):
         d.open()
 
     def show_keys(self) -> None:
-        KeysDialog(self).show()
+        help.KeysDialog(self).show()
 
     def show_map(self) -> None:
         """Open the map, or close it if it is there."""
@@ -336,7 +353,7 @@ class MainWindow(QMainWindow):
     def _show_menu(self, pos: QPoint) -> None:
         """What can be done with what is selected: an element, a bus, a group, or data of the tree."""
         v, m = self.canvas, self._new_menu()
-        if self.selected is not None or self.selected_bus is not None:
+        if self.selected is not None or self.selected_bus is not None or self.group is not None:
             m.setDefaultAction(m.addAction(icons.icon("component"), self.tr("Open"), self.open_properties))
         for a in (self.act_connection, self.act_values):
             if a.isEnabled():
@@ -507,21 +524,46 @@ class MainWindow(QMainWindow):
         """Something else is selected on the drawing: by a rectangle, a polygon, Shift or a command."""
         if self.project is None:
             return
+        self._take_group(buses, elems)
+        if len(buses) + len(elems) > 1:
+            self.statusBar().showMessage(self.tr("%d bus(es), %d element(s) selected") % (len(buses), len(elems)), 4000)
+
+    def _take_group(self, buses: list, elems: list) -> None:
         m = self.project.model
         if len(buses) + len(elems) < 2:
             self._on_pick(*(("bus", buses[0]) if buses else ("element", elems[0]) if elems else ("", -1)))
-            return
-        self.selected_bus = None
-        if len(elems) == 1 and set(buses) <= set(m.elem_buses[elems[0]]):
+        elif len(elems) == 1 and set(buses) <= set(m.elem_buses[elems[0]]):
             cls, name = m.elem_names[elems[0]].split(".", 1)              # an element with its buses
             self._show_object(cls, name)
             self.explorer.reveal(cls, name)
         else:
-            self.selected = None
-            self.props.clear_object()
             self.explorer.clear_current()
+            self._show_group()
             self.sync_actions()
-        self.statusBar().showMessage(self.tr("%d bus(es), %d element(s) selected") % (len(buses), len(elems)), 4000)
+
+    def _show_group(self, cls: str = "") -> None:
+        """What the selected elements of a class have in common.  It is read only while the window is there."""
+        m, by_class = self.project.model, {}
+        for e in self.canvas.selected_elems:
+            c, name = m.elem_names[e].split(".", 1)
+            by_class.setdefault(c, []).append(name)
+        by_class = dict(sorted(by_class.items(), key=lambda x: -len(x[1])))
+        cls = next((c for c in (cls, self.group[0] if self.group else "", *by_class) if c in by_class), "")
+        group = (cls, tuple(by_class[cls])) if cls else None
+        if self.props.current != group:
+            self.props.flush()                                       # typed for the previous one: it goes in first
+        self.selected = self.selected_bus = None
+        self.group = group
+        if group is None or not self.props_dock.isVisible():
+            self.props.clear(text=self.tr("Only buses are selected: open one of them, or select elements.") if group is None else "")
+            return
+        ci, rev = self.ctl.schema.cls(cls), self.project.revision
+
+        def show(objects: list, written: set) -> None:
+            if self.project is not None and self.project.revision == rev and self.group == group:
+                self.props.show_group(ci, cls, {c: len(n) for c, n in by_class.items()}, group[1], objects, written)
+
+        self.ctl.request_group(cls, group[1], lambda: self.group == group, show)
 
     def export_dialog(self) -> None:
         d = QFileDialog.getExistingDirectory(self, self.tr("Export folder (OpenDSS Save Circuit)"))
@@ -676,19 +718,26 @@ class MainWindow(QMainWindow):
         self.props.flush()
         self.script.commit()
 
-    def _edit_properties(self, cls: str, name: str, edits: list) -> None:
-        """The values of the properties window, as one undoable edit."""
+    def _edit_properties(self, cls: str, name: str | tuple[str, ...], edits: list) -> None:
+        """The values of the component window, as one undoable edit: of an object, or of all those of a group."""
         what = [p + (f" [w{w}]" if w else "") for p, _v, w in edits]
-        label = f"{cls}.{name}." + (f"{what[0]} = {edits[0][1]}" if len(edits) == 1 else ", ".join(what))
+        names = name if isinstance(name, tuple) else (name,)
+        label = (f"{cls} ({len(names)}): " if name is names else f"{cls}.{name}.") + (
+            f"{what[0]} = {edits[0][1]}" if len(edits) == 1 else ", ".join(what))
 
         def answer(ok: bool, error: str) -> None:
             error = "" if ok else error or self.tr("OpenDSS did not take these values")
-            if not self.props.finished(cls, name, edits, error, self.selected != (cls, name)):
-                self._select_object(cls, name)                       # refused after the window went on: back to it
-                self.explorer.reveal(cls, name)
-                self.open_properties()
+            if self.props.finished(cls, name, edits, error, (cls, name) not in (self.selected, self.group)):
+                return
+            if name is names:                                        # refused after the window went on: back to it
+                index = self.project.model.elem_index
+                self.group = cls, names
+                self.canvas.select_group([], [i for n in names if (i := index.get(f"{cls}.{n}".lower())) is not None])
+            else:
+                self.show_created(cls, name)
+            self.open_properties()
 
-        self._apply_edits(label, [SetProperty(cls, name, p, v, winding=w) for p, v, w in edits], answer)
+        self._apply_edits(label, [SetProperty(cls, n, p, v, winding=w) for n in names for p, v, w in edits], answer)
 
     def edit_values(self) -> None:
         """The lists or matrices of the selected object, in a table."""
@@ -772,7 +821,7 @@ class MainWindow(QMainWindow):
         self.tool.reset()
         if self.placing is not None:
             self.use_mode("select")
-        self.selected = self.selected_bus = None
+        self.selected = self.selected_bus = self.group = None
         self.canvas.set_selection()
         self.editing.forget()
         self.act_lock.setChecked(False)
@@ -783,7 +832,7 @@ class MainWindow(QMainWindow):
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
         self.props.discard()                            # typed for the circuit that was open
-        self.props.clear_object()
+        self.props.clear()
         self.script.set_document(p.doc)
         self.notice.hide()
         self.ctl.request_options(self.side.simulation.show_script)
@@ -837,6 +886,8 @@ class MainWindow(QMainWindow):
         elif self.selected_bus is not None:
             j = p.model.bus_index.get(self.selected_bus.lower())
             self._on_pick(*(("", -1) if j is None else ("bus", j)))
+        elif self.group is not None:
+            self._take_group(self.canvas.selected_buses, self.canvas.selected_elems)
         else:
             self.sync_actions()
 
@@ -984,19 +1035,14 @@ class MainWindow(QMainWindow):
         elif kind == "bus":
             self.canvas.set_selection([index])
             self.explorer.clear_current()
-            bus = p.model.bus_names[index]
-            self.selected, self.selected_bus = None, bus
-            here = [p.model.elem_names[e] for e in p.model.elements_at_bus(index)]
-            kv = p.model.bus_kv[index]
-            info = (f"kV base {kv:.4g}" if kv > 0 else self.tr("no voltage base")) + f", nodes {p.model.bus_nodes[index]}"
-            if self.vmin is not None and not np.isnan(self.vmin[index]):
-                info += f", V {self.vmin[index]:.4f}-{self.vmax[index]:.4f} pu"
-            self.props.clear_object(f"Bus {bus}", info + "\n" + ", ".join(here[:30]))
+            self.selected, self.selected_bus, self.group = None, p.model.bus_names[index], None
+            self.props.show_node(p.model, index, {} if self.vmin is None else
+                                 mapping.node_voltages(p.model, index, self.ctl.results))
         else:
-            self.selected = self.selected_bus = None
+            self.selected = self.selected_bus = self.group = None
             self.canvas.set_selection()
             self.explorer.clear_current()
-            self.props.clear_object()
+            self.props.clear()
         self.sync_actions()
 
     def _select_object(self, cls: str, name: str) -> None:
@@ -1012,7 +1058,7 @@ class MainWindow(QMainWindow):
         p = self.project
         if self.props.current != (cls, name):
             self.props.flush()                                       # typed for the previous one: it goes in first
-        self.selected, self.selected_bus = (cls, name), None
+        self.selected, self.selected_bus, self.group = (cls, name), None, None
         self.sync_actions()
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
         rev = p.revision

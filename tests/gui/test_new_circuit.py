@@ -134,7 +134,7 @@ def test_circuit_without_bases(qtbot, win, tmp_path):
     assert (mapping.voltage_band(win.vmin, win.vmax, win.ctl.results["limits"]) == mapping.UNKNOWN).all()
     assert "2 buses have no voltage base" in win.results.summary.text()
     win._on_pick("bus", 1)
-    assert "no voltage base" in win.props.where.text()
+    assert win.props.node.base.text() == "no voltage base"
 
     # the window suggests them from the start; Cancel changes nothing
     win.act_circuit.trigger()

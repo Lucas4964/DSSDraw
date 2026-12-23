@@ -165,7 +165,7 @@ class Editing(QObject):
         if not objects:
             self._say(self.tr("Select the elements to delete: a bus goes away with its last element"))
             return
-        if w.props.current in objects:
+        if w.props.current is not None and w.props.current in [*objects, w.group]:
             w.props.discard()
         title = self._title(objects)
 

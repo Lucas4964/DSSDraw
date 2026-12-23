@@ -125,7 +125,7 @@ QToolTip { background: #ffffe1; color: %(TEXT)s; border: 1px solid #767676; padd
 QProgressBar { background: #ffffff; border: 1px solid %(LINE)s; text-align: center; }
 QProgressBar::chunk { background: #7fb4d8; }
 QDockWidget { titlebar-close-icon: url(theme:close.svg); titlebar-normal-icon: url(theme:float.svg); }
-QDockWidget::title { background: %(TAB)s; border: 1px solid %(LINE)s; padding: 1px 6px 4px 6px; }
+QDockWidget::title { padding: 2px 6px; }
 QDockWidget::close-button, QDockWidget::float-button { background: transparent; border: 0; padding: 0; }
 QMainWindow::separator { background: %(FACE)s; width: 4px; height: 4px; }
 QSplitter::handle { background: %(FACE)s; }
@@ -171,6 +171,7 @@ def _palette() -> QPalette:
 # ------------------------------------------------------------ title bars (Windows 11)
 _CORNERS, _BORDER, _CAPTION, _CAPTION_TEXT = 33, 34, 35, 36           # DwmSetWindowAttribute
 _DONT_ROUND = 1
+_SET_ICON = 0x80                                                      # a message of Windows
 
 
 def frame(window: QWidget | QWindow) -> None:
@@ -189,6 +190,16 @@ def frame(window: QWidget | QWindow) -> None:
                         (_CAPTION_TEXT, bgr("#ffffff"))):
         v = ctypes.c_uint(value)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, what, ctypes.byref(v), ctypes.sizeof(v))
+    flags = window.flags() if isinstance(window, QWindow) else window.windowFlags()
+    if not flags & Qt.WindowType.WindowSystemMenuHint:                # see plain: Qt gives it the one of the program
+        for size in (0, 1):
+            ctypes.windll.user32.SendMessageW(hwnd, _SET_ICON, wintypes.WPARAM(size), wintypes.LPARAM(0))
+
+
+def plain(window: QWidget) -> None:
+    """The title bar of the dialogs of ATPDraw: no icon, and only the X.  The window is hidden after it."""
+    t = Qt.WindowType
+    window.setWindowFlags(t.Dialog | t.CustomizeWindowHint | t.WindowTitleHint | t.WindowCloseButtonHint)
 
 
 def _on_window(w: QWindow | None) -> None:

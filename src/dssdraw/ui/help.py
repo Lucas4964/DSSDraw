@@ -7,6 +7,7 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QHeaderView, QTableWidget, QTableWidgetItem, QTextBrowser,
                              QVBoxLayout, QWidget)
 
+from ..schema.model import ClassInfo
 from . import theme
 
 
@@ -16,6 +17,42 @@ def _topic(name: str) -> tuple[str, list[str]]:
         return QCoreApplication.translate("Help", text)
 
     return {
+        "component": (tr("Component"), [
+            tr("This window shows what is selected: click an element or a bus on the drawing, and it follows."),
+            tr("The white cells take values. Enter goes to the next one."),
+            tr("OK puts them all in the circuit, in one step of Undo. Cancel, Esc or the X give them up."),
+            tr("Attributes has the main properties of the class, and those the script sets. All properties has every "
+               "one that OpenDSS knows, with its default."),
+            tr("With several elements selected, the window shows what those of a class have in common. "
+               "What you type goes to all of them."),
+        ]),
+        "node": (tr("Node"), [
+            tr("A bus, the voltage of each of its nodes, and what is connected to it."),
+            tr("Nodes 1, 2 and 3 are the phases A, B and C, and 4 is usually the neutral. Node 0 is the ground."),
+            tr("The voltages come from the last calculation (F2). Those in pu need the voltage bases of the circuit: "
+               "OpenDSS > Settings."),
+            tr("A double click on an element opens it."),
+        ]),
+        "connection": (tr("Connection"), [
+            tr("The bus of each terminal, and which of its phases are used: A, B and C are the nodes 1, 2 and 3, "
+               "and N, the neutral conductor, is the node 4."),
+            tr("Nodes has the same choice as OpenDSS writes it. It also takes what the boxes cannot say, such as "
+               "another order (2.3.1) or the ground (0)."),
+            tr("The number of phases follows the boxes, and can also be typed."),
+            tr("kV is the one of OpenDSS: between lines with two or three phases, and from phase to ground with one, "
+               "unless it is connected in delta."),
+        ]),
+        "circuit": (tr("Circuit settings"), [
+            tr("The source is the equivalent of the network that feeds the circuit: its voltage and its short-circuit powers."),
+            tr("The voltage bases are the nominal voltages between lines, one for each level of the circuit. OpenDSS needs "
+               "them to give voltages in pu. Suggest adds those of the source and of the transformers."),
+        ]),
+        "results": (tr("Results"), [
+            tr("What OpenDSS calculated in the last solution. A click on the title of a column sorts the table."),
+            tr("Meters and Profile need an EnergyMeter in the circuit. Monitors needs a Monitor, and a mode with steps in "
+               "time, such as Daily. Faults needs the mode FaultStudy."),
+            tr("The columns with (derived) are ratios made from the values of OpenDSS."),
+        ]),
         "values": (tr("Edit values"), [
             tr("Type over a cell, or double click it. Enter goes to the next row."),
             tr("Ctrl+C and Ctrl+V copy and paste cells, also from Excel. Ctrl+Z undoes, Delete clears the cells."),
@@ -28,9 +65,18 @@ def _topic(name: str) -> tuple[str, list[str]]:
 
 
 def show_topic(name: str, parent: QWidget) -> QDialog:
-    """The help of a window, beside it."""
-    title, paragraphs = _topic(name)
+    """The help of a window."""
+    return _show(*_topic(name), parent)
+
+
+def show_class(ci: ClassInfo, parent: QWidget) -> QDialog:
+    """Every property of a class, as OpenDSS describes it."""
+    return _show(ci.name, [f"{p.name}: {p.help}" for p in ci.properties], parent)
+
+
+def _show(title: str, paragraphs: list[str], parent: QWidget) -> QDialog:
     d = QDialog(parent)
+    theme.plain(d)
     d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     d.setWindowTitle(QCoreApplication.translate("Help", "Help: %s") % title)
     text = QTextBrowser()
@@ -51,6 +97,7 @@ class KeysDialog(QDialog):
 
     def __init__(self, win):
         super().__init__(win)
+        theme.plain(self)
         self.setWindowTitle(self.tr("Keys and mouse"))
         rows = [
             (self.tr("Mouse on the drawing"), ""),
@@ -84,7 +131,7 @@ class KeysDialog(QDialog):
         t = QTableWidget(len(rows), 2)
         t.horizontalHeader().hide()
         t.verticalHeader().hide()
-        t.verticalHeader().setDefaultSectionSize(20)
+        t.verticalHeader().setDefaultSectionSize(theme.ROW)
         t.setEditTriggers(t.EditTrigger.NoEditTriggers)
         t.setSelectionMode(t.SelectionMode.NoSelection)
         for r, (key, what) in enumerate(rows):

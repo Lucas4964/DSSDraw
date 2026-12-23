@@ -54,6 +54,7 @@ from .recovery import RecoveryCopy
 _CONSOLE_SESSION_ONLY = {"set", "select"}
 _DETAILS = ("elements", "sequence", "meters", "monitors", "profile")       # tables and curves of a solution
 CRLF = "\r\n"
+AT_ONCE = 8              # calls sent to an engine without waiting: many more fill its pipe both ways, and it stops
 
 
 @dataclass
@@ -812,6 +813,30 @@ class ProjectController(QObject):
             return defined, operating, locs, written_props(s.doc, s.prov, s.schema, cls, name)
 
         return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
+
+    def request_group(self, cls: str, names: tuple[str, ...], wanted, on_result) -> Future | None:
+        """The defined values of several objects of a class, and the names (lower case) of the properties
+        that the script sets for any of them.  No answer if they are not ``wanted()`` any more."""
+        s = self.session
+        if s is None:
+            return None
+
+        def job():
+            pw = curated.per_winding().get(cls.lower())
+            per = tuple(sorted(pw["names"])) if pw else ()
+            got, written = [], set()
+            for k in range(0, len(names), AT_ONCE):
+                if not wanted():
+                    return None
+                asked = [s.engine.submit("object_properties", cls, n, per) for n in names[k:k + AT_ONCE]]
+                got += [d for f in asked if (d := f.result(timeout=30)) is not None]
+                for n in names[k:k + AT_ONCE]:
+                    written |= written_props(s.doc, s.prov, s.schema, cls, n)
+            return (got, written) if got else None
+
+        many = len(names) > 200
+        return self._run(self.session_exec, self.tr("Reading values") if many else "", job,
+                         lambda v: v is not None and on_result(*v), quiet=not many)
 
     def request_table(self, cls: str, name: str, on_result) -> Future | None:
         """The lists or matrices of an object, to edit them in a grid."""

@@ -2,9 +2,9 @@
 
 Modes
   select : click selects (again at the same point: the next thing under it), with Shift it
-           adds to the selection or takes from it; double click opens the properties, right
-           click a menu: the one of the element, or on an empty place the one to choose a
-           component; Shift + right click turns the element;
+           adds to the selection or takes from it; double click opens the element, the bus or
+           the whole group it is in, right click a menu: the one of the element, or on an empty
+           place the one to choose a component; Shift + right click turns the element;
            drag a symbol or a bus, or the whole selection, to move it - wires and
            lines follow, Shift carries a bus's loads and sources along; drag on
            empty space or on a line draws a selection rectangle.  The terminals of the
@@ -52,7 +52,7 @@ _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0
 
 class CanvasView(QGraphicsView):
     picked = pyqtSignal(str, int)                   # ("element"|"bus"|"", index)
-    activated = pyqtSignal(str, int)                # double click: ("element"|"bus", index)
+    activated = pyqtSignal(str, int)                # double click: ("element"|"bus", index), or ("group", -1)
     menu_requested = pyqtSignal(str, int, QPoint)   # right click on something (("", -1): an empty place), global position
     turn_requested = pyqtSignal(str, int)           # right click with Shift, on the same
     tool_menu_requested = pyqtSignal(QPoint)        # right click with a tool, global position
@@ -93,6 +93,7 @@ class CanvasView(QGraphicsView):
         self.selected_elems: list[int] = []
         # last click: position, what was under it, which was taken, which had been taken before
         self._cycle: tuple | None = None
+        self._group: tuple | None = None            # selected before that click, if it was on one of these
         self._press: QPoint | None = None
         self._pan_from: QPoint | None = None
         self._panned = False                        # the pan moved: not a right click
@@ -525,6 +526,10 @@ class CanvasView(QGraphicsView):
             return
         if self._pan_from is not None or self._press is not None or self._pressed_in != SELECT:
             return                                       # (its first click put a component in its place)
+        if self._cycled(pos) and self._group is not None:
+            self.select_group(*self._group)
+            self.activated.emit("group", -1)
+            return
         if self._cycled(pos) and self._cycle[3] is not None:
             # the first of the two clicks went on to the next thing under the pointer:
             # open what was selected before it
@@ -645,6 +650,8 @@ class CanvasView(QGraphicsView):
             if self.mode == ATTACH:
                 self.attach_clicked.emit(*(hit if hit else ("", -1)))
             else:
+                group = self.selected_buses, self.selected_elems
+                self._group = group if len(self.selected_elems) > 1 and self._is_selected(hit) else None
                 self.picked.emit(*(hit if hit else ("", -1)))
         self._press = None
 

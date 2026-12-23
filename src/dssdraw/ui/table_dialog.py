@@ -500,6 +500,7 @@ class TableDialog(QDialog):
     def __init__(self, table: tables.Table, parent=None):
         super().__init__(parent)
         self.table = table
+        theme.plain(self)
         self.setWindowTitle(self.tr("Edit values: %s.%s") % (table.cls, table.name))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setModal(True)

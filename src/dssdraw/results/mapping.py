@@ -37,6 +37,18 @@ def bus_vpu(model: CircuitModel, node_names: list[str], node_vpu: np.ndarray,
     return vmin, vmax
 
 
+def node_voltages(model: CircuitModel, j: int, res: dict) -> dict[int, tuple[float, float]]:
+    """node -> (pu, kV to the ground) of a bus; the pu is NaN if it has no voltage base."""
+    bus, base = model.bus_names[j].lower(), float(model.bus_kv[j]) / 3 ** 0.5
+    in_volts = base <= 0 or bus in {b.lower() for b in res["no_base"]}
+    out = {}
+    for name, v in zip(res["node_names"], res["node_vpu"].tolist()):
+        b, _, node = name.rpartition(".")
+        if b.lower() == bus:
+            out[int(node)] = (float("nan"), v / 1000.0) if in_volts else (v, v * base)
+    return out
+
+
 def voltage_band(vmin: np.ndarray, vmax: np.ndarray, limits: dict[str, float]) -> np.ndarray:
     out = np.full(vmin.shape, UNKNOWN, dtype=np.int8)
     ok = ~np.isnan(vmin)

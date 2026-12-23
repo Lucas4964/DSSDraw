@@ -298,8 +298,8 @@ def test_the_menu_of_a_group(qtbot, window, case_copy):  # noqa: F811
     mouse.click(view, _sym_px(win, "Load.692"), mouse.RIGHT)                       # on a member: the group stays
     assert len(view.selected_elems) == 2
     texts = [a.text().replace("&", "") for a in win.menu.actions() if not a.isSeparator()]
-    assert texts == ["Enabled", "Cut", "Copy", "Delete", "Duplicate", "Rotate R", "Rotate L", "Flip", "Align"]
-    enabled = win.menu.actions()[0]
+    assert texts == ["Open", "Enabled", "Cut", "Copy", "Delete", "Duplicate", "Rotate R", "Rotate L", "Flip", "Align"]
+    enabled = win.menu.actions()[1]
     assert enabled.isChecked()
     _change(qtbot, win, enabled.trigger)
     win.menu.close()

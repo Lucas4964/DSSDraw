@@ -7,8 +7,8 @@ it: the user chooses, and both the choice and the place are remembered.
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QGuiApplication
-from PyQt6.QtWidgets import QDockWidget, QMainWindow, QWidget
+from PyQt6.QtGui import QColor, QGuiApplication, QPainter
+from PyQt6.QtWidgets import QDockWidget, QMainWindow, QStyleOptionDockWidget, QWidget
 
 from . import settings, theme
 
@@ -79,8 +79,9 @@ class ToolWindow(QDockWidget):
                                             Qt.Orientation.Vertical)
         else:
             self.setFloating(True)
-            self._place()
-            self.show()
+            if not self.isVisible():
+                self._place()
+                self.show()
 
     def _join(self) -> None:
         """Share the side with the windows already docked there, one tab for each."""
@@ -106,6 +107,13 @@ class ToolWindow(QDockWidget):
         # while it floats only the menu or its button docks it: not a drag that ends near a
         # side, nor a double click on the title bar (see event)
         self.setAllowedAreas(Qt.DockWidgetArea.NoDockWidgetArea if floating else _AREAS[self.side])
+        if floating:                                    # Qt gives it the frame of a tool palette
+            shown, place = self.isVisible(), self.place
+            theme.plain(self)                           # (this hides it, see _on_visible)
+            self.place = place
+            if shown:
+                self._place()
+                self.show()
         self.docked.emit(not floating)
 
     def _on_visible(self, visible: bool) -> None:
@@ -116,6 +124,21 @@ class ToolWindow(QDockWidget):
         if e.type() == QEvent.Type.NonClientAreaMouseButtonDblClick and self.isFloating():
             return True
         return super().event(e)
+
+    def paintEvent(self, e) -> None:
+        """Its title while it is docked (Qt cuts the text of one with a style sheet)."""
+        if self.isFloating():
+            return super().paintEvent(e)
+        o = QStyleOptionDockWidget()
+        self.initStyleOption(o)
+        p = QPainter(self)
+        p.fillRect(o.rect, theme.brush(theme.TAB))
+        p.setPen(QColor(theme.LINE))
+        p.drawRect(o.rect.adjusted(0, 0, -1, -1))
+        p.setPen(QColor(theme.TEXT))
+        room = o.rect.adjusted(7, 0, -40, 0)
+        p.drawText(room, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(o.title, Qt.TextElideMode.ElideRight, room.width()))
 
     def showEvent(self, e) -> None:
         if self.isWindow():

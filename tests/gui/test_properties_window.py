@@ -7,13 +7,14 @@ import threading
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtGui import QColor, QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QComboBox, QMessageBox
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QComboBox, QMessageBox
 
 import mouse
+from dssdraw.ui import theme
 from dssdraw.ui.main_window import MainWindow
-from dssdraw.ui.property_panel import COL_NAME, COL_UNIT, COL_VALUE
+from dssdraw.ui.property_panel import ALL, ATTRIBUTES, COL_NAME, COL_UNIT, COL_VALUE
 from test_navigation import T, _bus_px, _near, _open, window  # noqa: F401
 from test_symbols import _sym_px
 
@@ -54,6 +55,23 @@ def _line_px(win, bus1, bus2):
     return _bus_px(win, bus1) * 0.35 + _bus_px(win, bus2) * 0.65
 
 
+def _tab(win, k):
+    """Click a tab of the window."""
+    bar = win.props.tabs.tabBar()
+    QTest.mouseClick(bar, mouse.LEFT, pos=bar.tabRect(k).center())
+    assert win.props.tabs.currentIndex() == k
+
+
+def _tabs(win) -> list[str]:
+    t = win.props.tabs
+    return [t.tabText(k) for k in range(t.count()) if t.isTabVisible(k)]
+
+
+def _float(dock):
+    """The button in the title bar of a docked window."""
+    dock.findChild(QAbstractButton, "qt_dockwidget_floatbutton").click()
+
+
 LOAD_MENU = ["Open", "Connection...", "Enabled", "Cut", "Copy", "Delete", "Duplicate", "Rotate R", "Rotate L", "Flip"]
 
 
@@ -89,7 +107,7 @@ def test_double_click_opens_one_window(qtbot, window, case_copy):  # noqa: F811
     for _ in range(2):
         _double_click(view, _bus_px(win, "671"))
         assert win.selected is None and win.selected_bus.lower() == "671"
-        assert win.props.title.text().lower() == "bus 671" and "kV base" in win.props.where.text()
+        assert dock.windowTitle() == "Node: 671" and _tabs(win) == ["Node"]
 
     # nothing there: nothing selected, nothing to delete
     mouse.click(view, QPoint(15, 15))
@@ -104,7 +122,7 @@ def test_double_click_opens_one_window(qtbot, window, case_copy):  # noqa: F811
     assert not _drop_at_side(qtbot, win, dock)
     dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
     assert _drop_at_side(qtbot, win, dock)                         # (Qt's own behaviour: the drop above was a real one)
-    win.props.dock_button.click()
+    _float(dock)
     assert dock.isFloating() and dock.allowedAreas() == Qt.DockWidgetArea.NoDockWidgetArea
 
     # Esc closes; it opens again where it was left
@@ -202,7 +220,7 @@ def test_delete_takes_what_was_clicked(qtbot, window, case_copy):  # noqa: F811
     gate.set()
     win.ctl.session_exec.submit(lambda: None).result(timeout=20)
     qtbot.wait(100)
-    assert win.props.title.text() == "Bus 645" and win.props.current is None
+    assert win.props_dock.windowTitle() == "Node: 645" and win.props.current is None
 
 
 def _cell(win, prop, winding=None):
@@ -265,7 +283,7 @@ def test_edit_in_the_window(qtbot, window, case_copy):  # noqa: F811
     _t, row, col = _cell(win, "kW")
     assert t.item(row, col).background().style() == Qt.BrushStyle.NoBrush
     for c in (COL_NAME, COL_UNIT):
-        assert t.item(row, c).background().color() == props.fixed_color
+        assert t.item(row, c).background().color() == QColor(theme.FACE)
         assert not t.item(row, c).flags() & Qt.ItemFlag.ItemIsEditable
     QTest.mouseClick(t.viewport(), mouse.LEFT, pos=t.visualItemRect(t.item(row, COL_NAME)).center())
     assert (t.currentRow(), t.currentColumn()) == (row, col) and "kW" in props.help.toPlainText()
@@ -317,11 +335,11 @@ def test_edit_in_the_window(qtbot, window, case_copy):  # noqa: F811
     assert not props.pending
 
     # the default column stands back, in the theme's secondary colour
-    props.all_button.click()
+    _tab(win, ALL)
     c = t.columnCount() - 1
     default = t.item(_cell(win, "kW")[1], c)
-    assert t.horizontalHeaderItem(c).text() == "Default" and not t.isColumnHidden(c) and default.text() == "10"
-    assert default.foreground().color() == win.palette().color(win.palette().ColorRole.PlaceholderText)
+    assert t.horizontalHeaderItem(c).text() == "DEFAULT" and not t.isColumnHidden(c) and default.text() == "10"
+    assert default.foreground().color() == QColor(theme.DISABLED)
 
 
 def test_typed_values_are_not_lost(qtbot, window, case_copy, monkeypatch):  # noqa: F811
@@ -402,45 +420,47 @@ def test_refused_values_stay_in_the_window(qtbot, window, case_copy, monkeypatch
     assert b"kW=1200" in _file(win)
 
 
-def test_essentials_and_all(qtbot, window, case_copy):  # noqa: F811
+def test_attributes_and_all_properties(qtbot, window, case_copy):  # noqa: F811
     win, props, t = window, window.props, window.props.table
     master = case_copy("ieee13")
     master.write_bytes(master.read_bytes().replace(b"New Load.692 ", b"New Load.692 vminpu=0.8 "))
     _open(qtbot, win, master)
 
-    # the short list; what the script sets is there even if the list does not have it
+    # the short list, in the order of ATPDraw; what the script sets is there even if the list does not have it
     _choose(qtbot, win, "Load", "671")
-    short = ["phases", "kV", "kW", "pf", "model", "yearly", "daily", "conn", "kvar", "status"]
-    assert _visible(win) == short and props.count.text() == "11 of 42"
-    assert t.isColumnHidden(t.columnCount() - 1)                                     # no Default here
+    win.open_properties()
+    short = ["phases", "conn", "kV", "kW", "pf", "kvar", "model", "daily", "yearly", "status"]
+    assert _tabs(win) == ["Attributes", "All properties"] and win.props_dock.windowTitle() == "Component: Load.671"
+    assert _visible(win) == short and "11 of 42" in props.tabs.tabToolTip(ATTRIBUTES)
+    assert [t.horizontalHeaderItem(c).text() for c in range(t.columnCount()) if not t.isColumnHidden(c)] == [
+        "PROPERTY", "UNIT", "VALUE"]
     _choose(qtbot, win, "Load", "692")
-    assert "Vminpu" in _visible(win) and props.count.text() == "12 of 42"
+    assert _visible(win) == short + ["Vminpu"] and "12 of 42" in props.tabs.tabToolTip(ATTRIBUTES)
 
     # all of them, and back; what was typed stays
     _type(win, "kW", "171")
-    props.all_button.click()
-    assert props.count.text() == "42 of 42" and len(_visible(win)) == 41 and props.terminals.rowCount() == 1
+    _tab(win, ALL)
+    assert "42 of 42" in props.tabs.tabToolTip(ALL) and len(_visible(win)) == 41 and props.terminals.rowCount() == 1
     assert props.value("kW") == "171"
+    _tab(win, ATTRIBUTES)
+    assert props.value("kW") == "171" and _visible(win) == short + ["Vminpu"]
     props.discard()
 
     # a class without a list shows everything, with nothing to choose
     _choose(qtbot, win, "Spectrum", "defaultload")
-    props.essentials_button.click()
     n = len(win.ctl.schema.cls("Spectrum").properties)
-    assert len(_visible(win)) == n and props.essentials_button.isHidden() and props.count.isHidden()
-    assert props.terminals.isHidden() and props.enabled.isHidden()
+    assert len(_visible(win)) == n and _tabs(win) == ["Attributes", "Characteristic"]
+    assert props.terminals.isHidden() and props.enabled.isHidden() and props.connection_button.isHidden()
 
     # the choice is kept
-    props.all_button.click()
-    w = MainWindow()
-    qtbot.addWidget(w)
-    assert w.props.show_all and w.props.all_button.isChecked()
-    w.props.essentials_button.click()
-    w.close()
-    w = MainWindow()
-    qtbot.addWidget(w)
-    assert not w.props.show_all and w.props.essentials_button.isChecked()
-    w.close()
+    _choose(qtbot, win, "Load", "671")
+    _tab(win, ALL)
+    for on in (True, False):
+        w = MainWindow()
+        qtbot.addWidget(w)
+        assert w.props.show_all == on
+        w.props.set_show_all(False)
+        w.close()
 
 
 TWO_WAYS = b"""clear
@@ -468,12 +488,13 @@ def test_windings_side_by_side(qtbot, window, tmp_path):  # noqa: F811
 
     for name, n in (("one", 2), ("two", 3)):                       # written with wdg= and with lists
         _choose(qtbot, win, "Transformer", name)
-        props.essentials_button.click()
-        assert [t.horizontalHeaderItem(COL_VALUE + k).text() for k in range(n)] == [f"Winding {k + 1}" for k in range(n)]
+        win.open_properties()
+        _tab(win, ATTRIBUTES)
+        assert [t.horizontalHeaderItem(COL_VALUE + k).text() for k in range(n)] == [f"WINDING {k + 1}" for k in range(n)]
         row = _cell(win, "XHL")[1]
         assert t.columnSpan(row, COL_VALUE) == n and t.columnSpan(_cell(win, "kV", 1)[1], COL_VALUE) == 1
         assert not {"wdg", "buses", "kVs", "kVAs", "conns"} & set(_visible(win))
-        assert x.rowCount() == n and x.horizontalHeaderItem(0).text() == "Winding"
+        assert x.rowCount() == n and x.horizontalHeaderItem(0).text() == "WINDING"
         assert [props.value("kV", w) for w in (1, 2)] == ["12.47", "0.48"]
         old = [props.value("tap", w) for w in range(1, n + 1)]
         edit("tap", "1.025", 2)
@@ -481,7 +502,8 @@ def test_windings_side_by_side(qtbot, window, tmp_path):  # noqa: F811
         first = props.value("bus", 1)
         edit("bus", f"new{name}.1.2.3.0", 2)
         assert props.value("bus", 1) == first and x.item(1, 1).text() == "A B C gnd"
-        props.all_button.click()
+        win.open_properties()
+        _tab(win, ALL)
         assert "?" not in [props.value("Rneut", w) for w in range(1, n + 1)]
         # reading the windings one by one leaves the model as the script says
         assert win.ctl.session_exec.submit(win.project.session.check_consistency).result(timeout=T) == []
@@ -489,7 +511,8 @@ def test_windings_side_by_side(qtbot, window, tmp_path):  # noqa: F811
     # one winding at a time where the engine has no list
     edit("Rneut", "7", 1)
     assert props.value("Rneut", 1) == "7" and props.value("Rneut", 2) != "7"
-    props.essentials_button.click()
+    win.open_properties()
+    _tab(win, ATTRIBUTES)
     assert "Rneut" in _visible(win)                                 # the script sets it now
 
     # the phases a connection uses, as written or as OpenDSS takes them
@@ -498,14 +521,14 @@ def test_windings_side_by_side(qtbot, window, tmp_path):  # noqa: F811
         assert x.item(0, 1).text() == phases
 
 
-def test_operating_values_only_if_they_differ(qtbot, window, case_copy):  # noqa: F811
+def test_solved_values_only_if_they_differ(qtbot, window, case_copy):  # noqa: F811
     win, dock, t = window, window.props_dock, window.props.table
     _open(qtbot, win, case_copy("ieee13"))
     _choose(qtbot, win, "Transformer", "reg1")
     win.open_properties()
 
     def column():
-        c = next(c for c in range(t.columnCount()) if t.horizontalHeaderItem(c).text() == "Operating")
+        c = next(c for c in range(t.columnCount()) if t.horizontalHeaderItem(c).text() == "SOLVED")
         return None if t.isColumnHidden(c) else c
 
     # the shortcuts work from the window (Qt delivers them only to the window in front)
@@ -521,6 +544,7 @@ def test_operating_values_only_if_they_differ(qtbot, window, case_copy):  # noqa
     qtbot.waitUntil(lambda: column() is not None, timeout=T)        # the regulator moved its tap
     row = _cell(win, "tap", 2)[1]
     assert t.item(row, column()).text().split(", ")[1] != win.props.value("tap", 2)
+    assert t.item(_cell(win, "kV", 1)[1], column()).text() == "" and not t.horizontalScrollBar().isVisible()
     _choose(qtbot, win, "Load", "671")
     assert column() is None                                         # nothing to tell
     _type(win, "kW", "1200")
@@ -542,7 +566,7 @@ def test_docking_keeps_the_circuit_in_view(qtbot, window, case_copy):  # noqa: F
                     and 0 < _bus_px(win, rightmost).x() < view.viewport().width(), timeout=T)
     assert view.width() <= width
     # but a view the user chose does not change
-    win.props.dock_button.click()
+    _float(win.props_dock)
     qtbot.wait(400)
     view.pan_by(40, 25)
     zoom, at = view.pixel(), view.mapToScene(QPoint(0, 0))
@@ -572,7 +596,7 @@ def test_dock_choice_is_remembered(qtbot, case_copy):
     dock.setGeometry(place)
     win.props.dock_button.click()
     assert not dock.isFloating() and dock.isVisible() and win.dockWidgetArea(dock) == right
-    assert win.props.dock_button.text() == "Float"
+    assert win.props.dock_button.isHidden()
     qtbot.waitUntil(lambda: win.center.width() < free - 300, timeout=T)              # it takes its side again
     QTest.keyClick(win.props.table, Qt.Key.Key_Escape)
     assert dock.isVisible()
@@ -581,9 +605,9 @@ def test_dock_choice_is_remembered(qtbot, case_copy):
     win = start()                                                  # docked, as it was left
     dock = win.props_dock
     assert not dock.isFloating() and dock.isVisible() and win.dockWidgetArea(dock) == right
-    win.props.dock_button.click()
+    _float(dock)
     assert dock.isFloating() and dock.isVisible() and dock.geometry() == place
-    assert win.props.dock_button.text() == "Dock on the right"
+    assert win.props.dock_button.isVisible()
     moved = place.translated(35, 20)
     dock.setGeometry(moved)
     win.close()
@@ -598,7 +622,7 @@ def test_dock_choice_is_remembered(qtbot, case_copy):
     # a place on a screen that is gone: back to the first place
     from dssdraw.ui import settings
 
-    settings.store().setValue("properties/geometry", QRect(90_000, 90_000, 400, 400))
+    settings.store().setValue("component/place", QRect(90_000, 90_000, 400, 400))
     win = start()
     win.open_properties()
     assert screen.intersects(win.props_dock.geometry())

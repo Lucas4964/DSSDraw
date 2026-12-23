@@ -165,7 +165,7 @@ def test_f5_solves_first_and_f8_goes_to_the_curves(qtbot, window, tmp_path):  # 
     win.results_dock.close()
     win.act_plot.trigger()
     qtbot.waitUntil(lambda: win.results_dock.isVisible(), timeout=T)
-    assert win.results.currentWidget() is win.results.monitor_page and win.results.monitor_chart.ax.lines
+    assert win.results.tabs.currentWidget() is win.results.monitor_page and win.results.monitor_chart.ax.lines
 
 
 def test_the_simulation_tab_says_what_it_will_use(qtbot, window, tmp_path):  # noqa: F811

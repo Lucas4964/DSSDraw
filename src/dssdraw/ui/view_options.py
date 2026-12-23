@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDialog, QDi
                              QLabel, QPushButton, QRadioButton, QTabWidget, QVBoxLayout, QWidget)
 
 from ..viz.network import KV_COLORS, KV_LIMITS
-from . import settings
+from . import settings, theme
 
 
 @dataclass(frozen=True)
@@ -83,6 +83,7 @@ class OptionsDialog(QDialog):
 
     def __init__(self, options: ViewOptions, parent=None):
         super().__init__(parent)
+        theme.plain(self)
         self.setWindowTitle(self.tr("View options"))
         self.options = options
         self.black, self.by_level = QRadioButton(self.tr("Black")), QRadioButton(self.tr("By voltage level"))

@@ -171,6 +171,7 @@ class ClassDialog(QDialog):
 
     def __init__(self, schema: sm.Schema, parent=None):
         super().__init__(parent)
+        theme.plain(self)
         self.setWindowTitle(self.tr("All classes"))
         self.filter = QLineEdit(placeholderText=self.tr("Filter"))
         self.list = QListWidget()

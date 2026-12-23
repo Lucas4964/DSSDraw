@@ -38,10 +38,11 @@ def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
 
     # inspect: generic property table straight from the engine + provenance
     win._select_object("Line", "650632")
-    line = win.ctl.schema.cls("Line")
-    qtbot.waitUntil(lambda: win.props.table.rowCount() == len(line.properties), timeout=T)
+    qtbot.waitUntil(lambda: win.props.current == ("Line", "650632"), timeout=T)
+    win.props.set_show_all(True)
+    assert win.props.table.rowCount() == len(win.ctl.schema.cls("Line").properties) - 2          # (without its two buses)
     assert win.props.value("bus1").lower().startswith("rg60") and win.props.value("linecode").lower() == "mtx601"
-    assert win.props.terminals.rowCount() == 2 and "IEEE13Nodeckt.dss:" in win.props.title.toolTip()
+    assert win.props.terminals.rowCount() == 2 and "IEEE13Nodeckt.dss:" in win.props.name.toolTip()
     assert win.scene.sel.boundingRect().isValid()
 
     # solve on the Study engine and colour by voltage
@@ -54,11 +55,11 @@ def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
     assert win.scene.net.overlay is not None
     assert win.results.table.rowCount() > 0
 
-    # operating values now appear next to the defined ones
+    # solved values now appear next to the defined ones
     win._select_object("Transformer", "reg1")
     qtbot.waitUntil(lambda: win.props.current == ("Transformer", "reg1"), timeout=T)
     head = win.props.table.horizontalHeaderItem
-    c = next(c for c in range(win.props.table.columnCount()) if head(c).text() == "Operating")
+    c = next(c for c in range(win.props.table.columnCount()) if head(c).text() == "SOLVED")
     assert not win.props.table.isColumnHidden(c)                 # the tap moved
 
     # picking on the canvas selects the element under the cursor

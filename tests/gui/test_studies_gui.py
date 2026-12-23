@@ -49,7 +49,7 @@ def test_study_results_and_overlays(qtbot, window, tmp_path, case_copy):
         win.ctl.run_study(StudySpec("daily", number=24, stepsize="1h"))
     r = win.results
     assert r.monitor.count() == 1 and r.channels.count() >= 2
-    assert r.meters.rowCount() > 0 and r.elements.rowCount() >= 1
+    assert r.meters.rowCount() > 0 and {"Line.l1", "Load.l"} <= {n for n in r.elements.values.names}
     assert r.monitor_chart.ax.lines                                  # the monitor is plotted
     for mode in (COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE):
         win.color_mode.setCurrentIndex(mode)

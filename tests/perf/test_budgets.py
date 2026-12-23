@@ -40,4 +40,33 @@ def test_8500_open_render_pick(qtbot, case_copy):
     assert t_props <= 0.1, f"property panel {t_props * 1000:.0f} ms"
     print(f"\n8500: open {t_open:.2f} s, worst frame {frame * 1000:.1f} ms, drag {r["drag"] * 1000:.1f} ms, pick {per_pick * 1000:.2f} ms, "
           f"props {t_props * 1000:.0f} ms")
+
+    # the tables of the elements: another element <= 50 ms, another quantity of all of them <= 200 ms
+    win.show()
+    win.act_results.trigger()
+    qtbot.waitUntil(lambda: win.results.elements.values is not None, timeout=T)
+    e, box = win.results.elements, win.results.elements.quantity
+    win.results.tabs.setCurrentWidget(e)
+    e._pick("")
+    e._fill()
+
+    def choose(title: str) -> None:
+        box.setCurrentIndex(next(k for k in range(box.count()) if getattr(box.itemData(k), "title", "") == title))
+        box.activated.emit(box.currentIndex())
+
+    def worst(actions) -> float:
+        out = []
+        for act in actions:
+            t = time.perf_counter()
+            act()
+            e.table.viewport().repaint()
+            out.append(time.perf_counter() - t)
+        return max(out)
+
+    assert e.table.model().rowCount() > 6000
+    everything = worst([lambda title=title: choose(title) for title in ("Current (A)", "Active Power (kW)", "Summary")])
+    lines = [("Line", n) for n in win.project.objects["Line"][:2000:100]]
+    one = worst([lambda who=who: e.follow(*who) for who in lines])
+    print(f"8500: another quantity of all {everything * 1000:.0f} ms, another element {one * 1000:.0f} ms")
+    assert everything <= 0.2 and one <= 0.05
     win.close()

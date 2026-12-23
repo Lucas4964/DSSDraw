@@ -147,7 +147,7 @@ def test_f5_solves_first_and_f8_goes_to_the_curves(qtbot, window, tmp_path):  # 
     win.ctl.solved.connect(lambda _res: solves.append(1))
     assert not win.results_dock.isVisible()
     win.act_results.trigger()
-    qtbot.waitUntil(lambda: win.results_dock.isVisible() and win.results.elements.rowCount() > 0, timeout=T)
+    qtbot.waitUntil(lambda: win.results_dock.isVisible() and win.results.elements.values is not None, timeout=T)
     assert len(solves) == 1 and win.results.table.rowCount() == 2
     win.results_dock.close()
     win.act_results.trigger()                                              # nothing changed: just open it

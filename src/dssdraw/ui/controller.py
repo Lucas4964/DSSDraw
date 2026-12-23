@@ -44,6 +44,7 @@ from ..project.renaming import why_fixed
 from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
 from ..project.tables import read_table
 from ..project.writers import written_props
+from ..results.quantities import Values
 from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PC, PD, SOURCE, Schema
@@ -53,7 +54,7 @@ from .recovery import RecoveryCopy
 # Console commands that change the circuit but are session settings rather
 # than circuit content: they run on the Study engine only.
 _CONSOLE_SESSION_ONLY = {"set", "select"}
-_DETAILS = ("elements", "sequence", "meters", "monitors", "profile")       # tables and curves of a solution
+_DETAILS = ("elements", "sequence", "meters", "monitors", "profile", "values")     # tables and curves of a solution
 CRLF = "\r\n"
 AT_ONCE = 8              # calls sent to an engine without waiting: many more fill its pipe both ways, and it stops
 
@@ -618,10 +619,17 @@ class ProjectController(QObject):
             self.study_revision = revision
         return self.study
 
+    def _prefixes(self, *categories: str) -> tuple[str, ...]:
+        return tuple(f"{c.name}." for c in self.schema.classes.values() if c.category in categories) if self.schema else ()
+
     def pd_prefixes(self) -> tuple[str, ...]:
-        if not self.schema:
-            return ("Line.", "Transformer.")
-        return tuple(f"{c.name}." for c in self.schema.classes.values() if c.category == PD)
+        return self._prefixes(PD) or ("Line.", "Transformer.")
+
+    def _details(self, study: EngineProcess, *more: str) -> dict:
+        """The tables and curves of the solution of an engine (on the study thread, where they are also prepared)."""
+        got = study.call("study_results", _DETAILS + more, self.pd_prefixes(), self._prefixes(PC, SOURCE))
+        got["values"] = Values(got["values"]) if "names" in got["values"] else None
+        return got
 
     def _overlay_and_revision(self) -> tuple[dict[str, bytes], int]:
         s = self.session
@@ -632,7 +640,7 @@ class ProjectController(QObject):
         res, study = self.results, self.study
         if res is None or study is None:
             return None
-        which = tuple(f"{c.name}." for c in self.schema.classes.values() if c.category in (PC, SOURCE))
+        which = self._prefixes(PC, SOURCE)
 
         def ok(got: dict) -> None:
             if self.results is res:                    # (another solution asks for its own)
@@ -651,8 +659,7 @@ class ProjectController(QObject):
                 res.update(got)
                 on_result()
 
-        return self._run(self.study_exec, self.tr("Reading the results"),
-                         lambda: study.call("study_results", _DETAILS, self.pd_prefixes()), ok)
+        return self._run(self.study_exec, self.tr("Reading the results"), lambda: self._details(study), ok)
 
     def request_options(self, on_result) -> Future | None:
         """What the script leaves set: mode, number, step size, hour, load multiplier, control mode."""
@@ -738,12 +745,9 @@ class ProjectController(QObject):
                 r = st.call("command", cmd)
                 if r.error_code:
                     errors.append(f"{cmd}: {r.error_text.strip().splitlines()[0][:200]}")
-            what = _DETAILS
-            if spec.mode.lower() == "faultstudy":
-                what += ("faults",)
             res = st.call("solution_results", self.pd_prefixes())
             res["missing_bases"] = self._missing_bases(st)
-            res.update(st.call("study_results", what, self.pd_prefixes()))
+            res.update(self._details(st, *(["faults"] if spec.mode.lower() == "faultstudy" else [])))
             res["revision"], res["study"], res["errors"] = rev, spec, errors
             res["solve_error"] = (0, "")
             return res

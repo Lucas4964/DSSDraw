@@ -6,13 +6,15 @@ Nothing reaches the circuit before OK, which makes one single edit.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QAbstractTableModel, QItemSelectionModel, QLocale, QModelIndex, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import (QAbstractTableModel, QEvent, QItemSelectionModel, QLocale, QModelIndex, QObject, QPointF, QRectF, Qt,
+                          pyqtSignal)
 from PyQt6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
-                             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QTableView,
+                             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSizePolicy, QTableView,
                              QTabWidget, QVBoxLayout, QWidget)
 
 from ..project import tables
@@ -22,6 +24,53 @@ from . import help, settings, theme
 def clipboard():
     """The clipboard of the system (the tests use one of their own)."""
     return QGuiApplication.clipboard()
+
+
+_NUMBER = re.compile(r"-?(\d{1,3}(,\d{3})+|\d*)(\.\d*)?(e[+-]?\d+)?")
+
+
+def copy_cells(view: QAbstractItemView, titles: bool = False, rows: int | None = None) -> None:
+    """The selection as a spreadsheet expects it: tabs, and the decimal sign of the system.  ``titles``: with
+    those of the columns.  ``rows``: how many have values, if not all."""
+    model, point = view.model(), QLocale.system().decimalPoint()
+    lines, cols = set(), set()
+    for block in view.selectionModel().selection():
+        lines.update(range(block.top(), block.bottom() + 1))
+        cols.update(range(block.left(), block.right() + 1))
+
+    def text(r: int, c: int) -> str:
+        said = str(model.index(r, c).data() or "")
+        return said.replace(",", "").replace(".", point) if _NUMBER.fullmatch(said) else said
+
+    out = ["\t".join(text(r, c) for c in sorted(cols)) for r in sorted(lines) if rows is None or r < rows]
+    if titles and out:
+        out.insert(0, "\t".join(str(model.headerData(c, Qt.Orientation.Horizontal) or "") for c in sorted(cols)))
+    if out:
+        clipboard().setText("\n".join(out))
+
+
+class Copying(QObject):
+    """Ctrl+C and the right button of a table that is only read."""
+
+    def __init__(self, view: QAbstractItemView):
+        super().__init__(view)
+        self.view, self.menu = view, QMenu(view)
+        self.menu.addAction(self.tr("Copy") + "\tCtrl+C", lambda: copy_cells(view))
+        self.menu.addAction(self.tr("Copy with titles"), lambda: copy_cells(view, titles=True))
+        view.installEventFilter(self)
+        view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        view.customContextMenuRequested.connect(self._open)
+
+    def _open(self, pos) -> None:
+        for a in self.menu.actions():
+            a.setEnabled(self.view.selectionModel().hasSelection())
+        self.menu.popup(self.view.viewport().mapToGlobal(pos))
+
+    def eventFilter(self, _view, event) -> bool:
+        if event.type() == QEvent.Type.KeyPress and event.matches(QKeySequence.StandardKey.Copy):
+            copy_cells(self.view)
+            return True
+        return False
 
 
 class Grid(QAbstractTableModel):
@@ -210,15 +259,7 @@ class GridView(QTableView):
             super().keyPressEvent(event)
 
     def copy(self) -> None:
-        """The selection as a spreadsheet expects it: tabs, and the decimal sign of the system."""
-        cells = sorted((i.row(), i.column()) for i in self.selectedIndexes())
-        if not cells:
-            return
-        point = QLocale.system().decimalPoint()
-        cols = sorted({c for _, c in cells})
-        lines = ["\t".join(self.grid.text(r, c).replace(".", point) for c in cols)
-                 for r in sorted({r for r, _ in cells}) if r < self.grid.rows]
-        clipboard().setText("\n".join(lines))
+        copy_cells(self, rows=self.grid.rows)
 
     def paste(self) -> None:
         g = self.grid

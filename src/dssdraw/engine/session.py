@@ -98,9 +98,10 @@ class EngineSession:
 
         return object_properties(self.dll, cls, name, per_winding)
 
-    def study_results(self, what: tuple[str, ...], pd_prefixes: tuple[str, ...] = ()) -> dict:
+    def study_results(self, what: tuple[str, ...], pd_prefixes: tuple[str, ...] = (),
+                      prefixes: tuple[str, ...] = ()) -> dict:
         """Batched result tables (one RPC): 'elements', 'sequence', 'faults', 'meters',
-        'monitors', 'profile'."""
+        'monitors', 'profile', 'values' (this one also of the classes in ``prefixes``)."""
         from . import queries as q
 
         out = {}
@@ -118,6 +119,8 @@ class EngineSession:
                     out[w] = q.monitors(self.dll)
                 elif w == "profile":
                     out[w] = q.profile(self.dll)
+                elif w == "values":
+                    out[w] = q.element_values(self.dll, pd_prefixes, prefixes)
             except OSError as e:                # a read the engine cannot serve in this state
                 out[w] = {"error": str(e)}
         return out

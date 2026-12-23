@@ -308,6 +308,79 @@ def element_results(dll: DirectDLL, prefixes: tuple[str, ...]) -> dict:
             "imax": arr[:, 4], "normamps": arr[:, 5], "i0": arr[:, 6], "i1": arr[:, 7], "i2": arr[:, 8]}
 
 
+def element_values(dll: DirectDLL, pd_prefixes: tuple[str, ...], prefixes: tuple[str, ...]) -> dict:
+    """The voltage and the current of every conductor of the elements that are on, with their limits, losses,
+    taps, steps and state variables, and the voltages of the buses: ``results.quantities`` makes the tables of
+    them.  ``pd_prefixes`` ("Line."...): classes with limits and losses; ``prefixes``: the others."""
+    d = dll
+    delivery = {p.rstrip(".").lower() for p in pd_prefixes}
+    wanted = delivery | {p.rstrip(".").lower() for p in prefixes}
+    names, buses, shape, nodes, v, i, amps, losses = [], [], [], [], [], [], [], []
+    taps, steps, variables = {}, {}, {}
+    none, lost = (0.0, 0.0), complex(np.nan, np.nan)
+    at: dict[str, dict[str, str]] = {}                 # class -> property (small letters) -> its number
+    for full in d.V("Circuit", 6):
+        cls, _, name = full.partition(".")
+        cls = cls.lower()
+        if cls not in wanted:
+            continue
+        d.S("Circuit", 3, full)
+        if not d.I("CktElement", 12):                  # it is off: reading it would break the engine
+            continue
+        row = len(names)
+        names.append(full)
+        buses.append(tuple(b.partition(".")[0] for b in d.V("CktElement", 0)))
+        shape.append((d.I("CktElement", 0), d.I("CktElement", 1), d.I("CktElement", 2)))
+        nodes.append(d.V("CktElement", 17))
+        v.append(d.V("CktElement", 2))
+        i.append(d.V("CktElement", 3))
+        on = cls in delivery
+        amps.append((d.F("CktElement", 0), d.F("CktElement", 2)) if on else none)       # (1 and 3 would write them)
+        losses.append(complex(*d.V("CktElement", 5)) if on else lost)
+        if cls in ("autotrans", "capacitor") and cls not in at:
+            at[cls] = {p.lower(): str(k) for k, p in enumerate(d.V("DSSElement", 0), 1)}
+        if cls == "transformer":
+            taps[row] = _taps(d, name)
+        elif cls == "autotrans":
+            taps[row] = _autotrans_taps(d, at[cls])
+        elif cls == "capacitor":
+            steps[row] = np.array(_items(d.prop(2, at[cls]["states"])), float)
+        elif not on and cls != "load":
+            what = d.V("CktElement", 15)
+            if what and what[0].lower() != "none":
+                variables[row] = (tuple(what), d.V("CktElement", 16))
+    empty = np.empty(0)
+    return {
+        "names": names, "buses": buses, "shape": np.array(shape, int).reshape(-1, 3),
+        "nodes": np.concatenate(nodes or [empty]).astype(int), "v": np.concatenate(v or [empty]).view(complex),
+        "i": np.concatenate(i or [empty]).view(complex), "amps": np.array(amps).reshape(-1, 2), "losses": np.array(losses, complex),
+        "taps": taps, "steps": steps, "variables": variables,
+        "times": 3.0 if d.I("Settings", 4) == 2 else 1.0,       # by its positive sequence: OpenDSS gives the power of three
+        "node_names": d.V("Circuit", 10), "node_v": d.V("Circuit", 4).view(complex),
+        "bases": {b: (d.S("Circuit", 4, b), d.F("Bus", 0))[1] for b in d.V("Circuit", 7)},
+    }
+
+
+def _taps(d: DirectDLL, name: str) -> np.ndarray:
+    """(tap, lowest, highest, number of steps) of each winding.  The active winding stays the one it was."""
+    d.S("Transformers", 3, name)
+    was, out = d.I("Transformers", 2), []
+    for w in range(1, d.I("Transformers", 0) + 1):
+        d.I("Transformers", 3, w)
+        out.append((d.F("Transformers", 2), d.F("Transformers", 4), d.F("Transformers", 6), d.I("Transformers", 4)))
+    d.I("Transformers", 3, was)
+    return np.array(out, float)
+
+
+def _autotrans_taps(d: DirectDLL, at: dict[str, str]) -> np.ndarray:
+    """The limits are those of the active winding: there is no way to read the others without editing it."""
+    taps = [float(x) for x in _items(d.prop(2, at["taps"]))]
+    out = np.full((len(taps), 4), np.nan)
+    out[:, 0] = taps
+    out[int(d.prop(2, at["wdg"])) - 1, 1:] = [float(d.prop(2, at[p])) for p in ("mintap", "maxtap", "numtaps")]
+    return out
+
+
 def bus_sequence(dll: DirectDLL) -> dict:
     """|V0|, |V1|, |V2| per bus (engine SeqVoltages; NaN for buses with < 3 phases)."""
     d = dll

@@ -18,6 +18,7 @@ from ..project.operations import VARIANTS, attaches, terminal_count
 from ..project.planner import RawText, SetProperty
 from ..project.renaming import Rename, RenameBus
 from ..results import mapping
+from ..results.quantities import BUS
 from ..schema import curated
 from ..viz import labels
 from ..viz.canvas import CanvasView
@@ -537,9 +538,11 @@ class MainWindow(QMainWindow):
             cls, name = m.elem_names[elems[0]].split(".", 1)              # an element with its buses
             self._show_object(cls, name)
             self.explorer.reveal(cls, name)
+            self.results.elements.follow(cls, name)
         else:
             self.explorer.clear_current()
             self._show_group()
+            self.results.elements.follow()
             self.sync_actions()
 
     def _show_group(self, cls: str = "") -> None:
@@ -829,6 +832,7 @@ class MainWindow(QMainWindow):
         if self.placing is not None:
             self.use_mode("select")
         self.selected = self.selected_bus = self.group = None
+        self.results.elements.show_values(None)
         self.canvas.set_selection()
         self.editing.forget()
         self.act_lock.setChecked(False)
@@ -899,7 +903,7 @@ class MainWindow(QMainWindow):
                 self._on_pick("", -1)
         elif self.selected_bus is not None:
             j = p.model.bus_index.get(self.selected_bus.lower())
-            self._on_pick(*(("", -1) if j is None else ("bus", j)))
+            self._on_pick("", -1) if j is None else self._show_bus(j)
         elif self.group is not None:
             self._take_group(self.canvas.selected_buses, self.canvas.selected_elems)
         else:
@@ -1049,14 +1053,14 @@ class MainWindow(QMainWindow):
         elif kind == "bus":
             self.canvas.set_selection([index])
             self.explorer.clear_current()
-            self.selected, self.selected_bus, self.group = None, p.model.bus_names[index], None
-            self.props.show_node(p.model, index, {} if self.vmin is None else
-                                 mapping.node_voltages(p.model, index, self.ctl.results))
+            self._show_bus(index)
+            self.results.elements.follow(BUS, self.selected_bus)
         else:
             self.selected = self.selected_bus = self.group = None
             self.canvas.set_selection()
             self.explorer.clear_current()
             self.props.clear()
+            self.results.elements.follow()
         self.sync_actions()
 
     def _select_object(self, cls: str, name: str) -> None:
@@ -1066,6 +1070,14 @@ class MainWindow(QMainWindow):
         elem = self.project.model.elem_index.get(f"{cls}.{name}".lower())
         self.canvas.set_selection([], [] if elem is None else [elem])
         self._show_object(cls, name)
+        self.results.elements.follow(cls, name)
+
+    def _show_bus(self, j: int) -> None:
+        """Its voltages and what is connected to it."""
+        p = self.project
+        self.selected, self.selected_bus, self.group = None, p.model.bus_names[j], None
+        self.props.show_node(p.model, j, {} if self.vmin is None else mapping.node_voltages(p.model, j, self.ctl.results))
+        self.sync_actions()
 
     def _show_object(self, cls: str, name: str) -> None:
         """Its properties, whatever else is selected."""

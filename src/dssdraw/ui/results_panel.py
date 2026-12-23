@@ -3,8 +3,6 @@ beyond re-arranging and labelled ratios such as I2/I1)."""
 
 from __future__ import annotations
 
-import re
-
 import matplotlib
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
@@ -13,7 +11,10 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+from ..results.quantities import natural
 from . import help, theme
+from .element_values import ElementValues
+from .table_dialog import Copying
 
 matplotlib.rcParams.update({                              # the letters and the thin lines of the windows
     "font.family": [theme.FONT, "sans-serif"], "font.size": 8, "lines.linewidth": 1.0, "legend.frameon": False,
@@ -31,6 +32,7 @@ def _table(headers: list[str]) -> QTableWidget:
     t.horizontalHeader().setStretchLastSection(True)
     t.sortByColumn(0, Qt.SortOrder.AscendingOrder)         # (Qt would begin from the last name)
     t.setSortingEnabled(True)
+    t.copying = Copying(t)
     return t
 
 
@@ -39,7 +41,7 @@ class _Name(QTableWidgetItem):
 
     def __init__(self, text: str):
         super().__init__(text)
-        self.key = [(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in re.split(r"(\d+)", text.lower()) if x]
+        self.key = natural(text)
 
     def __lt__(self, other):
         return self.key < getattr(other, "key", [])
@@ -111,8 +113,7 @@ class ResultsPanel(QWidget):
         lay.addWidget(self.table, 1)
         self.tabs.addTab(w, self.tr("Summary"))
         # Elements
-        self.elements = _table([self.tr("Element"), "P (kW)", "Q (kvar)", self.tr("Losses (kW)"), "|I| max (A)",
-                                self.tr("Loading (%)"), "I2/I1 % (derived)"])
+        self.elements = ElementValues()
         self.tabs.addTab(self.elements, self.tr("Elements"))
         # Meters
         self.meters = _table([self.tr("Register")])
@@ -172,14 +173,8 @@ class ResultsPanel(QWidget):
         order = np.argsort(np.where(np.isnan(vmin), np.inf, vmin))[:1000]
         _fill(self.table, [[model.bus_names[j], _Num(vmin[j], "{:.5f}"), _Num(vmax[j], "{:.5f}"),
                             _Num(vuf[j] if vuf is not None else np.nan, "{:.3f}")] for j in order.tolist()])
-        el = res.get("elements")
-        if el and "names" in el:
-            with np.errstate(divide="ignore", invalid="ignore"):
-                loading = np.where(el["normamps"] > 0, 100.0 * el["imax"] / el["normamps"], np.nan)
-                i21 = 100.0 * el["i2"] / el["i1"]
-            _fill(self.elements, [[n, _Num(el["p1"][k]), _Num(el["q1"][k]), _Num(el["loss_kw"][k]),
-                                   _Num(el["imax"][k]), _Num(loading[k], "{:.1f}"), _Num(i21[k], "{:.2f}")]
-                                  for k, n in enumerate(el["names"])])
+        if "values" in res:                                   # (a plain Solve reads them when they are looked at)
+            self.elements.show_values(res["values"])
         mt = res.get("meters")
         if mt and mt.get("meters"):
             names = list(mt["meters"])

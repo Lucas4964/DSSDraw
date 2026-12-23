@@ -21,6 +21,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("This window shows what is selected: click an element or a bus on the drawing, and it follows."),
             tr("The white cells take values. Enter goes to the next one."),
             tr("OK puts them all in the circuit, in one step of Undo. Cancel, Esc or the X give them up."),
+            tr("Name takes another name for the element. Every place of the script that has the old one changes with it. "
+               "The circuit has to stay the same: if it would not, nothing changes and the window says why."),
             tr("Attributes has the main properties of the class, and those the script sets. All properties has every "
                "one that OpenDSS knows, with its default."),
             tr("With several elements selected, the window shows what those of a class have in common. "
@@ -28,6 +30,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
         ]),
         "node": (tr("Node"), [
             tr("A bus, the voltage of each of its nodes, and what is connected to it."),
+            tr("Name takes another name for the bus, in every place of the script that has the old one. To connect "
+               "one element to another bus, change BUS in the window of that element."),
             tr("Nodes 1, 2 and 3 are the phases A, B and C, and 4 is usually the neutral. Node 0 is the ground."),
             tr("The voltages come from the last calculation (F2). Those in pu need the voltage bases of the circuit: "
                "OpenDSS > Settings."),

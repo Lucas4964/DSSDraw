@@ -58,6 +58,59 @@ external = [
     "Disconnect", "Abort", "Clone", "FNCSPublish", "HELICSPublish",
 ]
 
+# What names a bus or an object besides the properties: the options of Set, and parameters of other
+# commands ("order": as OpenDSS takes them without a name).  "any": elements written with their class;
+# the other keys are the class of what is named.
+[[names]]
+command = "Set"
+bus = ["Bus", "KeepList", "AutoBusList"]
+any = ["Element", "Object"]
+LoadShape = ["LDCurve", "DefaultDaily", "DefaultYearly"]
+PriceShape = ["PriceCurve"]
+XYcurve = ["SeasonSignal"]
+
+[[names]]
+command = "SetkVBase"
+order = ["Bus", "kVLL", "kVLN"]
+bus = ["Bus"]
+
+[[names]]
+command = "SetBusXY"
+order = ["Bus", "X", "Y"]
+bus = ["Bus"]
+
+[[names]]
+command = "AddBusMarker"
+order = ["Bus", "code", "color", "size"]
+bus = ["Bus"]
+
+[[names]]
+command = "Remove"
+order = ["ElementName", "KeepLoad", "EditString"]
+any = ["ElementName"]
+
+[[names]]
+command = "Reconductor"
+order = ["Line1", "Line2", "LineCode", "Geometry", "EditString", "NPhases"]
+Line = ["Line1", "Line2"]
+LineCode = ["LineCode"]
+LineGeometry = ["Geometry"]
+
+[[names]]
+command = "Rephase"
+order = ["StartLine", "PhaseDesignation", "EditString", "ScriptFileName", "StopAtTransformers"]
+Line = ["StartLine"]
+
+[[names]]
+command = "Reduce"
+order = ["Meter"]
+EnergyMeter = ["Meter"]
+
+[[names]]
+command = "Interpolate"
+order = ["Meter"]
+EnergyMeter = ["Meter"]
+
 # Error numbers that make a native Compile/Redirect abort the rest of the
 # script (SolutionAbort / Redirect_Abort set while In_Redirect).  Our
 # line-by-line replay cannot observe those flags (DSSPut_Command resets

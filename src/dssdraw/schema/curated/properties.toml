@@ -150,6 +150,58 @@ class = "UPFC"
 props = ["Element"]
 classes = []
 
+# ... and the data objects that OpenDSS takes as plain text.
+[[names]]
+class = ["Vsource", "Isource", "VCCS", "Load", "Generator", "WindGen", "Storage", "PVSystem", "UPFC", "IndMach012",
+         "GICsource", "GICLine", "VSConverter", "Generic5"]
+props = ["spectrum"]
+classes = ["Spectrum"]
+
+[[names]]
+class = ["Generator", "WindGen", "Storage", "PVSystem"]
+props = ["DynamicEq"]
+classes = ["DynamicExp"]
+
+[[names]]
+class = "Relay"
+props = ["PhCurve", "OC_GndCurve", "Voltage_OVCurve", "Voltage_UVCurve"]
+classes = ["TCC_Curve"]
+
+[[names]]
+class = "Recloser"
+props = ["PhFastCurve", "PhSlowCurve", "GndFastCurve", "GndSlowCurve"]
+classes = ["TCC_Curve"]
+
+[[names]]
+class = "WindGen"
+props = ["VV_Curve"]
+classes = ["XYcurve"]
+
+[[names]]
+class = "UPFC"
+props = ["LossCurve"]
+classes = ["XYcurve"]
+
+[[names]]
+class = "PVSystem"
+props = ["P-TCurve"]
+classes = ["XYcurve"]
+
+[[names]]
+class = "CapControl"
+props = ["ControlSignal"]
+classes = ["LoadShape"]
+
+[[names]]
+class = "AutoTrans"
+props = ["XfmrCode"]
+classes = ["XfmrCode"]
+
+[[names]]
+class = ["Line", "LineGeometry"]
+props = ["conductors"]
+classes = ["WireData", "CNData", "TSData"]
+
 # What a click on an element writes when a control is placed on it: {name} is its name, {full} its class
 # and name, whichever OpenDSS takes there.  "on": the classes it acts on; clicking another one
 # writes only the default, the full name in the first property that names an element of any class.

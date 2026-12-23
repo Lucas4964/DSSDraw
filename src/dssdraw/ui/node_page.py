@@ -1,5 +1,5 @@
-"""The page of a bus in the component window ("Node: 671"): its voltage base, the voltage of each
-of its nodes after Solve, and what is connected to it."""
+"""The page of a bus in the component window ("Node: 671"): its name, its voltage base, the voltage of
+each of its nodes after Solve, and what is connected to it."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ class NodePage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.name, self.base = QLineEdit(readOnly=True), QLineEdit(readOnly=True)
+        self.name, self.base = QLineEdit(), QLineEdit(readOnly=True)       # (the window looks after the name)
         self.base.setToolTip(self.tr("Set in OpenDSS > Settings, for the whole circuit"))
         top = QGridLayout()
         top.setHorizontalSpacing(6)
@@ -38,8 +38,7 @@ class NodePage(QWidget):
 
     def show_node(self, m: CircuitModel, j: int, volts: dict[int, tuple[float, float]]) -> None:
         """``volts``: node -> its voltage in pu (NaN if the bus has no base) and in kV, after a solution."""
-        kv, bus = float(m.bus_kv[j]), m.bus_names[j]
-        self.name.setText(bus)
+        kv = float(m.bus_kv[j])
         self.base.setText(self.tr("%s kV between lines") % f"{kv:.4g}" if kv > 0 else self.tr("no voltage base"))
         t = self.volts
         t.set_columns([self.tr("NODE"), self.tr("PHASE"), "V (pu)", "V (kV)"])

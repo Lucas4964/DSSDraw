@@ -16,6 +16,7 @@ from ..model.circuit import SHUNT
 from ..project import circuit, connection
 from ..project.operations import VARIANTS, attaches, terminal_count
 from ..project.planner import RawText, SetProperty
+from ..project.renaming import Rename, RenameBus
 from ..results import mapping
 from ..schema import curated
 from ..viz import labels
@@ -719,25 +720,31 @@ class MainWindow(QMainWindow):
         self.script.commit()
 
     def _edit_properties(self, cls: str, name: str | tuple[str, ...], edits: list) -> None:
-        """The values of the component window, as one undoable edit: of an object, or of all those of a group."""
-        what = [p + (f" [w{w}]" if w else "") for p, _v, w in edits]
+        """What was typed in the component window, as one undoable edit: of an object, of all those of a
+        group, or the name of a bus (of the class "")."""
+        what = [(p or self.tr("Name")) + (f" [w{w}]" if w else "") for p, _v, w in edits]
         names = name if isinstance(name, tuple) else (name,)
-        label = (f"{cls} ({len(names)}): " if name is names else f"{cls}.{name}.") + (
+        label = (f"{cls} ({len(names)}): " if name is names else f"{cls}.{name}." if cls else self.tr("Bus %s: ") % name) + (
             f"{what[0]} = {edits[0][1]}" if len(edits) == 1 else ", ".join(what))
 
         def answer(ok: bool, error: str) -> None:
             error = "" if ok else error or self.tr("OpenDSS did not take these values")
-            if self.props.finished(cls, name, edits, error, (cls, name) not in (self.selected, self.group)):
+            of = self.project.named((cls, name)) if ok else (cls, name)
+            bus = None if self.selected_bus is None else ("", self.selected_bus)
+            if self.props.finished(*of, edits, error, of not in (self.selected, self.group, bus)):
                 return
-            if name is names:                                        # refused after the window went on: back to it
-                index = self.project.model.elem_index
+            m = self.project.model                                   # refused after the window went on: back to it
+            if name is names:
                 self.group = cls, names
-                self.canvas.select_group([], [i for n in names if (i := index.get(f"{cls}.{n}".lower())) is not None])
-            else:
+                self.canvas.select_group([], [i for n in names if (i := m.elem_index.get(f"{cls}.{n}".lower())) is not None])
+            elif cls:
                 self.show_created(cls, name)
+            else:
+                self._on_pick("bus", m.bus_index[name.lower()])
             self.open_properties()
 
-        self._apply_edits(label, [SetProperty(cls, n, p, v, winding=w) for n in names for p, v, w in edits], answer)
+        self._apply_edits(label, [SetProperty(cls, n, p, v, winding=w) if p else Rename(cls, n, v) if cls else RenameBus(n, v)
+                                  for n in names for p, v, w in edits], answer)
 
     def edit_values(self) -> None:
         """The lists or matrices of the selected object, in a table."""
@@ -850,11 +857,16 @@ class MainWindow(QMainWindow):
             self.vmin = self.vmax = self.loading_branch = None    # results belong to the previous revision
             self.notice.hide()
         view = self.canvas.view_state()
+        if p.renamed:
+            self.selected, self.group = p.named(self.selected), p.named(self.group)
+            self.selected_bus = None if self.selected_bus is None else p.named(("", self.selected_bus))[1]
+            self.props.follow(p.named)
         old, buses, elems = self.scene.model, self.canvas.selected_buses, self.canvas.selected_elems
         same_texts = same_circuit and p.model is old
         if p.model is not old:                                # the same buses and elements, in the new model
-            buses, elems = ([k for i in here if (k := new.get(names[i].lower())) is not None] for here, names, new in (
-                (buses, old.bus_names, p.model.bus_index), (elems, old.elem_names, p.model.elem_index)))
+            buses, elems = ([k for i in here if (k := new.get(p.renamed.get(low := names[i].lower(), low))) is not None]
+                            for here, names, new in ((buses, old.bus_names, p.model.bus_index),
+                                                     (elems, old.elem_names, p.model.elem_index)))
             self.canvas.set_selection()
         self.scene.load(p.model, p.layout, keep_view=True, unit=p.unit)
         if p.model is not old:
@@ -865,6 +877,8 @@ class MainWindow(QMainWindow):
         self.tool.model_changed()
         if not same_circuit:
             self.explorer.set_objects(p.objects)
+            if p.renamed and self.selected is not None:
+                self.explorer.reveal(*self.selected)
             self.props.set_objects(p.objects)
             self.script.set_document(p.doc)
             self.ctl.request_options(self.side.simulation.show_script)
@@ -1063,10 +1077,10 @@ class MainWindow(QMainWindow):
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
         rev = p.revision
 
-        def show(defined, operating, locs, written):
+        def show(defined, operating, *about):
             if self.project is None or self.project.revision != rev or self.selected != (cls, name):
                 return                                         # a newer change will refresh, or it is not selected now
-            self.props.show_object(ci, cls, name, defined, operating, locs, written)
+            self.props.show_object(ci, cls, name, defined, operating, *about)
 
         self.ctl.request_properties(cls, name, show)
 

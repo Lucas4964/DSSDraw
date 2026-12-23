@@ -5,9 +5,10 @@ It shows an element ("Component: Load.671"), several of them ("Group: 3 elements
 that those of one class have in common) or a bus ("Node: 671").  The same grids serve every class,
 driven by the schema: there are no dialogs of their own.
 
-Only the white cells take values.  A typed value waits in the window (``pending``) until OK, or
+Only what is white takes values.  A typed value waits in the window (``pending``) until OK, or
 until something else needs the circuit (see ``flush``); then all of them go out in one
 ``edit_requested``, in the order they were typed.  Whoever applies them answers with ``finished``.
+Another name is a value too, of the property "".
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ SIDE_BY_SIDE = 480                               # narrower than this, the conne
 MIN_VALUE, MIN_OTHER = 62, 50                    # width of a column of values; of Solved or Default
 _YES, _NO = ("yes", "true", "y", "t"), ("no", "false", "n", "f")
 _TYPED, _CHANGED = "#0033cc", "#c1121f"          # not in the circuit yet; operating, not as defined
+_NAME = "", None                                 # the name, among the typed values
 
 
 class Mixed(str):
@@ -96,7 +98,7 @@ class _Button(QPushButton):
 
 
 class PropertyPanel(QWidget):
-    # class, name (of a group: the names, in a tuple), [(property, value, winding or None), ...]
+    # class, name (as in ``current``), [(property, value, winding or None), ...]
     edit_requested = pyqtSignal(str, object, object)
     connection_requested = pyqtSignal()
     values_requested = pyqtSignal(str, str)                   # class, name: edit its lists in a grid
@@ -116,8 +118,8 @@ class PropertyPanel(QWidget):
         self._written: frozenset[str] = frozenset()
         self._pw: dict | None = None                          # curated per-winding names, if the class has windings
         self.windings = 0
-        self.current: tuple | None = None                     # (class, name), or (class, names) of a group
-        self.is_node = False
+        self.current: tuple | None = None                     # (class, name), (class, names) of a group, ("", bus)
+        self._where = self._fixed = ""                        # what sets this object; why it keeps its name
         self.title = ""
         self.read_only = False
         # (property, winding) -> (property name, value), in the order typed
@@ -134,9 +136,12 @@ class PropertyPanel(QWidget):
             t.typed.connect(lambda cell, text: self.set_value(cell.info.name, text, cell.winding))
             t.moved.connect(lambda t=t: self.show_help(t))
         self.terminals.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.curve, self.node = Characteristic(), NodePage()
+        self.curve, self.node, self.name = Characteristic(), NodePage(), QLineEdit()
         self.curve.opened.connect(self._edit_values)
         self.node.opened.connect(self.element_chosen)
+        for w in (self.name, self.node.name):
+            w.textEdited.connect(self.set_name)
+            w.returnPressed.connect(self.ok)
         self.empty = QLabel(wordWrap=True, alignment=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self._sheet = self._make_sheet()
         self.tabs = QTabWidget()
@@ -185,7 +190,6 @@ class PropertyPanel(QWidget):
 
     def _make_sheet(self) -> QWidget:
         """What the first two tabs share: they are the same grids with fewer or more rows."""
-        self.name = QLineEdit(readOnly=True)
         self.name_label = QLabel(self.tr("Name"))
         self.class_label, self.classes = QLabel(self.tr("Class")), QComboBox()
         self.classes.activated.connect(lambda k: self.class_chosen.emit(self.classes.itemData(k)))
@@ -288,6 +292,10 @@ class PropertyPanel(QWidget):
     def is_group(self) -> bool:
         return self.current is not None and isinstance(self.current[1], tuple)
 
+    @property
+    def is_node(self) -> bool:
+        return self.current is not None and not self.current[0]
+
     def set_objects(self, objects: dict[str, list[str]]) -> None:
         for t in (self.table, self.terminals):
             t.objects = objects
@@ -309,19 +317,22 @@ class PropertyPanel(QWidget):
 
     def show_node(self, m: CircuitModel, j: int, volts: dict[int, tuple[float, float]]) -> None:
         """A bus.  ``volts``: node -> its voltage in pu and in kV, after a solution."""
-        self._forget()
-        self.is_node = True
+        bus = m.bus_names[j]
+        if self.current != ("", bus):
+            self._forget()
+            self.current = "", bus
+        self._sent = {}
+        self._bring_back()
         self.node.show_node(m, j, volts)
-        self._set_title(self.tr("Node: %s") % m.bus_names[j])
+        self._set_title(self.tr("Node: %s") % bus)
         self._refill()
 
     def show_object(self, ci: sm.ClassInfo | None, cls: str, name: str, defined: dict | None,
-                    operating: dict | None, locations: list[str], written=frozenset()) -> None:
-        """``written``: lower-case names of the properties the script sets for this object."""
-        self._show(ci, cls, name, defined, operating, written)
-        self.name.setText(name)
-        self.name.setToolTip(self.tr("Defined/edited at: ") + (", ".join(locations[:12]) + (" ..." if len(locations) > 12 else "")
-                                                               if locations else self.tr("(engine default object)")))
+                    operating: dict | None, locations: list[str], written=frozenset(), fixed: str = "") -> None:
+        """``written``: lower-case names of the properties the script sets for this object.
+        ``fixed``: why it cannot have another name."""
+        where = self.tr("Defined/edited at: ") + ", ".join(locations[:12]) + (" ..." if len(locations) > 12 else "")
+        self._show(ci, cls, name, defined, operating, written, where if locations else "", fixed)
         self._set_title(self.tr("Component: %s.%s") % (cls, name))
 
     def show_group(self, ci: sm.ClassInfo | None, cls: str, counts: dict[str, int], names: tuple[str, ...], objects: list[dict],
@@ -350,15 +361,16 @@ class PropertyPanel(QWidget):
     def _forget(self) -> None:
         self._leave()
         self.current = self._ci = self._defined = self._operating = self._pw = None
-        self.is_node = False
+        self._where = self._fixed = ""
         self.windings = 0
 
-    def _show(self, ci: sm.ClassInfo | None, cls: str, name, defined: dict | None, operating: dict | None, written) -> None:
+    def _show(self, ci: sm.ClassInfo | None, cls: str, name, defined: dict | None, operating: dict | None, written,
+              where: str = "", fixed: str = "") -> None:
         same = self.current == (cls, name)
         if not same:
             self._leave()
             self.curve.show_table(None)
-        self.current, self.is_node = (cls, name), False
+        self.current, self._where, self._fixed = (cls, name), where, fixed
         self._ci, self._defined, self._operating, self._written = ci, defined if ci else None, operating, frozenset(written)
         self._sent = {}
         self._pw = curated.per_winding().get(cls.lower()) if ci else None
@@ -370,16 +382,26 @@ class PropertyPanel(QWidget):
                                     if isinstance(count, Mixed) else int(float(count or 2)))
             except ValueError:
                 self.windings = 2
-        if self._refused is not None and self._refused[:2] == self.current:
-            _c, _n, edits, error = self._refused
-            self._refused = None
-            self._pending = {(p.lower(), w): (p, v) for p, v, w in edits}
-            self.say(error)
+        self._bring_back()
         self._refill()
         if not same and self.table.cells and self.table.editor is None:       # ready to type, like the first cell of ATPDraw
             self.terminals.setCurrentCell(-1, -1)
             self.table.setCurrentCell(*min(self.table.cells))
         self._ask_table()
+
+    def _bring_back(self) -> None:
+        """What OpenDSS refused after the window went on, now that it shows this again."""
+        if self._refused is not None and self._refused[:2] == self.current:
+            _c, _n, edits, error = self._refused
+            self._refused = None
+            self._pending = {(p.lower(), w): (p, v) for p, v, w in edits}
+            self.say(error)
+
+    def follow(self, named) -> None:
+        """What is shown may have another name now.  ``named(current)``: how it is called."""
+        self.current = named(self.current)
+        if self._refused is not None:
+            self._refused = (*named(self._refused[:2]), *self._refused[2:])
 
     def _leave(self) -> None:
         """The window goes to something else: nothing typed may be lost on the way."""
@@ -443,6 +465,29 @@ class PropertyPanel(QWidget):
             self._pending[key] = info.name, value.strip()
         self.say("")
         self._update_cells()
+
+    def set_name(self, text: str) -> None:
+        """Type another name: it waits here until OK, like a value."""
+        if self.current is None or self.is_group or self._fixed or self.read_only or self._waiting:
+            return
+        self._pending.pop(_NAME, None)
+        if text.strip() != self.current[1]:
+            self._pending[_NAME] = "", text.strip()
+        self.say("")
+        self._show_name()
+
+    def _show_name(self) -> None:
+        """The name, or the one that is being typed."""
+        typed = self._pending.get(_NAME)
+        text = typed[1] if typed else self.current[1] if self.current and not self.is_group else ""
+        w = self.node.name if self.is_node else self.name
+        if w.text().strip() != text:                                 # (the same: the cursor stays where it is)
+            w.setText(text)
+        w.setReadOnly(bool(self._fixed) or self.read_only)
+        w.setStyleSheet(f"color: {_TYPED}; font-weight: bold" if typed else "")
+        tip = self.tr("It keeps this name: %s") % self._fixed if self._fixed else \
+            self.tr("Another name goes to every place of the script that has this one")
+        w.setToolTip("\n".join(filter(None, (self._where, tip))))
 
     @property
     def pending(self) -> list[tuple[str, str, int | None]]:
@@ -513,7 +558,7 @@ class PropertyPanel(QWidget):
             self.table_requested.emit(*self.current)
 
     def _set_busy(self, on: bool) -> None:
-        for w in (self.table, self.terminals, self.enabled, self.classes, self.ok_button):
+        for w in (self.table, self.terminals, self.enabled, self.classes, self.name, self.node.name, self.ok_button):
             w.setEnabled(not on)
 
     def finished(self, cls: str, name, edits: list, error: str, moved_on: bool) -> bool:
@@ -534,6 +579,8 @@ class PropertyPanel(QWidget):
         if error:
             self._closing = False
             self.say(error)
+            if _NAME in self._pending:
+                (self.node.name if self.is_node else self.name).setFocus()
         else:
             if self._pending:
                 self._sent, self._pending = self._pending, {}
@@ -575,6 +622,7 @@ class PropertyPanel(QWidget):
             w.setVisible(self.is_group)
         for w in (self.name_label, self.name):
             w.setVisible(not self.is_group)
+        self._show_name()
         if not cls:
             for w in (t, x):
                 w.set_columns([])
@@ -694,6 +742,7 @@ class PropertyPanel(QWidget):
                 self._write(t.item(r, c), cell.info, cell.winding)
         self._phases()
         self._show_enabled()
+        self._show_name()
 
     def _show_enabled(self) -> None:
         if self.enabled.isHidden() or self._defined is None:

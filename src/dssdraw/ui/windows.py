@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QGuiApplication, QPainter
-from PyQt6.QtWidgets import QDockWidget, QMainWindow, QStyleOptionDockWidget, QWidget
+from PyQt6.QtWidgets import QDockWidget, QLineEdit, QMainWindow, QStyleOptionDockWidget, QWidget
 
 from . import settings, theme
 
@@ -56,6 +56,8 @@ class ToolWindow(QDockWidget):
             self.activateWindow()
             if focus is not None:
                 focus.setFocus()
+                if isinstance(focus, QLineEdit):
+                    focus.selectAll()                                 # ready to type over
 
     def _place(self) -> None:
         """Where it was last; its title bar must be reachable on some screen (one may be gone)."""

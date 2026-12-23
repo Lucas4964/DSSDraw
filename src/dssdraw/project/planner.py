@@ -112,7 +112,12 @@ class Plan:
 
 # a list or matrix of numbers (or read from a file): parentheses around it are not RPN
 _PLAIN_LIST = re.compile(r"^[\s,|]*(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:[\s,|]+|$))*$|^\s*\w*file\s*=", re.I)
-_NAME_OK = re.compile(r"^[^\s.=,\[\]()\"'{}!]+$")
+_NAME_OK = re.compile(r"^[^\s.=,|\[\]()\"'{}!]+$")
+
+
+def valid_name(name: str) -> bool:
+    """Whether OpenDSS takes it as the name of an object or of a bus, and reads it as it is written."""
+    return bool(_NAME_OK.match(name)) and name[0] != "@" and name != "*" and reads_back(f"x.{name}", f"x.{name}")
 
 
 class EditPlanner:
@@ -222,6 +227,17 @@ class EditPlanner:
                 return TextEdit(str(sf.path), pl.start + s, pl.start + e, value.encode(enc))
         s, e = tok.value_span
         return TextEdit(str(sf.path), pl.start + s, pl.start + e, format_value(value).encode(enc))
+
+    def replace_token(self, i: int, k: int, value: str) -> TextEdit:
+        """Another value for token ``k`` of statement ``i``, whatever it is."""
+        return self._replace_token(i, k, value, False, True)
+
+    def replace_name(self, i: int, k: int, name: str) -> TextEdit:
+        """... and another name before its "=" (``Load.671.kW=100``)."""
+        sf, pl = self._loc(i)
+        self._writable(sf)
+        s, e = sf.tokens(self.doc.statements[i].line)[k].name_span
+        return TextEdit(str(sf.path), pl.start + s, pl.start + e, name.encode(self._enc(sf)))
 
     def _obj_statements(self, obj: str, roles=(DEFINE, EDIT, MORE, ASSIGN, CIRCUIT)) -> list[int]:
         return [i for i in self.prov.by_object.get(obj, []) if self.prov.resolutions[i].role in roles]
@@ -341,7 +357,7 @@ class EditPlanner:
 
     def _create(self, it: Create) -> Plan:
         ci = self._class(it.cls)
-        if not _NAME_OK.match(it.name):
+        if not valid_name(it.name):
             raise PlanError(f"invalid object name {it.name!r}")
         if it.name.lower() in self.objects.get(ci.name.lower(), set()):
             raise PlanError(f"{ci.name}.{it.name} already exists")

@@ -45,8 +45,19 @@ def insert_before() -> dict[str, tuple[set[str], set[str]]]:
 def names() -> dict[tuple[str, str], tuple[str, ...] | None]:
     """(class, property) in lower case -> the classes of the elements it names (() if they are
     written in full), or None for a property that names a bus."""
-    return {(e["class"].lower(), p.lower()): None if e.get("bus") else tuple(e["classes"])
-            for e in load("properties").get("names", []) for p in e["props"]}
+    return {(c.lower(), p.lower()): None if e.get("bus") else tuple(e["classes"])
+            for e in load("properties").get("names", [])
+            for c in (e["class"] if isinstance(e["class"], list) else [e["class"]]) for p in e["props"]}
+
+
+@lru_cache(maxsize=None)
+def command_names() -> dict[str, tuple[list[str], dict[str, tuple[str, ...] | None]]]:
+    """command (lower) -> its parameters, in order (none for Set: its options), and which of them name
+    something: parameter (lower) -> None for a bus, or the classes of the object, as in :func:`names`."""
+    return {e["command"].lower(): ([p.lower() for p in e.get("order", [])], {
+        p.lower(): None if kind == "bus" else () if kind == "any" else (kind,)
+        for kind, params in e.items() if kind not in ("command", "order") for p in params})
+        for e in load("commands").get("names", [])}
 
 
 def attach() -> dict[str, dict]:

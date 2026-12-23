@@ -13,9 +13,9 @@ from dataclasses import dataclass, field
 from ..schema import curated
 from ..schema import model as sm
 from . import references
-from .connection import bus_props
 from .planner import Create, Delete, PlanError, SetProperty
 from .provenance import CIRCUIT
+from .references import bus_props
 from .session import ProjectSession, same_value
 from .writers import TOKEN
 

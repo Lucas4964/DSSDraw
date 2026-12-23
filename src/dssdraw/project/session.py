@@ -15,6 +15,8 @@ a transaction:
    value is reported as normalised/overridden, never hidden;
 6. commit: push on the undo stack, clear the redo stack, ``revision += 1``.
 
+A new name (:mod:`.renaming`) is refused also if anything else in the circuit would change.
+
 Undo/redo re-apply recorded byte edits through the same rebuild.
 
 If the engine stops in the middle of any of these, the text and the history go
@@ -44,6 +46,7 @@ from .document import Document
 from .edits import AppliedEdit, apply_edits, norm, replay_applied, undo_applied
 from .planner import EditPlanner, PlanError, RawText, SetProperty
 from .provenance import ProvenanceIndex, build_provenance
+from .renaming import Rename, RenameBus, Renaming, check
 from .sidecar import Sidecar, sidecar_path
 from ..dsl.writer import format_value
 from .writers import TOKEN, PropertyWriters, build_writers
@@ -57,6 +60,7 @@ class Transaction:
     layout_before: dict = field(default_factory=dict)     # bus or element -> its position | None (absent)
     layout_after: dict = field(default_factory=dict)
     incremental: tuple | None = None   # (Class, name, prop, old value, new value) when applied as an Edit
+    renamed: dict[str, str] = field(default_factory=dict)      # bus or "class.name" -> its new name, in small letters
 
 
 @dataclass
@@ -67,6 +71,7 @@ class TxResult:
     diagnostics: list[str] = field(default_factory=list)
     rolled_back: bool = False
     incremental: bool = False          # applied with an engine Edit (no rebuild, topology unchanged)
+    renamed: dict[str, str] = field(default_factory=dict)      # as in Transaction
 
 
 class ChangedOutside(RuntimeError):
@@ -326,16 +331,19 @@ class ProjectSession:
 
         ``layout`` maps buses and elements to positions as in the sidecar (None removes one); a
         layout-only transaction does not touch the engine.  ``merge`` folds the
-        transaction into the previous undo entry (e.g. copy + repair).
+        transaction into the previous undo entry (e.g. copy + repair).  New names come
+        after the other intents: all of them, or nothing.
         """
         intents = list(intents) if isinstance(intents, (list, tuple)) else [intents]
         label = label or ", ".join(type(i).__name__ for i in intents) or "Layout"
         layout = {k.lower(): v for k, v in (layout or {}).items()}
-        layout_before = {k: self.sidecar.positions.get(k) for k in layout}
         if not intents:
+            layout_before = {k: self.sidecar.positions.get(k) for k in layout}
             self._set_layout(layout)
             self._push(Transaction(label, [], (), layout_before, layout), merge)
             return TxResult(True, label)
+        if any(isinstance(i, (Rename, RenameBus)) for i in intents):
+            return self._rename(intents, label, layout)
         planner = self.planner()
         inc = self._incremental_candidate(intents) if self.incremental_enabled and not layout else None
         if inc is not None:
@@ -345,28 +353,79 @@ class ProjectSession:
             plan = planner.plan(it)               # PlanError propagates: nothing changed
             edits += plan.edits
             notes += plan.notes
+        is_raw = all(isinstance(i, RawText) for i in intents)
+        return self._commit(intents, edits, notes, label, layout, merge, rollback_on_error and not is_raw)
+
+    def _commit(self, intents, edits, notes: list[str], label: str, layout: dict, merge: bool, strict: bool = True,
+                compare=None, renamed: dict[str, str] | None = None) -> TxResult:
+        """Rebuild with these edits.  ``strict``: the engine must not find more errors than before.
+        ``compare(engine)``: what else is wrong with the new one, if anything."""
+        renamed = renamed or {}
+        layout_before = {k: self.sidecar.positions.get(k) for k in layout}
         applied = apply_edits(self.buffers, edits)
-        before = self._health(self.built)
+        before, built = self._health(self.built), None
         try:
             built = self._build()
+            after, wrong = self._health(built), []
+            if strict and (after[0] > before[0] or (after[1] and not before[1])):
+                wrong = ["rolled back: the engine rejected the edit"] + [
+                    f"{built.doc.location(s)}: {s.message.strip().splitlines()[0][:160]}" for s in built.doc.report.errors][-3:]
+                if built.doc.report.aborted:
+                    wrong.append(built.doc.report.abort_reason)
+            elif compare is not None:
+                wrong = compare(built.engine)
         except Exception:
             undo_applied(self.buffers, applied)
+            if built is not None:
+                built.engine.close()
             raise
-        after = self._health(built)
-        is_raw = all(isinstance(i, RawText) for i in intents)
-        if rollback_on_error and not is_raw and (after[0] > before[0] or (after[1] and not before[1])):
-            new_errors = [f"{built.doc.location(s)}: {s.message.strip().splitlines()[0][:160]}"
-                          for s in built.doc.report.errors][-3:]
-            if built.doc.report.aborted:
-                new_errors.append(built.doc.report.abort_reason)
+        if wrong:
             built.engine.close()
             undo_applied(self.buffers, applied)
-            return TxResult(False, label, notes, ["rolled back: the engine rejected the edit"] + new_errors,
-                            rolled_back=True)
+            return TxResult(False, label, notes, wrong, rolled_back=True)
         self._swap(built)
         self._set_layout(layout)
-        self._push(Transaction(label, applied, tuple(intents), layout_before, layout), merge)
-        return TxResult(True, label, list(dict.fromkeys(notes)), self._verify_intents(intents))
+        self._push(Transaction(label, applied, tuple(intents), layout_before, layout, renamed=renamed), merge)
+        return TxResult(True, label, list(dict.fromkeys(notes)), self._verify_intents(intents), renamed=renamed)
+
+    def _rename(self, intents, label: str, layout: dict) -> TxResult:
+        """New names, after whatever else was typed with them, as one entry of the undo stack."""
+        names = [i for i in intents if isinstance(i, (Rename, RenameBus))]
+        others = [i for i in intents if i not in names]
+        for it in names:
+            check(self.planner(), it, self.bus_names())            # refused before anything is done
+        before = self.revision, self.model_revision
+        first = self.apply(others, label) if others else None
+        if first is not None and not first.ok:
+            return first
+
+        def take_back() -> None:                                    # as if it had never been there
+            if first is not None:
+                self.undo()
+                self.redo_stack.pop()
+                self.revision, self.model_revision = before
+
+        try:
+            r = Renaming(self.planner(), self.state_dump(), names)
+            plan, at = r.plan(), self.sidecar.positions
+            keys = {k: new for k, new in r.keys.items() if k != new and (k in at or new in at)}      # (new: it was deleted once)
+            layout = {**{new: at.get(k) for k, new in keys.items()}, **dict.fromkeys(keys), **layout}
+
+            def compare(engine: EngineProcess) -> list[str]:
+                wrong = r.differences(engine.call("state_dump"))
+                return r.refusal(wrong) if wrong else []
+
+            done = self._commit(names, plan.edits, plan.notes, label, layout, first is not None, compare=compare, renamed=r.keys)
+        except Exception:
+            take_back()
+            raise
+        if not done.ok:
+            take_back()
+        else:
+            if first is not None:
+                done.notes, done.diagnostics = first.notes + done.notes, first.diagnostics + done.diagnostics
+            done.diagnostics += r.left
+        return done
 
     def bus_names(self) -> set[str]:
         """Lower-case names of the engine's buses (read once per build)."""
@@ -480,6 +539,7 @@ class ProjectSession:
             for k, v in tx.layout_before.items():
                 prev.layout_before.setdefault(k, v)
             prev.layout_after.update(tx.layout_after)
+            prev.renamed.update(tx.renamed)
         else:
             self.undo_stack.append(tx)
         self.redo_stack.clear()

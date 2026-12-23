@@ -22,7 +22,7 @@ import sys
 import time
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PyQt6 import sip
@@ -40,6 +40,7 @@ from ..project import circuit, connection
 from ..project.operations import Operations
 from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
 from ..project.provenance import ProvenanceIndex
+from ..project.renaming import why_fixed
 from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
 from ..project.tables import read_table
 from ..project.writers import written_props
@@ -68,6 +69,20 @@ class LoadedProject:
     layout: dict = None
     model_revision: int = 0            # unchanged by layout-only edits: results stay valid
     unit: float = 1.0                  # length scale of symbols and computed element positions
+    renamed: dict[str, str] = field(default_factory=dict)     # by this change: bus or "class.name" -> new (small letters)
+
+    def named(self, what: tuple | None) -> tuple | None:
+        """How something of the previous revision is called now: (class, name), (class, names) or ("", bus)."""
+        if what is None or not self.renamed:
+            return what
+        cls, name = what
+        if isinstance(name, tuple):
+            return cls, tuple(self.named((cls, n))[1] for n in name)
+        new = self.renamed.get((f"{cls}.{name}" if cls else name).lower())
+        if new is None:
+            return what
+        j = self.model.bus_index.get(new)
+        return (cls, new.partition(".")[2]) if cls else ("", new if j is None else self.model.bus_names[j])
 
     @property
     def engine(self) -> EngineProcess:
@@ -253,10 +268,10 @@ class ProjectController(QObject):
             self._session_model = key, CircuitModel.from_topology(s.engine.call("topology"))
         return self._session_model[1]
 
-    def _snapshot(self, s: ProjectSession) -> LoadedProject:
+    def _snapshot(self, s: ProjectSession, renamed: dict[str, str] | None = None) -> LoadedProject:
         """Runs on the session thread: everything the UI needs after a change."""
         return LoadedProject(s.master, s.doc, self._model(s), s.objects, s, s.revision, dict(s.layout),
-                             s.model_revision, s.sidecar.unit)
+                             s.model_revision, s.sidecar.unit, renamed or {})
 
     def _transact(self, s: ProjectSession, intents, label: str, **kw) -> TxResult:
         """``session.apply`` that also keeps the drawing still: when the topology
@@ -266,7 +281,7 @@ class ProjectController(QObject):
         r = s.apply(intents, label, **kw)
         if r.ok and s.builds != builds and not same_topology(before, self._model(s)):
             after = self._model(s)
-            pins: dict = pinned_positions(before, after, s.layout, layout_before, s.sidecar.unit)
+            pins: dict = pinned_positions(before, after, s.layout, layout_before, s.sidecar.unit, r.renamed)
             if any(isinstance(i, Delete) for i in (intents if isinstance(intents, (list, tuple)) else [intents])):
                 pins.update({k: None for k in s.layout                 # what is gone loses its position
                              if k in before.elem_index and k not in after.elem_index
@@ -406,7 +421,7 @@ class ProjectController(QObject):
 
         def job():
             r = self._transact(s, intents, label, layout=layout, merge=merge)
-            return r, (self._snapshot(s) if r.ok else None)
+            return r, (self._snapshot(s, r.renamed) if r.ok else None)
 
         return self._run_edit(label or self.tr("Editing"), job, self._after_tx)
 
@@ -435,7 +450,7 @@ class ProjectController(QObject):
                     r2 = self._transact(s, fixes, label, merge=True)
                     r.notes += r2.notes
                     r.diagnostics += r2.diagnostics
-            return r, (self._snapshot(s) if r.ok else None), info
+            return r, (self._snapshot(s, r.renamed) if r.ok else None), info
 
         def ok(value):
             r, snap, info = value
@@ -517,8 +532,10 @@ class ProjectController(QObject):
             return None
 
         def job():
-            done = s.redo() if forward else s.undo()
-            return self._snapshot(s) if done else None
+            if not (s.redo() if forward else s.undo()):
+                return None
+            names = (s.undo_stack if forward else s.redo_stack)[-1].renamed
+            return self._snapshot(s, names if forward else {new: old for old, new in names.items()})
 
         def ok(snap):
             if snap is None:
@@ -799,7 +816,8 @@ class ProjectController(QObject):
     # ------------------------------------------------------------ queries
     def request_properties(self, cls: str, name: str, on_result) -> Future | None:
         """Defined (Model engine) and operating (Study engine, if solved) values, where the
-        object is defined, and the names (lower case) of the properties its script sets."""
+        object is defined, the names (lower case) of the properties its script sets, and why it
+        cannot have another name ("" if it can)."""
         s = self.session
         if s is None:
             return None
@@ -810,7 +828,7 @@ class ProjectController(QObject):
             defined = s.engine.call("object_properties", cls, name, tuple(sorted(pw["names"])) if pw else (), timeout=30)
             operating = study.call("object_properties", cls, name, timeout=30) if study is not None else None
             locs = [s.doc.location(s.doc.statements[i]) for i in s.prov.statements_of(cls, name)]
-            return defined, operating, locs, written_props(s.doc, s.prov, s.schema, cls, name)
+            return defined, operating, locs, written_props(s.doc, s.prov, s.schema, cls, name), why_fixed(s.prov, cls, name)
 
         return self._run(self.session_exec, "", job, lambda v: on_result(*v), quiet=True)
 

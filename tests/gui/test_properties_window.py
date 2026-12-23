@@ -220,7 +220,7 @@ def test_delete_takes_what_was_clicked(qtbot, window, case_copy):  # noqa: F811
     gate.set()
     win.ctl.session_exec.submit(lambda: None).result(timeout=20)
     qtbot.wait(100)
-    assert win.props_dock.windowTitle() == "Node: 645" and win.props.current is None
+    assert win.props_dock.windowTitle() == "Node: 645" and win.props.current == ("", "645")
 
 
 def _cell(win, prop, winding=None):

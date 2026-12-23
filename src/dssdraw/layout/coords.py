@@ -126,29 +126,35 @@ def displayed(m: CircuitModel, layout: dict[str, tuple[float, float]]) -> tuple[
 
 
 def pinned_positions(before: CircuitModel, after: CircuitModel, layout: dict[str, tuple[float, float]],
-                     layout_before: dict[str, tuple[float, float]], unit: float) -> dict[str, tuple[float, float]]:
+                     layout_before: dict[str, tuple[float, float]], unit: float,
+                     renamed: dict[str, str] | None = None) -> dict[str, tuple[float, float]]:
     """Positions to add to ``layout`` so that a topology change moves nothing.
 
     A bus or element that exists in both revisions and would move keeps the
     position it was displayed at; new buses are placed next to their neighbours.
     Buses with engine coordinates are left to the engine, and elements that were
-    reconnected are left to the automatic placement."""
+    reconnected are left to the automatic placement.  ``renamed``: bus or "class.name"
+    -> its new one, in small letters; it stays where it was, although a file of
+    coordinates knows it by the old name."""
     from .elements import place
 
+    renamed = renamed or {}
+    was = {new: old for old, new in renamed.items()}
     bx, by, _ = displayed(before, layout_before)
     ax, ay, kind = displayed(after, layout)
     eps = 1e-9 * max(unit, 1e-9)
     pins: dict[str, tuple[float, float]] = {}
     known = np.ones(after.n_buses, dtype=bool)
     for j, b in enumerate(after.bus_names):
-        if kind[j] in (STORED, COORD):
+        b = b.lower()
+        if kind[j] == STORED or kind[j] == COORD and b not in was:
             continue
-        old = before.bus_index.get(b.lower())
+        old = before.bus_index.get(was.get(b, b))
         if old is None:
             known[j] = False
         elif abs(ax[j] - bx[old]) > eps or abs(ay[j] - by[old]) > eps:
             ax[j], ay[j] = bx[old], by[old]
-            pins[b.lower()] = (float(ax[j]), float(ay[j]))
+            pins[b] = (float(ax[j]), float(ay[j]))
     new = np.flatnonzero(~known)
     if len(new):
         step = _typical_step(after, ax, ay, known)
@@ -160,10 +166,11 @@ def pinned_positions(before: CircuitModel, after: CircuitModel, layout: dict[str
     p, q = place(before, bx, by, unit, layout_before), place(after, ax, ay, unit, layout)
     for i in np.flatnonzero(~np.isnan(q.x) & ~q.stored & ~q.fixed & (after.elem_role != ATTACHED)).tolist():
         key = after.elem_names[i].lower()
-        old = before.elem_index.get(key)
+        old = before.elem_index.get(was.get(key, key))
         if old is None or np.isnan(p.x[old]) or abs(p.x[old] - q.x[i]) <= eps and abs(p.y[old] - q.y[i]) <= eps:
             continue
-        if [before.bus_names[j] for j in before.elem_ends[old]] == [after.bus_names[j] for j in after.elem_ends[i]]:
+        ends = [before.bus_names[j].lower() for j in before.elem_ends[old]]
+        if [renamed.get(b, b) for b in ends] == [after.bus_names[j].lower() for j in after.elem_ends[i]]:
             pins[key] = (float(p.x[old]), float(p.y[old]))
     return pins
 

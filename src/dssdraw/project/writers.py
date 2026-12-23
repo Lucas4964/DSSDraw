@@ -16,8 +16,8 @@ from ..engine.protocol import Action
 from ..schema import curated
 from ..schema.model import Schema
 from .document import Document
-from .provenance import ASSIGN, BATCH, DEFINE, EDIT, MORE, STATE, ProvenanceIndex
-from .references import classes_named
+from .provenance import ASSIGN, BATCH, CIRCUIT, DEFINE, EDIT, MORE, STATE, ProvenanceIndex
+from .references import classes_named, names_bus
 
 TOKEN, BATCHED, COMMAND, LIKE = "token", "batch", "command", "like"
 UNKNOWN_WINDING = -1
@@ -35,6 +35,8 @@ class PropertyWriters:
     by_key: dict[tuple[str, str, int], list[Writer]] = field(default_factory=dict)
     likes: dict[str, list[tuple[int, int, str]]] = field(default_factory=dict)   # obj -> (stmt, tok, source)
     refs: list[tuple[int, int, str, str, str]] = field(default_factory=list)     # (stmt, tok, obj, prop, value)
+    named: list[tuple[int, int, str, str, str]] = field(default_factory=list)    # every token that names a bus or
+                                                                                 # an object: (stmt, tok, class, prop, value)
     windings: dict[str, int] = field(default_factory=dict)                       # obj -> selector at the end
 
     def add(self, obj: str, prop: str, winding: int, w: Writer) -> None:
@@ -61,12 +63,12 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
     winding: dict[str, int] = {}
     name_cache: dict[str, list[str]] = {}
     exact_cache: dict[str, dict[str, int]] = {}
-    naming: dict[str, list[bool]] = {}           # whether each property of a class names elements
+    naming: dict[str, list[tuple[bool, bool]]] = {}     # whether each property of a class names objects, or also a bus
     for i, st in enumerate(doc.statements):
         if st.action != Action.EXEC:
             continue
         res = prov.resolutions[i]
-        if res.role not in (DEFINE, EDIT, MORE, ASSIGN, BATCH, STATE):
+        if res.role not in (DEFINE, EDIT, MORE, ASSIGN, BATCH, STATE, CIRCUIT):
             continue
         if res.role == STATE:
             if res.target:
@@ -77,7 +79,7 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
             continue
         if res.role == BATCH:
             cls, pattern = res.batch
-            targets = _batch_targets(names_by_class.get(cls.lower(), []), pattern)
+            targets = batch_targets(names_by_class.get(cls.lower(), []), pattern)
             objs = [f"{cls.lower()}.{n}" for n in targets]
         else:
             if not res.target:
@@ -95,15 +97,16 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
         if names is None:
             names = name_cache[ci.name] = [p.name.lower() for p in ci.properties]
             exact_cache[ci.name] = {}
-            naming[ci.name] = [classes_named(ci, p) is not None for p in ci.properties]
+            naming[ci.name] = [((o := classes_named(ci, p) is not None), o or names_bus(ci, p)) for p in ci.properties]
             for j, n in enumerate(names):        # first match wins, like the engine
                 exact_cache[ci.name].setdefault(n, j + 1)
-        exact = exact_cache[ci.name]
         pw = pw_all.get(ci.name.lower())
+        mapped = map_params(params, names, exact_cache[ci.name])
+        out.named += [(i, k, ci.name, names[idx - 1], tok.value) for k, tok, idx in mapped if naming[ci.name][idx - 1][1]]
         for obj in objs:
             if res.role == DEFINE:
                 winding[obj] = 1
-            for k, tok, idx in map_params(params, names, exact):
+            for k, tok, idx in mapped:
                 p = ci.properties[idx - 1]
                 pn = p.name.lower()
                 kind = BATCHED if res.role == BATCH else TOKEN
@@ -122,7 +125,7 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
                     elif pn in pw["names"]:
                         w = winding.get(obj, 1)
                 out.add(obj, pn, w, Writer(i, k, kind))
-                if naming[ci.name][idx - 1] and res.role != BATCH:
+                if naming[ci.name][idx - 1][0] and res.role != BATCH:
                     out.refs.append((i, k, obj, pn, tok.value))
     out.windings = winding
     return out
@@ -151,7 +154,8 @@ def written_props(doc: Document, prov: ProvenanceIndex, schema: Schema, cls: str
     return out - {"like"}
 
 
-def _batch_targets(names: list[str], pattern: str) -> list[str]:
+def batch_targets(names: list[str], pattern: str) -> list[str]:
+    """The objects that a BatchEdit chooses."""
     try:
         rx = re.compile(pattern, re.IGNORECASE)
     except re.error:

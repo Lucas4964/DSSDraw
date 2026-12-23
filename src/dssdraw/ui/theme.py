@@ -62,6 +62,7 @@ QDialogButtonBox QPushButton { min-width: 68px; }
 QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
     background: #ffffff; border: 1px solid %(FIELD)s; selection-background-color: #a2cded; selection-color: %(TEXT)s; }
 QLineEdit { padding: 1px 2px; placeholder-text-color: #5f7180; }
+QLineEdit:read-only { background: #e9eff4; border-color: %(LINE)s; }
 QAbstractSpinBox { padding: 1px 1px; }
 QComboBox { padding: 1px 2px 1px 3px; min-height: 14px; }
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled { background: #e9eff4; color: %(DISABLED)s; border-color: %(LINE)s; }

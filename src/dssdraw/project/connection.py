@@ -19,6 +19,7 @@ from ..engine.queries import to_ground
 from ..model.circuit import PHASE_LETTERS, nodes_of
 from ..schema import curated
 from .planner import PlanError, SetProperty
+from .references import bus_props
 from .session import ProjectSession
 from .writers import written_props
 
@@ -171,10 +172,6 @@ class Connection:
 
 def has_buses(ci) -> bool:
     return bool(bus_props(ci)) and ci.is_circuit_element and ci.category not in ("Control", "Meter")
-
-
-def bus_props(ci) -> list[str]:
-    return [p.name for p in ci.properties if p.name.lower().startswith("bus")]
 
 
 def read(session: ProjectSession, cls: str, name: str) -> Connection:

@@ -1,4 +1,4 @@
-"""The buses and elements that the properties of an object name.
+"""The buses and objects that the properties of an object name.
 
 The copy of a group gives them new names, and so does renaming one of them: in every place where they
 are written, in the form that is there (``Line.650632`` or ``reg1``, one or a list)."""
@@ -13,13 +13,20 @@ from ..schema.model import K_BUS, K_BUSES, K_REF, K_REFS, ClassInfo, PropertyInf
 _WORD = re.compile(r"[^\s,|=\[\](){}\"']+")
 
 
+def bus_props(ci: ClassInfo) -> list[str]:
+    """The properties that say where its terminals are."""
+    return [p.name for p in ci.properties if p.name.lower().startswith("bus")]
+
+
 def names_bus(ci: ClassInfo, p: PropertyInfo) -> bool:
     return p.kind in (K_BUS, K_BUSES) or curated.names().get((ci.name.lower(), p.name.lower()), ()) is None
 
 
 def classes_named(ci: ClassInfo, p: PropertyInfo) -> tuple[str, ...] | None:
     """The classes that a name without one may belong to; () if it is written in full.
-    None: the property names no element."""
+    None: the property names no object."""
+    if p.name.lower() == "like":
+        return (ci.name,)
     known = curated.names().get((ci.name.lower(), p.name.lower()), False)
     if known is not False:
         return known
@@ -48,17 +55,28 @@ def rename(ci: ClassInfo, p: PropertyInfo, value: str, buses: dict[str, str], na
     """``value`` with other names.  ``buses``: old (small letters) -> new; ``names``: "class.name"
     (small letters) -> new name, without the class."""
     if names_bus(ci, p):
-        def bus(m: re.Match) -> str:
-            name, dot, nodes = m[0].partition(".")
-            return buses.get(name.lower(), name) + dot + nodes
-
-        return _WORD.sub(bus, value) if buses else value
+        return rename_buses(value, buses)
     classes = classes_named(ci, p)
-    if classes is None or not names:
-        return value
+    return value if classes is None else rename_objects(value, classes, names)
 
+
+def rename_buses(value: str, buses: dict[str, str]) -> str:
+    def bus(m: re.Match) -> str:
+        name, dot, nodes = m[0].partition(".")
+        return buses.get(name.lower(), name) + dot + nodes
+
+    return _WORD.sub(bus, value) if buses else value
+
+
+def rename_objects(value: str, classes: tuple[str, ...], names: dict[str, str]) -> str:
+    """``classes``: see :func:`classes_named`."""
     def element(m: re.Match) -> str:
         new = next((names[full] for full in _full(m[0], classes) if full in names), None)
         return m[0] if new is None else m[0].partition(".")[0] + "." + new if "." in m[0] else new
 
-    return _WORD.sub(element, value)
+    return _WORD.sub(element, value) if names else value
+
+
+def words(value: str) -> list[str]:
+    """The words of ``value`` that may be names, in small letters."""
+    return [w.lower() for w in _WORD.findall(value)]

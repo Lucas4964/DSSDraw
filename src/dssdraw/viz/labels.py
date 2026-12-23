@@ -275,7 +275,8 @@ class _Room:
 
 
 def _beside_point(w, h):
-    return (5, -h - 2), (5, 2), (-w - 5, -h - 2), (-w - 5, 2)
+    """The corners, clear of the three strokes of a line."""
+    return (5, -h - 4), (5, 3), (-w - 5, -h - 4), (-w - 5, 3)
 
 
 def _beside_symbol(w, h, box, wires):

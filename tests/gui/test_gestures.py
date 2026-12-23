@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QKeyCombination, QPoint, QPointF, Qt
+from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import mouse
 from test_navigation import T, _bus_px, _near, _open, window  # noqa: F401
@@ -17,18 +18,17 @@ SHIFT, CTRL = Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModi
 EMPTY = QPoint(25, 25)
 
 
-def _key(win, key, mods=CTRL):
-    """A key of the drawing.  Qt gives shortcuts only to the window in front; if another program
-    holds the front, trigger the action the key is bound to."""
-    win.activateWindow()
-    win.canvas.setFocus()
-    if QTest.qWaitForWindowActive(win, 1000):
-        QTest.keyClick(win.canvas, key, mods)
+def _key(win, key, mods=CTRL, at=None):
+    """A key, on the drawing or on another widget.  Qt gives shortcuts only to the window in front; if
+    another program holds the front, trigger the action the key is bound to."""
+    at = at or win.canvas
+    at.window().activateWindow()
+    at.setFocus()
+    if QTest.qWaitForWindowActive(at.window(), 1000):
+        QApplication.processEvents()                                      # (Windows may know it before Qt)
+        QTest.keyClick(at, key, mods)
         return
-    from PyQt6.QtCore import QKeyCombination
-    from PyQt6.QtGui import QKeySequence
-
-    action, = [a for a in win.canvas.actions() if QKeySequence(QKeyCombination(mods, key)) in a.shortcuts()]
+    action, = [a for a in win.findChildren(QAction) if QKeySequence(QKeyCombination(mods, key)) in a.shortcuts()]
     action.trigger()
 
 

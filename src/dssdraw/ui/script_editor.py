@@ -150,7 +150,8 @@ class ScriptEditor(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(4)
         row = QHBoxLayout()
         self.files = QComboBox()
         self.status = QLabel()

@@ -1,64 +1,90 @@
 # dssdraw (working name)
 
-Graphical editor and visualizer for OpenDSS, where the **official EPRI OpenDSS engine (11.x) is the single source of truth**.
-The approved plan describes the architecture and the roadmap (M0 to M9).
+A drawing window for OpenDSS, made to be used the way ATPDraw is used with ATP: the circuit is drawn, each component has a window with its data, and one key runs the calculation. The **official EPRI OpenDSS engine (11.x) is the single source of truth**: it reads the `.dss` files, knows every class and property, and does all the calculations.
 
-## Run
+## Open the program
 ```
-python -m dssdraw [path\to\Master.dss]
+dssdraw
+dssdraw examples\ieee13\IEEE13Nodeckt.dss
 ```
-The app opens the master, draws the circuit, and inspects every engine property of any object, showing the file and line where it was defined. It then solves on a separate study engine and colours the diagram by voltage or loading. It also has a native OpenDSS console.
+Without a file, it opens empty. Each window of the program has one circuit; two windows can be open at the same time. If the command does not exist yet, install the program once, in this folder: `python -m pip install -e .`
 
-## From nothing to a result
-1. **New...** (Ctrl+N) asks for the source voltage, the frequency, the short-circuit power and the **voltage bases** (one line-to-line voltage for each level, such as `13.8 0.38`), and then for the file.
-2. Draw transformers (**T**), lines (**L**) and loads (**O**), with the phases of the **A B C N** buttons. A new element starts with the kV of its bus.
-3. Double click an element to fill in its data; **OK** takes it to the circuit.
-4. **F5** solves, and the colours of the diagram show the voltages. With **Labels** on **Values**, it also writes the voltages, powers and loadings.
+## First steps, with the IEEE 13 example
+1. Open `examples\ieee13\IEEE13Nodeckt.dss` (**File > Open**, or the second command above).
+2. Press **F2**. OpenDSS solves the circuit and the colours show the voltages.
+3. Double click the load **671** (the black arrow below bus 671). Its window opens: change **kW** to `1500` and press **OK**.
+4. Press **F5**. The circuit changed, so it is solved again, and the tables of results open.
+5. Press **Ctrl+Z**: the load has its old value back.
 
-If a bus has no voltage base, or a transformer has a voltage that is not among the bases, a yellow line above the diagram says so: OpenDSS cannot give the right voltage in pu there. **Circuit settings...** opens the window that solves it: **Suggest** adds the missing voltages, and OK is one step to undo. The same window changes the source and the frequency of any circuit.
+## Draw a circuit from nothing
+1. **File > New** (Ctrl+N) asks for the voltage and the short-circuit power of the source, the frequency and the **voltage bases**: one voltage between lines for each level, such as `13.8 0.38`. Then it asks for the file. The drawing opens with the source.
+2. **Right click an empty place** and choose **Transformers > Transformer**. The component follows the pointer in a green frame. **Ctrl+R** turns it, a click puts it there, **Esc** gives up. A terminal that comes near a bus is connected to it.
+3. Press **L**, or the blue button of the line, and click from bus to bus. A click on an empty place makes a new bus, and the next line starts there. **Right click** ends the sequence, **Esc** leaves the tool.
+4. Put the loads: right click, **Loads > Load**, and a click near the bus.
+5. **Double click** each component and fill in its white cells. **OK** takes all of them to the circuit. A line needs its `length` and `units`, and the impedance for each one of those units (`r1`, `x1`...) or the name of a **LineCode**.
+6. Press **F2** to solve, **F5** for the results, and **Ctrl+S** to save.
 
-## Using the diagram
-| Action | How |
+The letters **A B C N** at the end of the toolbar choose the phases of the next elements. A line gets one conductor for each letter. For the others, one phase goes to the ground, two are between the two phases, and **N** connects to the neutral conductor instead of the ground.
+
+If a bus has no voltage base, a line above the drawing says so: OpenDSS cannot give its voltage in pu. **OpenDSS > Settings** (F3) solves that: **Suggest** adds the missing voltages.
+
+## Where things are
+| Place | What it has |
 |---|---|
-| Pan | Drag with the right or middle button, hold Space and drag, or use the **Pan** button or the arrow keys |
-| Zoom | Mouse wheel, at the cursor |
-| See everything | **F** or the **Fit** button |
-| Read the diagram | **Labels** in the toolbar: **Names**; **Values** (after **Solve**, F5: voltage in pu, power and loading); **Phases**; **None** |
-| Find an element | Choose it in the **Explorer**: the diagram goes to it, and comes nearer if it is too small to be seen |
-| Select | Click a symbol, a bus or a line; the pointer highlights what a click takes. Click again at the same point for the next thing under it |
-| See and edit properties | Double click a symbol, a line or a bus, or right click it and choose **Properties**. Objects that are not on the diagram (LineCode, LoadShape...) open the same way from the Explorer |
-| Move | Drag a symbol or a bus: the wires follow. Shift + drag a bus carries its loads and sources along |
-| Move a group | Drag a rectangle from an empty place, then drag any of the selected symbols |
-| Draw lines | **L** or the **Line** button, then click bus after bus (or empty space, for a new bus): each line starts at the end of the last one. Right click or Enter ends the sequence, Esc leaves the tool. Dragging from bus to bus also works |
-| Draw a transformer | **T**, then click two buses, or drag from one to the other |
-| Draw a load, generator, capacitor or reactor | **O**, **G**, **C** or **R**, then click a bus. Press on the bus and drag to choose where the symbol goes |
-| Choose the phases | **A**, **B**, **C** and **N** in the toolbar, before drawing. A line gets one conductor for each letter. For the other elements, one phase goes to the ground, two are one phase between them (such as B-C), and N connects to the neutral conductor instead of the ground |
-| Change a connection | Right click the element and choose **Connection...**: bus, phases, wye or delta and kV of each terminal or winding. OK is one step to undo |
-| Reconnect | Select an element and drag the small square at one of its terminals to another bus. It keeps its phases |
-| Any other class | Double click it in the **Library**, with a circuit open. Data (WireData, LineCode, LoadShape...) is not on the diagram: it is created at once and its properties open, to be filled in |
-| Change values | In the properties, click a white cell and type; Enter goes to the next one. **OK** puts everything in the circuit as one step to undo, **Cancel** (or Esc) drops it |
-| Fill in a curve or a matrix | Open its properties and click **Edit values...** (LoadShape, PriceShape, TShape, XYcurve, TCC_Curve, Spectrum and LineCode) |
-| Undo / redo | Ctrl+Z / Ctrl+Y |
+| Toolbar | New, Open, Save, Export, Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Rotate, Flip, Fit, Lock, Line, Solve, Plot, Results, Script, phases. Hold the pointer over an icon to read its name and its key |
+| **Selection** | Every class of OpenDSS, in groups. Double click one to put it in the circuit. **Name** and **New bus** are for the next component; empty, they are automatic |
+| **Simulation** | What **F2** calculates: the mode (`As in the script`, Snapshot, Daily, Yearly, FaultStudy, Harmonic...), the number of steps, the step size, the first hour, the load multiplier and the control mode. Below: **Color** and **Labels** of the drawing |
+| **Project** | All the objects of the circuit. A click shows one on the drawing, a double click opens it. The data (LineCode, LoadShape...) is only here |
+| Status line | What is being done, what the pointer is over, the zoom, and the size of the nodes |
+| Windows | **Script** (F4), **Results** (F5), **Messages**, **Console** and **Map** (Ctrl+M) stay closed until they are asked for. **Window > Docked** keeps them inside the main window |
 
-The properties are one floating window, laid out like the component dialog of ATPDraw: the data on the left, the connections (terminal or winding, phases, bus) on the right, with one value column per winding for transformers. **Essentials** shows the main properties of the class and those the script sets; **All** shows every property and its default. After a solve, an **Operating** column appears if some value is not the one defined (a regulator moved a tap, for example). Hover the title to see the file and line where the object is defined.
+## Mouse and keys
+**Help > Keys and mouse** (F1) has the whole list.
 
-Typed values wait in the window, in blue, until **OK**. Going to another element, solving, saving or closing the circuit takes them first, so they are not lost; Ctrl+Z takes back the last one. If OpenDSS refuses them, nothing changes and the window says why, with the values still there.
+| To | Do |
+|---|---|
+| Select | Click. Shift + click adds or takes away. Click again at the same point for the next thing under it |
+| Select a group | Drag a rectangle from an empty place, or double click an empty place and click the corners of a polygon (right click closes it) |
+| Move | Drag what is selected; the wires follow. Shift + drag a bus takes its loads along. Things stop at the points of the grid (**View > Snap to the grid**) |
+| Rotate, flip | Ctrl+R, Ctrl+L, Ctrl+F, or Shift + right click |
+| Open | Double click an element, a bus or a selected group |
+| Copy a part of the circuit | Select it and press Ctrl+D, or Ctrl+C and Ctrl+V. The copies get new names, and the controls act on the copies of their elements |
+| Connect to another bus | Select the element and drag the small square of one of its terminals to the bus |
+| Phases, wye or delta | Right click the element, **Connection...** |
+| Draw with one key | **L** line, **T** transformer, **O** load, **G** generator, **C** capacitor, **R** reactor |
+| Move the view | Drag with the right or the middle button, or use the scroll bars |
+| Zoom | The wheel, at the pointer. **F** shows the whole circuit |
 
-The window follows the selection and opens again where it was left. **Dock on the right** keeps it at the side of the main window instead, and **Float** undoes that; the choice is remembered. The right-click menu also has Copy, Delete and, for lines, Split line.
+## The window of a component
+It is laid out like the one of ATPDraw. The data is on the left; the terminals, with their phases and buses, and the help of the property are on the right.
 
-**Edit values...** opens a grid that works like a spreadsheet: type, Enter goes down, Ctrl+C / Ctrl+V to and from Excel (a decimal comma is fine), Ctrl+Z. **Import CSV...** takes a column of values, or the hour and the values. The curve is drawn beside it, and only **OK** changes the circuit, as a single step to undo. For a LoadShape, the interval is the time between rows; with 0, each row has its own hour.
+- **Attributes** has the main properties of the class and the ones the script sets. **All properties** has every one, with its default. Classes with curves or matrices also have **Characteristic**, with their graph.
+- What you type is blue and waits for **OK**, which puts everything in the circuit as one step of Undo. **Cancel**, Esc or the X give it up. If OpenDSS refuses a value, nothing changes, and the window says why.
+- Going to another element, solving or saving also takes what was typed, so nothing is lost.
+- After a solution, a **SOLVED** column appears if a value is not as defined: a regulator moved its tap, for instance.
+- The window follows the selection. The small button at its right corner keeps it at the side of the main window.
+- Hold the pointer over **Name** to see the file and the line where the element is defined.
 
-While drawing, the nearest bus attracts the pointer and a label tells whether a click uses it or creates a new one. Dashed orange elements are waiting for OpenDSS; drawing can go on meanwhile. The one-letter shortcuts work while the diagram has the focus (**S** selects, **H** pans).
+**A bus** has its own window, with the voltage of each node after a solution and the elements connected to it.
 
-The diagram shows how things are connected: the letters beside a line or a symbol are the phases it uses (three phases have no letters), thicker lines have more phases, and transformer windings with two or more phases carry the wye or delta sign, with the ground when the neutral goes to it. `A/AB` is a transformer with phase A on one side and A-B on the other. With **Names**, the phases come after the name: `646 (BC)`.
+**A group** shows what its elements of one class have in common. What is typed goes to all of them.
 
-With **Values**, a bus shows its voltage, or the lowest and the highest phase if they differ (`0.965–1.040 pu`). A line or a transformer shows the power that enters it and how loaded it is, a load what it takes, a source or a generator what it gives, and a capacitor its kvar. An edit takes the values away until the next solution. Texts and signs that do not fit are left out; zoom in to see them.
+**Name** gives another name to an element, to an object of data or to a bus. It changes in every place of the script that has it: the definition, the later edits, and what refers to it, such as the `element=` of a monitor. A name that is in use is refused. The circuit is compared before and after, and if anything else would change, the new name is undone and the window says why. `Show`, `Export` and `Plot` commands stay as they are and are listed in **Messages**. To connect one element to another bus, change its **BUS** instead.
+
+**Edit values...** (curves and matrices) opens a table that works like a spreadsheet: Ctrl+C and Ctrl+V to and from Excel, **Import CSV...**, and the graph at the side. A decimal comma is fine.
+
+## Reading the drawing
+- A line has one thin stroke for each phase. The letters after a name are its phases, when it does not use the three: `646 (BC)`.
+- Bus names are dark red, element names are navy blue, values are green, and what is selected has a green frame.
+- **Color** and **Labels** are in the **Simulation** tab and in the **View** menu. With results, the colours can show the voltage, the loading, the power flow, the losses or the unbalance. **Values** writes the voltages, powers and loadings.
+- Texts that do not fit are left out. Zoom in to see them.
+- **View > Options** has the choices of the drawing: black or a colour for each voltage level, thin strokes or a single thick one, the grid, the tip beside the pointer, what the wheel does, and the colours.
+
+Moving things never changes the `.dss` files: the positions are stored in `<master>.dssdraw.json`.
 
 If a value in the script is a variable (`@kw`) or an expression, dssdraw asks before putting a plain value in its place.
 
-Moving things never changes the `.dss` files: positions are stored in `<master>.dssdraw.json`.
-
-### Your work is safe
+## Your work is safe
 - **Closing, opening another circuit or starting a new one** waits for the edits under way and then asks whether to save. If saving fails, the circuit stays open and the reason is shown.
 - **A file changed by another program** (a text editor, a sync folder) is noticed when you come back to the window and when you save. **Reload** takes the file as it is now; **Keep mine** goes on with the version of the window.
 - **If the program or the computer stops**, the unsaved changes are offered the next time the circuit is opened. **Restore** brings them back as one step, which Ctrl+Z undoes.
@@ -93,7 +119,7 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - Cached per DLL hash.
   - A typed guard stops invalid numeric arrays from reaching the engine.
 - **M3 (read-only vertical slice)**
-  - PyQt6 UI with library, explorer, generic property panel (Defined vs Operating values), canvas, console, messages and results.
+  - PyQt6 UI with the tree of objects, a generic property panel (defined and operating values), canvas, console, messages and results.
   - Measured on the 8500-node feeder: opens in 1.7 s, renders a frame in 2.3 ms, picks in 0.1 ms.
 
 - **M4 (transactions)**
@@ -104,13 +130,13 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - Tested on random edits: the saved files reproduce the Model engine state and run identically in a native Compile, and undoing everything restores bytes and state.
 - **M5 (editing UI)**
   - **Property panel:** editable generic panel with editors chosen by type (enum, Yes/No, references to objects, text for buses, arrays and numbers). Edits rejected by the engine are rolled back.
-  - **Script tab:** syntax highlighting and per-line engine diagnostics. Edits commit as transactions after 1 s idle, on focus-out or with Ctrl+Enter. Untouched lines keep their exact bytes and line endings.
+  - **Script window:** syntax highlighting and per-line engine diagnostics. Edits commit as transactions after 1 s idle, on focus-out or with Ctrl+Enter. Untouched lines keep their exact bytes and line endings.
   - **Console:** commands that change the circuit are journaled into the master before the first tail command (undoable). Queries run on the study engine.
   - **Actions:** Undo/Redo/Save with dirty title and close prompt. Only new errors and abort changes are reported.
 
 - **M6 (graphical editing)**
   - **Canvas tools:**
-    - Place elements from the Library with clicks on buses or empty space (new buses named automatically or typed); controls/meters attach to an element; definition objects are created directly.
+    - Place elements with clicks on buses or empty space (new buses named automatically or typed); controls/meters attach to an element; definition objects are created directly.
     - Move buses (live preview, grid and snap), rubber-band selection, align, copy/paste (the object's own tokens with buses remapped, then repaired from engine values), split line, delete with cascade confirmation.
   - **Layout:** stored in the `<master>.dssdraw.json` sidecar, undoable and never touching the .dss files.
   - **Tests:** the IEEE 4-bus case drawn with canvas clicks and the IEEE 13 rebuilt object by object both equal the reference scripts for the engine.
@@ -145,7 +171,7 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Symbols in IEC 60617 style** (`viz/symbols.py`): transformers with 2 and 3 windings, autotransformer, regulator, switch (in its actual state), fuse, breaker/recloser, sources, machines, PV, storage, wind, converter, load, capacitor, reactor, fault, meters and controls. Any other class gets a box with its name. They follow common usage and were not checked against the paid standard.
   - **Fluid drawing** (`ui/place_tool.py`, `viz/ghost.py`): preview, a 14 px magnet, lines in sequence, and provisional elements while the engine confirms. New bus names are resolved on the session thread, so a line can start at a bus that is still being created. If OpenDSS refuses an element, it disappears, with a message, and so do the ones that started from its new bus.
   - **Drawing times:** a click takes about 3 ms to answer; OpenDSS confirms a line in 0.07-0.56 s on IEEE 13 and IEEE 123, and in 0.9-1.5 s on IEEE 8500.
-  - **Properties window** (`ui/property_panel.py`): floating by default, or docked by choice. Two tables driven by the schema serve every class; the short lists of **Essentials** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. The Default column is drawn in the theme's secondary colour, in italics when the default is not a fixed value. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
+  - **Component window** (`ui/property_panel.py`): floating by default, or docked by choice. The same grids, driven by the schema, serve every class; the short lists of **Attributes** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
   - **Nothing is lost** (`project/session.py`, `ui/recovery.py`, `ui/errors.py`): the document is what is in memory, and a file that another program changed goes to the engine from there until the user decides. If the engine stops during an edit, an undo or a redo, the text and the history go back together and another engine is built. The recovery copy is written 1.5 s after a change (less often on large circuits), in `%LOCALAPPDATA%\dssdraw\recovery`; a lock keeps two windows with the same circuit from sharing it. `DSSDRAW_DATA` names another folder for the log and the copies.
   - **New circuit and Circuit settings** (`project/circuit.py`, `ui/circuit_dialog.py`): the file is a plain script (`Set DefaultBaseFrequency`, `New Circuit`, `Set VoltageBases`, `CalcVoltageBases`, `Solve`), and new elements go in before the bases. In an open circuit, the frequency is written before `New Circuit` and `CalcVoltageBases` before the final `Solve`. An existing file is never replaced.
   - **Connections** (`project/connection.py`, `ui/connection_dialog.py`, `viz/handles.py`): a connection is only a bus specification (`bus.1.2.3`), and what its nodes mean depends on the class: conductors of a line, conductors with the return in the same terminal (loads, windings, capacitors in delta), or a second terminal for the return (sources, faults, capacitors in wye). Nodes are written only when they differ from what OpenDSS does by itself, and a kV that was from phase to phase becomes phase to ground, or the opposite, when the connection changes so. The rules were checked against the node order of the engine for each choice of phases.
@@ -154,20 +180,28 @@ Moving things never changes the `.dss` files: positions are stored in `<master>.
   - **Voltages in pu:** OpenDSS gives volts where a bus has no base; those buses are now unknown (grey), not an overvoltage. The levels of the circuit (sources and transformer windings, line to line) are compared with the bases after each solution, with a tolerance of 5%.
   - **Decimal comma:** the number cells of the properties take `0,38`. OpenDSS itself would read 38.
   - **Fit stays fitted:** after **Fit**, the whole circuit stays in view when the diagram changes size, until a pan or a zoom.
-  - **Speed:** the renderer hands numpy memory to Qt without conversion. At any zoom, a frame takes up to 25 ms and a drag step up to 33 ms on the 100k-element feeder; on IEEE 8500, up to 7 ms and 9 ms. (Earlier figures for zoomed-in views were too low: that measurement left the symbols and bus markers out.)
+  - **Speed:** the renderer hands numpy memory to Qt without conversion. At any zoom, a frame takes up to 25 ms and a drag step up to 33 ms on the 100k-element feeder; on IEEE 8500, up to 10 ms and 13 ms. (Earlier figures for zoomed-in views were too low: that measurement left the symbols and bus markers out.)
   - **Repainting parts:** what is left out when there is too much to draw is decided for the whole view, so the part Qt repaints under the pointer or while panning looks like the rest. The wire of a load stays visible when its symbol is out of view.
   - **Results stay after a move:** layout-only edits no longer discard the results, the colours or the study engine.
 
+- **Interface in the style of ATPDraw** (the approved preview is `docs/previa-interface.html`)
+  - **Look** (`ui/theme.py`, `ui/icons.py`): one flat light theme with the measures and colours of ATPDraw, Tahoma 8, rows of 21 px, 16 px icons. The icons are our own: those of ATPDraw are protected.
+  - **Frame** (`ui/actions.py`, `ui/side_bar.py`, `ui/selection.py`, `ui/windows.py`): the menus, one row of icons and a side bar with three tabs. The groups of classes are written once, for the tab, the Library menu and the right button. Script, Results, Messages, Console and Map are windows that remember their place.
+  - **Drawing** (`viz/`): black on white by default, one thin stroke for each phase, round nodes, a green frame for the selection. The symbols did not change.
+  - **Gestures** (`ui/place_tool.py`, `ui/editing.py`): a component goes with the pointer, whole, until a click; groups are copied with their controls; rotate and flip. The direction of a turned transformer is the third number of its position in the layout file.
+  - **New names** (`project/renaming.py`): the index of the writers gives every token that names a bus or an object, also inside lists, `like=` and options such as `Set KeepList`. The whole state of the engine is compared before and after, so a `BatchEdit` that chooses elements by name, or a name kept in a variable, undoes the change instead of altering the circuit. The file of coordinates is not rewritten: the renamed bus gets its place in the layout file.
+
 ## Known gaps and next steps
+- **Left for later by choice:** joining another file to the open circuit, several circuits in one window, Save As, recent files, printing and pictures, free texts on the drawing.
 - **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.
 - **Geographic edits** (moving a bus rewriting its BusCoords row) are not implemented: moves go to the sidecar layout only.
 - **Flattened single-file export** is not implemented; the engine's Save Circuit export is available.
-- **Iterator properties** such as LineGeometry `cond=` are not editable per conductor in the panel. Use the script editor or the console; `wdg=` is handled.
+- **Iterator properties** such as LineGeometry `cond=` are not editable per conductor in the panel. Use the script window or the console; `wdg=` is handled.
 - **`New ESPVLControl` crashes OpenDSS 11.0.0.1** (engine bug). The class is shown as unsupported.
 
 ## Tests
 ```
-python -m pytest tests                 # everything (~4 min)
+python -m pytest tests                 # everything (up to 25 min; the windows of the tests open on the screen)
 python -m pytest tests/compat          # native Compile vs replay, parser parity, provenance
 python -m pytest tests -m perf -s      # performance budgets
 python tools/capi_hints.py             # regenerate the DSS C-API type hints

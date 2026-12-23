@@ -16,7 +16,7 @@ from PyInstaller.utils.hooks import collect_data_files
 pdi = Path(importlib.util.find_spec("py_dss_interface").submodule_search_locations[0])
 engine_dir = pdi / "opendss_official" / "windows" / "delphi" / "x64"
 
-datas = collect_data_files("dssdraw", includes=["schema/*.json", "schema/curated/*.toml", "i18n/*.qm"])
+datas = collect_data_files("dssdraw", includes=["schema/*.json", "schema/curated/*.toml", "i18n/*.qm", "ui/images/*.svg"])
 datas += collect_data_files("py_dss_interface", includes=["configurations.json"])
 binaries = [(str(f), "py_dss_interface/opendss_official/windows/delphi/x64")
             for f in engine_dir.iterdir() if f.suffix.lower() in (".dll", ".exe")]

@@ -4,8 +4,10 @@ flow/losses/unbalance, cancel a long study."""
 from __future__ import annotations
 
 import pytest
+from PyQt6.QtCore import Qt
 
 from dssdraw.sim.studies import StudySpec
+from dssdraw.ui import results_panel
 from dssdraw.ui.main_window import COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE, MainWindow
 
 from conftest import DAILY
@@ -22,6 +24,20 @@ def window(qtbot):
     yield win
     win.dirty = False
     win.close()
+
+
+def test_the_order_of_the_tables(qtbot):
+    """By name, bus_2 before bus_10; and then as the person sorted them, also after the next solution."""
+    t = results_panel._table(["Bus", "V"])
+    qtbot.addWidget(t)
+    names = lambda: [t.item(r, 0).text() for r in range(t.rowCount())]
+    rows = lambda **v: [[n, results_panel._Num(x)] for n, x in v.items()]
+    results_panel._fill(t, rows(sourcebus=1.0, bus_10=0.98, rg60=1.02, bus_2=0.97))
+    assert names() == ["bus_2", "bus_10", "rg60", "sourcebus"]
+    t.sortByColumn(1, Qt.SortOrder.DescendingOrder)
+    assert names() == ["rg60", "sourcebus", "bus_10", "bus_2"]
+    results_panel._fill(t, rows(sourcebus=1.0, bus_10=0.9, bus_2=0.97, rg60=0.95))
+    assert names() == ["sourcebus", "bus_2", "rg60", "bus_10"]
 
 
 def test_study_results_and_overlays(qtbot, window, tmp_path, case_copy):

@@ -27,7 +27,8 @@ class Actions(QObject):
         self.selection: list[QAction] = []        # enabled while something is selected
         self.moving: list[QAction] = []           # not while the drawing is locked
         w, tr = win, self.tr
-        drawing, tree, typed = (w.canvas,), (w.canvas, w.explorer), (w.canvas, w.explorer, w.props)
+        drawing, tree = (w.canvas,), (w.canvas, w.explorer)
+        undoing = (*tree, w.props, w.results)
 
         add = self._add
         # File
@@ -38,8 +39,8 @@ class Actions(QObject):
             tip=tr("Export: the circuit as OpenDSS writes it, with Save Circuit, to another folder"))
         add("exit", tr("E&xit") + "\tAlt+F4", w.close, always=True)       # (Windows has the key; in a small window it closes that)
         # Edit
-        add("undo", tr("&Undo"), w.undo, "undo", "Ctrl+Z", typed)
-        add("redo", tr("&Redo"), w.ctl.redo, "redo", "Ctrl+Y", typed)
+        add("undo", tr("&Undo"), w.undo, "undo", "Ctrl+Z", undoing)
+        add("redo", tr("&Redo"), w.ctl.redo, "redo", "Ctrl+Y", undoing)
         e = w.editing
         add("cut", tr("Cu&t"), e.cut, "cut", "Ctrl+X", tree, selected=True, moves=True)
         add("copy", tr("&Copy"), e.copy, "copy", "Ctrl+C", tree, selected=True)
@@ -99,6 +100,9 @@ class Actions(QObject):
         w.draw_actions = {cls: self._draw_action(cls, key) for cls, key in DRAW_KEYS.items()}
         self._menus()
         self._toolbar()
+        whole = Qt.ShortcutContext.WindowShortcut                 # F2, Ctrl+S...: also with one of the windows in front
+        for d in w.windows:
+            d.addActions([a for a in w.findChildren(QAction) if a.shortcuts() and a.shortcutContext() == whole])
         w.status.zoom_out.setDefaultAction(w.act_zoom_out)
         w.status.zoom_in.setDefaultAction(w.act_zoom_in)
         for b, a in ((w.side.simulation.settings_button, w.act_circuit), (w.side.simulation.results_button, w.act_results)):

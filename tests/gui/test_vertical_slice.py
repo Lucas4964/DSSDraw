@@ -53,7 +53,7 @@ def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
     assert win.color_mode.currentIndex() == COLOR_VOLTAGE and win.scene.net.overlay is not None
     win.color_mode.setCurrentIndex(COLOR_LOADING)
     assert win.scene.net.overlay is not None
-    assert win.results.table.rowCount() > 0
+    assert win.results.table.rowCount() == m.n_buses and win.results.table.item(0, 0).text() == "611"
 
     # solved values now appear next to the defined ones
     win._select_object("Transformer", "reg1")

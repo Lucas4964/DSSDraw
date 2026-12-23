@@ -15,6 +15,7 @@ from dssdraw.ui import selection
 from dssdraw.ui.main_window import COLOR_BLACK, MainWindow
 
 from conftest import DAILY
+from test_gestures import _key
 from test_navigation import T, _open, window  # noqa: F401
 
 MENUS = {
@@ -229,6 +230,24 @@ def test_windows_open_where_they_were_left(qtbot):
     win.act_messages.trigger()
     assert not win.messages_dock.isFloating() and win.messages_dock.isVisible()
     win.close()
+
+
+def test_the_keys_work_in_every_window(qtbot, window, case_copy):  # noqa: F811
+    """F2, F5, Ctrl+S...: also while one of the other windows is in front."""
+    win, saved = window, []
+    _open(qtbot, win, case_copy("ieee13"))
+    whole = [getattr(win, f"act_{n}") for n in "new open save circuit solve results plot script map keys".split()]
+    win.act_save.triggered.connect(lambda _on: saved.append(QApplication.activeWindow()))
+    for d in win.windows:
+        assert all(a in d.actions() for a in whole), d.objectName()
+        d.open()
+        _key(win, Qt.Key.Key_S, at=d)
+        assert len(saved) == 1, d.objectName()
+        saved.clear()
+        d.close()
+    win.results_dock.set_docked(True)                                      # and docked: once, not twice
+    _key(win, Qt.Key.Key_S, at=win.results_dock)
+    assert len(saved) == 1
 
 
 def test_messages_opens_by_itself_when_something_goes_wrong(qtbot, window, case_copy):  # noqa: F811

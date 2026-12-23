@@ -89,6 +89,7 @@ class PropertyGrid(QTableWidget):
 
     typed = pyqtSignal(object, str)                          # Cell, text
     moved = pyqtSignal()                                     # another cell is the current one
+    widened = pyqtSignal()                                   # or made narrower
 
     def __init__(self):
         super().__init__(0, 0)
@@ -139,6 +140,11 @@ class PropertyGrid(QTableWidget):
     def rows_height(self, rows: int) -> int:
         """The height of the grid with so many rows in sight."""
         return self.horizontalHeader().height() + rows * theme.ROW + 2 * self.frameWidth()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.widened.emit()
 
     # ------------------------------------------------------------ moving
     def _moved(self, *_cells) -> None:

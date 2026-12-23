@@ -555,6 +555,29 @@ def test_solved_values_only_if_they_differ(qtbot, window, case_copy):  # noqa: F
     qtbot.waitUntil(lambda: _engine(win, "kW") == "1155", timeout=T)
 
 
+def test_the_columns_fit_what_they_show(qtbot, window, tmp_path):  # noqa: F811
+    """Also the first time: the window gets its size as it opens, with the values already in it."""
+    win, t = window, window.props.table
+    f = tmp_path / "m.dss"
+    f.write_text("clear\nnew circuit.x basekv=12.47\nnew load.a bus1=sourcebus kV=12.47 kW=250 pf=0.92\nsolve\n")
+    _open(qtbot, win, f)
+    win._select_object("Load", "a")
+    qtbot.waitUntil(lambda: win.props.current == ("Load", "a") and t.rowCount() > 0, timeout=T)
+    win.act_component.trigger()
+    qtbot.waitUntil(win.props_dock.isVisible, timeout=T)
+
+    def room() -> list[int]:
+        """What is left in each column, beside its longest text."""
+        fm = t.fontMetrics()
+        return [t.columnWidth(c) - max(fm.horizontalAdvance(t.item(r, c).text()) for r in range(t.rowCount())) for c in range(3)]
+
+    assert "kvar" in [t.item(r, 0).text() for r in range(t.rowCount())] and min(room()) > 6
+    for width in (640, 500, 565):
+        win.props_dock.resize(width, win.props_dock.height())
+        qtbot.waitUntil(lambda: sum(t.columnWidth(c) for c in range(3)) == t.viewport().width(), timeout=T)
+        assert min(room()) > 6, width
+
+
 def test_docking_keeps_the_circuit_in_view(qtbot, window, case_copy):  # noqa: F811
     win, view = window, window.canvas
     _open(qtbot, win, case_copy("ieee13"))

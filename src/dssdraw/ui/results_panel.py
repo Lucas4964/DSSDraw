@@ -3,6 +3,8 @@ beyond re-arranging and labelled ratios such as I2/I1)."""
 
 from __future__ import annotations
 
+import re
+
 import matplotlib
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
@@ -27,8 +29,20 @@ def _table(headers: list[str]) -> QTableWidget:
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     t.horizontalHeader().setHighlightSections(False)
     t.horizontalHeader().setStretchLastSection(True)
+    t.sortByColumn(0, Qt.SortOrder.AscendingOrder)         # (Qt would begin from the last name)
     t.setSortingEnabled(True)
     return t
+
+
+class _Name(QTableWidgetItem):
+    """Text cell that sorts bus_2 before bus_10."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.key = [(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in re.split(r"(\d+)", text.lower()) if x]
+
+    def __lt__(self, other):
+        return self.key < getattr(other, "key", [])
 
 
 class _Num(QTableWidgetItem):
@@ -48,7 +62,7 @@ def _fill(t: QTableWidget, rows: list[list]) -> None:
     t.setRowCount(len(rows))
     for r, row in enumerate(rows):
         for c, v in enumerate(row):
-            t.setItem(r, c, v if isinstance(v, QTableWidgetItem) else QTableWidgetItem(str(v)))
+            t.setItem(r, c, v if isinstance(v, QTableWidgetItem) else _Name(str(v)))
     t.setSortingEnabled(True)
     t.resizeColumnsToContents()
 

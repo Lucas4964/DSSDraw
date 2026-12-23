@@ -135,6 +135,7 @@ class PropertyPanel(QWidget):
         for t in (self.table, self.terminals):
             t.typed.connect(lambda cell, text: self.set_value(cell.info.name, text, cell.winding))
             t.moved.connect(lambda t=t: self.show_help(t))
+        self.table.widened.connect(self._fit_columns)
         self.terminals.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.curve, self.node, self.name = Characteristic(), NodePage(), QLineEdit()
         self.curve.opened.connect(self._edit_values)
@@ -231,9 +232,6 @@ class PropertyPanel(QWidget):
         d = QBoxLayout.Direction
         for body in (self.body, self.node.body):
             body.setDirection(d.LeftToRight if self.width() >= SIDE_BY_SIDE else d.TopToBottom)
-        if self.table.columnCount():
-            self.layout().activate()
-            self._fit_columns(COL_VALUE + max(1, self.windings))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -674,7 +672,7 @@ class PropertyPanel(QWidget):
         self.body.setStretch(0, 3 if wide else 1)
         self.body.setStretch(1, 2 if wide else 1)
         self.layout().activate()
-        self._fit_columns(op)
+        self._fit_columns()
         for w in (t, x):
             cell = was[w]
             at = next((k for k, c in w.cells.items() if cell and (c.info.name, c.winding) == (cell.info.name, cell.winding)), None)
@@ -686,10 +684,13 @@ class PropertyPanel(QWidget):
                 w.resume(what)
         self.show_help(x if x.hasFocus() else t)
 
-    def _fit_columns(self, op: int) -> None:
+    def _fit_columns(self) -> None:
         """The names as wide as they are, and the values in the room that is left; with too little, the table
-        scrolls.  ``op``: the column of Solved, after those of the values."""
+        scrolls."""
         t, h, fm = self.table, self.table.horizontalHeader(), self.table.fontMetrics()
+        op = t.columnCount() - 2                                     # Solved, after those of the values; then Default
+        if op <= COL_VALUE:
+            return
 
         def width(c: int) -> int:
             texts = [t.horizontalHeaderItem(c).text()] + [it.text() for r in range(t.rowCount()) if (it := t.item(r, c))]
@@ -700,10 +701,14 @@ class PropertyPanel(QWidget):
         room = t.width() - 2 * t.frameWidth() - (t.verticalScrollBar().sizeHint().width() if scrolls else 0)
         least = max(fm.horizontalAdvance(t.horizontalHeaderItem(COL_VALUE).text()) + 9, MIN_VALUE)
         others = [c for c in (op, op + 1) if not t.isColumnHidden(c)]
-        for c in (COL_NAME, COL_UNIT):
+        names, units = width(COL_NAME), width(COL_UNIT)
+        if op == COL_VALUE + 1 and not others:                       # room to spare: the proportions of ATPDraw
+            extra = max(room - names - units - max(width(COL_VALUE), least), 0)
+            names, units = names + 2 * extra // 5, units + extra // 5
+        for c, w in ((COL_NAME, names), (COL_UNIT, units)):
             h.setSectionResizeMode(c, h.ResizeMode.Interactive)
-            t.setColumnWidth(c, width(c))
-            room -= t.columnWidth(c)
+            t.setColumnWidth(c, w)
+            room -= w
         spare = room - least * (op - COL_VALUE)
         for c in others:
             h.setSectionResizeMode(c, h.ResizeMode.Interactive)

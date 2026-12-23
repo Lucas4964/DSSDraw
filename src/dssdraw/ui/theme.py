@@ -29,8 +29,8 @@ FONT, FONT_PX = "Tahoma", 11
 ROW = 21                                  # height of a row in the grids
 
 _SHEET = """
-QMenuBar { background: %(MENU)s; padding-left: 2px; }
-QMenuBar::item { background: transparent; padding: 4px 9px 4px 9px; }
+QMenuBar { background: %(MENU)s; spacing: 0; }
+QMenuBar::item { background: transparent; padding: 4px 8px; }
 QMenuBar::item:selected, QMenuBar::item:pressed { background: %(HOT)s; }
 QMenu { background: %(POPUP)s; border: 1px solid %(POPUP_LINE)s; padding: 1px; }
 QMenu::item { padding: 3px 22px 3px 8px; }
@@ -43,9 +43,10 @@ QMenu::indicator:non-exclusive:checked { image: url(theme:check.svg); }
 QMenu::indicator:exclusive:checked { image: url(theme:dot.svg); }
 QMenu::right-arrow { image: url(theme:submenu.svg); width: 9px; height: 9px; right: 6px; }
 
-QToolBar { background: %(FACE)s; border: 0; border-bottom: 1px solid %(LINE)s; padding: 1px 3px; spacing: 1px; }
-QToolBar::separator { background: %(LINE)s; width: 1px; margin: 3px 4px; }
+QToolBar { background: %(FACE)s; border: 0; border-bottom: 1px solid %(LINE)s; padding: 1px 3px; spacing: 0; }
+QToolBar::separator { background: %(LINE)s; width: 1px; margin: 3px; }
 QToolButton { background: transparent; border: 1px solid transparent; padding: 2px; }
+QToolBar QToolButton { padding: 1px; }
 QToolButton:hover { background: #eef3f7; border-color: %(LINE)s; }
 QToolButton:pressed, QToolButton:checked { background: #c3d5e4; border-color: %(FIELD)s; }
 

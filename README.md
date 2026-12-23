@@ -14,7 +14,8 @@ Without a file, it opens empty. Each window of the program has one circuit; two 
 2. Press **F2**. OpenDSS solves the circuit and the colours show the voltages.
 3. Double click the load **671** (the black arrow below bus 671). Its window opens: change **kW** to `1500` and press **OK**.
 4. Press **F5**. The circuit changed, so it is solved again, and the tables of results open.
-5. Press **Ctrl+Z**: the load has its old value back.
+5. Choose the **Elements** tab and click a line on the drawing: the table has its values. **Quantity** chooses what to see, such as **Current (A)**.
+6. Press **Ctrl+Z**: the load has its old value back.
 
 ## Draw a circuit from nothing
 1. **File > New** (Ctrl+N) asks for the voltage and the short-circuit power of the source, the frequency and the **voltage bases**: one voltage between lines for each level, such as `13.8 0.38`. Then it asks for the file. The drawing opens with the source.
@@ -72,6 +73,20 @@ It is laid out like the one of ATPDraw. The data is on the left; the terminals, 
 **Name** gives another name to an element, to an object of data or to a bus. It changes in every place of the script that has it: the definition, the later edits, and what refers to it, such as the `element=` of a monitor. A name that is in use is refused. The circuit is compared before and after, and if anything else would change, the new name is undone and the window says why. `Show`, `Export` and `Plot` commands stay as they are and are listed in **Messages**. To connect one element to another bus, change its **BUS** instead.
 
 **Edit values...** (curves and matrices) opens a table that works like a spreadsheet: Ctrl+C and Ctrl+V to and from Excel, **Import CSV...**, and the graph at the side. A decimal comma is fine.
+
+## The results of an element
+**F5** opens the window of the results. Its **Elements** tab has the values of any element or bus, and the circuit does not need a Monitor for that.
+
+1. Choose the class (**Line**, **Load**, **Transformer**, **Bus**...) and the element in the list, or click it on the drawing.
+2. Choose the **Quantity**: voltages, currents, powers, power factor, losses, loading, taps... The columns are the phases, first the magnitudes and then the angles.
+3. An element with more than one end also has **Terminal**.
+4. If the calculation has several instants, such as the 24 hours of the mode **Daily** (tab **Simulation**), each one is a row, and **Graph** draws the columns.
+5. **(all)** has a row for each element of the class, and then **Hour** chooses the instant.
+6. Ctrl+C copies the selected cells to Excel. The right button also copies them with their titles.
+
+To see a day of the IEEE 13: open the load 671, type `default` in **daily** (a curve that every circuit of OpenDSS has) and press **OK**. Choose **Daily** in the tab **Simulation**, and press **F2** and **F5**. A load without a curve has the same power in every hour.
+
+OpenDSS keeps only the last instant of a calculation. For the others, dssdraw repeats it in another OpenDSS, with a Monitor on every element, and uses it only if both end with the same results. The circuit and its files never get these monitors. The Monte Carlo modes, and calculations that would take more than 500 MB, have only the last instant, and a line below the table says why.
 
 ## Reading the drawing
 - A line has one thin stroke for each phase. The letters after a name are its phases, when it does not use the three: `646 (BC)`.
@@ -191,8 +206,13 @@ If a value in the script is a variable (`@kw`) or an expression, dssdraw asks be
   - **Gestures** (`ui/place_tool.py`, `ui/editing.py`): a component goes with the pointer, whole, until a click; groups are copied with their controls; rotate and flip. The direction of a turned transformer is the third number of its position in the layout file.
   - **New names** (`project/renaming.py`): the index of the writers gives every token that names a bus or an object, also inside lists, `like=` and options such as `Set KeepList`. The whole state of the engine is compared before and after, so a `BatchEdit` that chooses elements by name, or a name kept in a variable, undoes the change instead of altering the circuit. The file of coordinates is not rewritten: the renamed bus gets its place in the layout file.
 
+- **Results of each element** (the approved preview is `docs/previa-resultados.html`; the angles were joined to the magnitudes afterwards)
+  - **Quantities** (`results/quantities.py`): one list says the columns, the unit and the decimals of each quantity. They come from the voltage and the current of every conductor, and are compared with the reports of OpenDSS (`Export Voltages`, `Currents`, `P_ByPhase`, `Losses`, `SeqCurrents`...) on IEEE 13, 34, 123 and on a circuit with what those do not have.
+  - **Instants** (`engine/recorder.py`, `ui/recording.py`): the commands that made the calculation are repeated on an engine of its own, with a Monitor on every element. Its results have to be the same bit by bit, or they are not used. On IEEE 8500, the 24 hours take 2 s, and another hour of all the elements 0.1 s.
+  - **Panel** (`ui/element_values.py`, `ui/chart.py`): with curves, the angles have a chart of their own, with the same instants.
+
 ## Known gaps and next steps
-- **Left for later by choice:** joining another file to the open circuit, several circuits in one window, Save As, recent files, printing and pictures, free texts on the drawing.
+- **Left for later by choice:** joining another file to the open circuit, several circuits in one window, Save As, recent files, printing and pictures, free texts on the drawing. In the results of an element: the terminal when **(all)** is chosen, the currents inside the windings, sequence powers, zoom in the chart and CSV files.
 - **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.
 - **Geographic edits** (moving a bus rewriting its BusCoords row) are not implemented: moves go to the sidecar layout only.
 - **Flattened single-file export** is not implemented; the engine's Save Circuit export is available.
@@ -213,6 +233,7 @@ python tools/capi_hints.py             # regenerate the DSS C-API type hints
 - **How lines are read:** only LF ends a line, and a lone CR does not. Ctrl+Z at the start of a line ends the file. A UTF-8 BOM is not stripped.
 - **Engine crashes:** `New ESPVLControl.x` always crashes the engine. `NodeOrder` of a disabled element is an access violation.
 - **One-phase capacitor on two phases:** `bus1=b.1.2 phases=1` connects phase 1 to the ground and ignores node 2, unless `conn=delta` is there. A load on the same nodes does go between the two.
+- **Monitors:** a new one makes the engine build the system matrix again in the next solution, with the loads as they are then. A circuit that its script had already solved ends with other last digits, unless the engine is told that the matrix is still good (`SystemYChanged`). A monitor of mode 11 on a load changes what the energy meters add. The mode Time leaves the records in the memory of the monitors until they are saved (`MonitorsI`, 11).
 - **Registry:** the engine writes `HKCU\Software\OpenDSS\MainSect` during `Compile` and at unload. Workers restore it after every call and exit without DLL finalization.
 
 `OpenDSS-master/` and `dss_capi-master/` are read-only references and are not part of the project.

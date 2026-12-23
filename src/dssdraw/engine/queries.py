@@ -436,6 +436,7 @@ def monitors(dll: DirectDLL) -> dict:
     out = {}
     if not d.I("Monitors", 12):                         # Count
         return out
+    d.I("Monitors", 11)                                 # save all: the mode Time leaves it for whoever reads them
     i = d.I("Monitors", 0)
     while i:
         name = d.S("Monitors", 1)

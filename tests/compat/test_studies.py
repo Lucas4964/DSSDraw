@@ -130,6 +130,12 @@ def test_daily_monitors_meters_profile(pool, tmp_path):
         assert kwh > 0
         assert np.any(np.asarray(res["profile"][1]["dist"]) > 0)    # distances exist with a meter
         assert res["elements"]["names"] and res["sequence"]["names"]
+        # the mode Time leaves what the monitors recorded in their memory: it is there too, and only once
+        errs, res = _study(e, StudySpec("Time", number=5, stepsize="1h"))
+        first = res["monitors"]["m1"]
+        assert not errs and len(first["hours"]) == first["samples"] == 5 and np.all(np.diff(first["hours"]) == pytest.approx(1))
+        again = e.call("study_results", ("monitors",))["monitors"]["m1"]
+        assert np.array_equal(again["hours"], first["hours"]) and np.array_equal(again["channels"], first["channels"])
     finally:
         e.close()
 

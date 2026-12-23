@@ -56,6 +56,13 @@ def test_the_first_steps_with_the_example(qtbot, window, tmp_path):  # noqa: F81
         _key(win, Qt.Key.Key_F5, NONE)
     qtbot.waitUntil(win.results_dock.isVisible, timeout=T)
     assert np.nanmin(win.vmin) != pytest.approx(before, abs=1e-4)
+    from test_element_values import _shown, _tab, _titles, _turn               # (that one imports this one)
+
+    e = _tab(win)
+    qtbot.waitUntil(lambda: e.values is not None, timeout=T)
+    mouse.click(win.canvas, _middle(win, "Line.670671"))
+    _turn(e.quantity, "Current (A)")
+    assert _shown(e)[:3] == ("(all classes)", "Line.670671", "Current (A)") and _titles(e)[:3] == ["IA", "IB", "IC"]
 
     _change(qtbot, win, lambda: _key(win, Qt.Key.Key_Z, at=win.results))
     assert _value(win, "Load", "671", "kW") == "1155"

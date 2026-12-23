@@ -53,9 +53,18 @@ def _topic(name: str) -> tuple[str, list[str]]:
         ]),
         "results": (tr("Results"), [
             tr("What OpenDSS calculated in the last solution. A click on the title of a column sorts the table."),
+            tr("Elements: choose a class, an element and a quantity. A click on the drawing chooses the element, or the "
+               "bus. (all) has a row for each element, at its terminal 1."),
+            tr("If the solution has several instants, such as the 24 hours of Daily, an element has a row for each one, "
+               "and Graph draws the columns. With (all), Hour chooses the instant."),
+            tr("OpenDSS keeps only the last instant. For the others, the program repeats the calculation in another "
+               "OpenDSS, with a Monitor on every element. Your circuit does not get these monitors."),
+            tr("Power is positive when it goes into the element. The power factor is negative when P and Q have opposite "
+               "signs. The losses of one phase can be negative, because the phases are coupled."),
+            tr("Ctrl+C copies the selected cells, for Excel. The right button also copies them with their titles."),
             tr("Meters and Profile need an EnergyMeter in the circuit. Monitors needs a Monitor, and a mode with steps in "
                "time, such as Daily. Faults needs the mode FaultStudy."),
-            tr("The columns with (derived) are ratios made from the values of OpenDSS."),
+            tr("VUF is the negative sequence voltage over the positive one: a ratio made from the values of OpenDSS."),
         ]),
         "values": (tr("Edit values"), [
             tr("Type over a cell, or double click it. Enter goes to the next row."),

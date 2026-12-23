@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>dssdraw: prévia aprovada dos resultados por elemento</title>
+<!-- The preview the user approved on 2026-12-23, exactly as it was, with one change that they asked for and that is not
+     here: the angles go in the same table as the magnitudes, after them and in the same order (VA, VB, VC, VA (°),
+     VB (°), VC (°)), for the voltages, the currents and the apparent power.  So there are no entries such as
+     "Current (°)" in the program.  The numbers of the preview are only an example. -->
+<style>
+body{margin:24px auto;max-width:760px;background:#fff;--text-secondary:#5a6570}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<style>
+.w{font:11px Tahoma,Verdana,sans-serif;line-height:1.3;color:#1a1a1a;border:1px solid #6f97b3;background:#d9e4ed}
+.w *{box-sizing:border-box}
+.tt{background:#87b3ce;color:#fff;font-weight:bold;height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 8px}
+.tabs{display:flex;padding:5px 8px 0;align-items:flex-end}.tabs span{padding:3px 8px;background:#bdd0e1;border:1px solid #a1b6c4;border-bottom:0}.tabs .on{background:#d9e4ed;padding:4px 8px;margin-bottom:-1px;position:relative}
+.w select{all:revert;font:11px Tahoma,Verdana,sans-serif;height:20px;border:1px solid #728bab;border-radius:0;background:#fff;color:#1a1a1a;padding:0 1px;margin:0}
+.bx{background:#fff;border:1px solid #728bab;overflow:auto;height:316px}
+.bx::-webkit-scrollbar{width:15px;height:15px;background:#dde7ef}.bx::-webkit-scrollbar-thumb{background:#b4c9db;border:1px solid #a1b6c4}
+.w .r{all:unset;box-sizing:border-box;display:block;width:100%;height:18px;line-height:18px;padding:0 4px;cursor:default;white-space:nowrap;overflow:hidden}.w .r[aria-pressed=true]{background:#ffdb90}.w .r:focus-visible,.w .bt:focus-visible{outline:1px dotted #1a1a1a;outline-offset:-2px}
+.g{border-collapse:separate;border-spacing:0;font:11px Tahoma,Verdana,sans-serif;color:#1a1a1a;margin:0}.g td,.g th{border:0;border-right:1px solid #92b2cb;border-bottom:1px solid #92b2cb;height:21px;padding:0 5px;font-weight:normal;text-align:right;white-space:nowrap;min-width:68px;color:#1a1a1a}
+.g th{background:#d9e4ed;position:sticky;top:0;text-align:center}.g .k{background:#d9e4ed;min-width:40px}.g .nm{text-align:left}
+.no{margin:0;padding:130px 60px 0;text-align:center;font-size:11px;color:#1a1a1a}
+.w .bt{all:unset;box-sizing:border-box;background:#e6edf3;border:1px solid #a1b6c4;height:22px;width:72px;display:flex;align-items:center;justify-content:center;cursor:default}.w .bt[aria-pressed=true]{background:#ffdb90}
+</style>
+<h2 class="sr-only">Prévia da aba Elements da janela Results, com uma grandeza por vez, em tabela ou gráfico</h2>
+<div style="display:flex;align-items:center;gap:8px;margin:0 0 12px"><label for="md" style="font-size:13px;color:var(--text-secondary)">Cálculo</label><select id="md"><option value="24">24 horas (Daily)</option><option value="1">Um instante (Snapshot)</option></select></div>
+<div class="w">
+<div class="tt"><span>Results</span><span style="font-weight:normal">×</span></div>
+<div class="tabs"><span>Summary</span><span class="on">Elements</span><span>Meters</span><span>Monitors</span><span>Profile</span><span>Faults</span></div>
+<div style="margin:0 8px;border:1px solid #a1b6c4;padding:4px;display:flex;gap:4px">
+<div style="width:112px;flex:none"><select id="cl" aria-label="Classe" style="width:100%;margin-bottom:4px"><option>(all classes)</option><option>Bus</option><option>Capacitor</option><option selected>Line</option><option>Load</option><option>Transformer</option><option>Vsource</option></select><div class="bx" id="ls"></div></div>
+<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:6px;height:20px;margin-bottom:4px"><label for="qt">Quantity</label><select id="qt" style="width:168px"></select><span id="t1" style="margin-left:8px"><label for="tr">Terminal</label> <select id="tr" style="width:96px"></select></span><span id="h1" style="margin-left:8px;display:none"><label for="hr">Hour</label> <select id="hr" style="width:52px"><option>18</option></select></span><button class="bt" id="gr" aria-pressed="false" style="margin-left:auto;height:20px;width:60px">Graph</button></div><div class="bx" id="tb"></div></div>
+</div>
+<div style="display:flex;justify-content:flex-end;gap:6px;padding:8px"><div class="bt" style="background:#a2cded;border-color:#7fa9c5">OK</div><div class="bt">Help</div></div>
+</div>
+<div class="sr-only" id="say" aria-live="polite" aria-atomic="true"></div>
+<script>
+(function(){
+const q=i=>document.getElementById(i),R=Math.PI/180,P3=['A','B','C'],LL=[['A','B'],['B','C'],['C','A']];
+const V={sourcebus:[66393.5,29.99,66394.9,-90.01,66392,149.99],'650':[2401.6,-.01,2401.7,-120.01,2401.6,119.99],rg60:[2536.4,-.01,2491.6,-120.01,2536.4,119.98],'632':[2436.2,-2.53,2471.3,-121.76,2411.9,117.77],'633':[2428.9,-2.59,2466.7,-121.81,2405.5,117.76],'634':[273.6,-3.28,279.5,-122.27,272.3,117.27],'645':[0,0,2449.2,-121.94,2407.3,117.79],'646':[0,0,2445,-122.02,2402.4,117.84],'670':[2411.4,-3.46,2478.3,-121.97,2377.2,117.1],'671':[2360.5,-5.37,2498.5,-122.39,2317.4,115.99],'675':[2344.8,-5.62,2504.2,-122.57,2312.8,116],'684':[2355.8,-5.4,0,0,2312.6,115.89],'611':[0,0,0,0,2307.7,115.74],'652':[2342.5,-5.32,0,0,0,0]};
+V['680']=V['692']=V['671'];
+const S=[['Line','650632','rg60 632','ABC',[562.58,-28.69,419.03,-141.3,591.74,93.39],400,60.7285,195.9861],['Line','632670','632 670','ABC',[481.89,-27.15,218.05,-135.23,480.27,99.58],400,12.9884,41.4873],['Line','670671','670 671','ABC',[473.77,-27.04,188.82,-132.55,424.9,101.26],400,22.7249,72.3219],['Line','671680','671 680','ABC',[0,0,0,0,0,0],400,0,-.0042],['Line','632633','632 633','ABC',[81.89,-37.79,61.93,-159.14,63.57,80.4],400,.8244,1.056],['Line','632645','632 645','BC',[143.31,-142.94,64.38,57.77],400,2.7674,2.4008],['Line','645646','645 646','BC',[64.38,-122.23,64.38,57.77],400,.5275,.4197],['Line','692675','692 675','ABC',[206.84,-5.54,68.51,-55.92,125.91,110.79],400,4.1621,2.4189],['Line','671684','671 684','AC',[62.7,-39.19,71.15,121.17],400,.5794,.4706],['Line','684611','684 611','C',[71.15,121.17],400,.3823,.3873],['Line','684652','684 652','A',[62.7,-39.19],400,.7998,.2309],['Line','671692','671 692','ABC',[230.93,-18.43,68.51,-55.92,180.3,108.73],400,0,0],
+['Transformer','sub','sourcebus 650','ABC',[17.98,-.9,19.74,-108.65,22.28,121.55],27.61,.0323,.2624,[594.23,151.31,434.75,38.7,625.03,-86.61]],['Transformer','reg1','650 rg60','A',[594.23,-28.69],763.6,.1221,.1238,[562.58,151.31],1.05625],['Transformer','reg2','650 rg60','B',[434.75,-141.3],763.6,.0653,.0671,[419.03,38.7],1.0375],['Transformer','reg3','650 rg60','C',[625.03,93.39],763.6,.1351,.1368,[591.74,-86.61],1.05625],['Transformer','xfm1','633 634','ABC',[81.89,-37.79,61.93,-159.14,63.57,80.4],76.33,5.5522,10.0954,[709.75,142.21,536.75,20.86,550.93,-99.6]],
+['Load','611','611','C',[78.28,90.54]],['Load','634a','634','A',[709.75,-37.79]],['Load','634b','634','B',[536.75,-159.14]],['Load','634c','634','C',[550.93,80.4]],['Load','645','645','B',[86.16,-158.27]],['Load','646','646','BC',[64.38,-122.23,64.38,57.77]],['Load','652','652','A',[62.71,-39.22]],['Load','670a','670','A',[8.18,-33.92]],['Load','670b','670','B',[30.73,-151.9]],['Load','670c','670','C',[56.93,86.94]],['Load','671','671','ABC',[185.38,-33.66,185.38,-153.63,185.47,86.36]],['Load','675a','675','A',[222.15,-27.02]],['Load','675b','675','B',[36.21,-163.99]],['Load','675c','675','C',[155.32,79.84]],['Load','692','692','AC',[54.66,-76.01,54.66,103.99]],
+['Capacitor','cap1','675','ABC',[81.3,84.38,86.82,-32.57,80.19,-154],112.4],['Capacitor','cap2','611','C',[40.06,-154.26],56.25],['Vsource','source','sourcebus','ABC',[17.98,179.1,19.74,71.35,22.28,-58.45]]];
+const DL=[[2462,2462,2462,2445.8,-.79,2466.1,-120.64,2453,119.09,150.6,-4.23,120.1,-110.79,161.4,127.56,4.46,14.55],[2461.9,2462,2462,2440,-.92,2464.4,-120.72,2444.9,118.99,177.5,-9.2,138.5,-116.88,186.6,120.55,6.06,19.71],[2461.9,2462,2461.9,2434.1,-1.05,2462.7,-120.8,2436.6,118.89,205.6,-12.92,158,-121.56,214,115.19,8.03,26.08],[2476.8,2461.9,2461.8,2437.6,-1.31,2459.1,-120.96,2419.9,118.69,262.7,-17.95,199.2,-128.18,272.9,107.71,13.08,42.37],[2476.7,2461.8,2476.7,2425.3,-1.57,2455.5,-121.13,2418.6,118.5,322.3,-21.46,242.4,-132.6,334.3,102.95,19.65,63.54],[2491.6,2476.8,2491.7,2428.3,-1.81,2467.3,-121.28,2417.1,118.31,381.4,-23.91,285.3,-135.56,396.9,99.58,27.6,89.2],[2506.5,2476.7,2506.6,2431.1,-2.05,2463.4,-121.44,2415.6,118.13,441.4,-25.82,329.9,-137.97,461,97.04,37.12,119.89],[2521.5,2491.7,2521.5,2440.3,-2.16,2477,-121.51,2422.6,118.04,470.1,-26.58,350.8,-138.78,492,96.06,42.19,136.23],[2521.4,2491.6,2521.5,2433.8,-2.3,2475.2,-121.59,2413.7,117.95,501.6,-27.38,373.6,-139.72,525.8,95.03,48.1,155.27],[2536.4,2491.6,2536.4,2436.2,-2.53,2471.3,-121.76,2411.9,117.77,562.6,-28.69,419,-141.3,591.7,93.39,60.73,195.99],[2536.4,2491.6,2536.4,2442.8,-2.4,2473.1,-121.68,2420.8,117.86,530.7,-28.01,396,-140.52,557.4,94.25,53.97,174.21],[2536.5,2491.6,2536.5,2449.4,-2.27,2474.9,-121.6,2429.8,117.96,499.1,-27.26,373,-139.67,523.3,95.19,47.67,153.89],[2536.6,2491.7,2536.6,2462.2,-2.01,2478.5,-121.43,2447.3,118.15,436.7,-25.58,327.7,-137.68,456.4,97.39,36.39,117.55],[2506.7,2491.8,2506.8,2456.1,-1.53,2486.1,-121.11,2449.9,118.52,318.6,-21.15,239.9,-132.02,330.8,103.41,19.22,62.19],[2491.9,2476.9,2476.9,2458.9,-1.16,2476.1,-120.87,2443.8,118.8,232.1,-15.4,177.4,-124.85,241.7,111.36,10.24,33.21],[2476.9,2462,2462,2455.4,-.92,2464.3,-120.72,2444.8,118.99,176.8,-8.95,138.3,-116.85,186.5,120.58,6.03,19.64]];
+const DO=[[2435.7,-1.63,2484.2,-120.94,2452.5,118.36,54.1,-31.15],[2425.2,-1.9,2483.2,-121.04,2437.7,118.19,63.4,-31.33],[2414.6,-2.18,2482.1,-121.14,2422.7,118.01,72.7,-31.51],[2409.1,-2.72,2479.8,-121.34,2392.4,117.66,91.3,-31.88],[2387.2,-3.27,2477.4,-121.56,2377.9,117.32,110.2,-32.24],[2380.8,-3.8,2490.7,-121.76,2363.1,116.99,128.7,-32.6],[2374.3,-4.32,2488,-121.98,2348.2,116.65,147.6,-32.95],[2378.9,-4.56,2502.4,-122.07,2348.9,116.5,156.4,-33.11],[2367.5,-4.85,2501.3,-122.17,2332.9,116.32,166.3,-33.3],[2360.5,-5.37,2498.5,-122.39,2317.4,115.99,185.4,-33.66],[2372.1,-5.08,2499.6,-122.28,2333.7,116.17,175.4,-33.46],[2383.5,-4.79,2500.8,-122.17,2349.8,116.35,165.5,-33.27],[2406.2,-4.22,2503,-121.96,2381.5,116.7,146,-32.9],[2418.6,-3.2,2508.2,-121.54,2410.5,117.37,108.8,-32.2],[2435.4,-2.41,2496.2,-121.23,2423.7,117.85,81.4,-31.67],[2440.9,-1.89,2483,-121.03,2437.6,118.18,63.2,-31.32]];
+const DR=[[2402,154.3,.008,.01,1.025],[2401.9,182,.011,.013,1.025],[2401.9,210.7,.015,.017,1.025],[2401.9,270.9,.025,.027,1.03125],[2401.8,332.3,.038,.04,1.03125],[2401.7,395.7,.054,.056,1.0375],[2401.7,460.7,.073,.075,1.04375],[2401.7,493.6,.084,.086,1.05],[2401.6,526.7,.096,.098,1.05],[2401.6,594.2,.122,.124,1.05625],[2401.6,560.5,.109,.11,1.05625],[2401.6,527.2,.096,.098,1.05625],[2401.7,461.3,.074,.075,1.05625],[2401.8,332.5,.038,.04,1.04375],[2401.9,240.8,.02,.022,1.0375],[2401.9,182.4,.011,.013,1.03125]];
+const M=[0,0,0,0,1,2,3,4,5,6,7,8,8,7,7,8,9,9,10,11,12,13,14,15];
+const X={'650632':[21.7004,80.4555,-3.0958,32.6632,42.1238,82.8673],'632670':[3.1649,22.1198,-1.9553,1.6007,11.7788,17.7668],'670671':[7.7384,44.2144,-4.3661,2.6807,19.3526,25.4269],'671680':[0,-.0014,0,-.0015,0,-.0013],'632633':[.3579,.5299,.153,.2714,.3135,.2548],'632645':[2.5584,2.1802,.209,.2206],'645646':[.2643,.2087,.2631,.211],'692675':[3.2394,2.0414,.3328,.4811,.59,-.1036],'671684':[.2073,.2107,.3721,.2599],'671692':[0,0,0,0,0,0]};
+const EM={sub:37.65,reg1:1041.3,reg2:1041.3,reg3:1041.3,xfm1:104.1,cap1:149.9,cap2:75};
+const PL=[[2.09,5.22,.06,3.33,2.31,6],[2.79,7.47,-.07,4.28,3.34,7.96],[3.6,10.21,-.23,5.4,4.65,10.47],[5.47,17.04,-.54,8.15,8.14,17.18],[7.91,25.93,-.92,11.7,12.66,25.91],[10.68,36.63,-1.4,15.81,18.32,36.76],[13.92,49.23,-1.86,20.77,25.07,49.9],[15.61,55.98,-2.17,23.31,28.75,56.93],[17.55,63.87,-2.51,26.23,33.05,65.17],[21.7,80.46,-3.1,32.66,42.12,82.87],[19.52,71.47,-2.72,29.36,37.18,73.38],[17.46,63.08,-2.37,26.25,32.58,64.56],[13.72,48.07,-1.75,20.6,24.42,48.88],[7.78,25.34,-.92,11.52,12.35,25.33],[4.42,13.17,-.36,6.63,6.17,13.41],[2.75,7.4,-.06,4.25,3.35,7.98]];
+const cx=(m,a)=>[m*Math.cos(a*R),m*Math.sin(a*R)],mul=(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]],add=(a,b)=>[a[0]+b[0],a[1]+b[1]],neg=a=>[-a[0],-a[1]],abs=a=>Math.hypot(a[0],a[1]),ang=a=>abs(a)<1e-9?0:Math.atan2(a[1],a[0])/R,two=(d,k)=>cx(d[2*k],d[2*k+1]);
+const tm=(b,ph,v,i)=>({b,ph:[...ph],V:[...ph].map(p=>two(v,P3.indexOf(p))),I:i?[...ph].map((p,k)=>two(i,k)):[]});
+const E=S.map(([c,n,bs,ph,i,norm,lp,lq,i2,tap])=>{const b=bs.split(' '),T=[tm(b[0],ph,V[b[0]],i)];if(b[1]){const t=tm(b[1],ph,V[b[1]],i2||i);if(!i2)t.I=t.I.map(neg);T.push(t)}return{c,n,norm,emg:c==='Line'?600:EM[n],lt:lp==null?null:[lp,lq],lx:X[n],tap:c==='Transformer'?tap||1:null,st:c==='Capacitor'?1:null,T}});
+Object.keys(V).forEach(b=>E.push({c:'Bus',n:b,T:[tm(b,P3.filter((p,k)=>V[b][2*k]).join(''),V[b])]}));
+const line=h=>{const r=DL[M[h]],i=r.slice(9,15),a=tm('rg60','ABC',[r[0],-.01,r[1],-120.01,r[2],119.99],i),b=tm('632','ABC',r.slice(3,9),i);b.I=b.I.map(neg);return{c:'Line',norm:400,emg:600,lt:[r[15],r[16]],lx:PL[M[h]],T:[a,b]}};
+const load=h=>{const r=DO[M[h]],a=r[7];return{c:'Load',T:[tm('671','ABC',r,[r[6],a,r[6],a-120,r[6],a+120])]}};
+const reg=h=>{const r=DR[M[h]],l=DL[M[h]];return{c:'Transformer',norm:763.6,emg:1041.3,lt:[r[2],r[3]],tap:r[4],T:[tm('650','A',[r[0],0],[r[1],l[10]]),tm('rg60','A',[l[0],0],[l[9],l[10]+180])]}};
+const bus=(f,k)=>h=>({c:'Bus',T:[f(h).T[k]]}),DAY={'Line.650632':line,'Load.671':load,'Transformer.reg1':reg,'Bus.rg60':bus(line,0),'Bus.632':bus(line,1),'Bus.671':bus(load,0)};
+const base=b=>b==='sourcebus'?66395.3:b==='634'?277.1:2401.8,g=(t,w,p)=>{const j=t.ph.indexOf(p);return j<0?null:t[w][j]},pc=(a,b)=>a==null||!b?null:100*a/b,on=(v,f)=>v&&f(v);
+const sq=(t,w)=>{const x=P3.map(p=>g(t,w,p));if(x.some(v=>!v))return[null,null,null];const s=(u,v)=>abs(add(x[0],add(mul(cx(1,u),x[1]),mul(cx(1,v),x[2]))))/3;return[s(120,240),s(240,120),s(0,0)]};
+const sw=(t,p)=>on(g(t,'V',p),v=>mul(v,(i=>[i[0],-i[1]])(g(t,'I',p))).map(x=>x/1000)),tot=t=>t.ph.reduce((s,p)=>add(s,sw(t,p)),[0,0]),top=e=>Math.max(...e.T[0].I.map(abs));
+let K='Active Power (kW)',want=K,T=0,gr=false,wide=false;
+const ph=(n,w,f,d)=>(e,t,P)=>P.map(p=>[n+p,on(g(t,w,p),v=>f(v,t)),d]);
+const li=(f,d)=>(e,t,P)=>LL.filter(l=>l.every(p=>P.includes(p))).map(l=>{const a=g(t,'V',l[0]),b=g(t,'V',l[1]);return['V'+l.join(''),a&&b&&f(add(a,neg(b)),t),d]});
+const po=(n,f,d)=>(e,t,P)=>[...P.map(p=>[n+p,on(sw(t,p),f),d]),...(P.length>1?[[n+' total',f(tot(t)),d]]:[])];
+const se=(w,k,d)=>(e,t)=>{const s=sq(t,w);return[1,2,0].map((n,j)=>[w+n,s[j]==null?null:s[j]/k,d])},un=w=>(e,t)=>{const s=sq(t,w);return[[w+'2/'+w+'1',pc(s[1],s[0]),2],[w+'0/'+w+'1',pc(s[2],s[0]),2]]};
+const lo=k=>(e,t,P)=>[...(P.length>1?P.map(p=>[p,pc(on(g(e.T[0],'I',p),abs),e[k]),1]):[]),['Max',pc(top(e),e[k]),1]];
+const ls=(j,d)=>(e,t,P)=>[...(P.length>1&&(wide||e.c==='Line')?P.map(p=>{const i=e.T[0].ph.indexOf(p);return[p,e.lt&&i>=0?e.lx?e.lx[2*i+j]:e.c==='Line'?e.lt[j]:null:null,d]}):[]),['Total',e.lt&&e.lt[j],d]];
+const dr=(f,d)=>(e,t,P)=>P.map(p=>{const a=g(e.T[0],'V',p),b=e.c==='Line'?g(e.T[1],'V',p):null;return[p,a&&b?f(abs(a)-abs(b),base(e.T[0].b)):null,d]});
+const pf=s=>abs(s)>.01?Math.abs(s[0])/abs(s)*(s[0]*s[1]<0?-1:1):null;
+const Q={
+'Summary':e=>{const s=tot(e.T[0]),i=sq(e.T[0],'I');return[['P (kW)',s[0],1],['Q (kvar)',s[1],1],['Losses (kW)',e.lt&&e.lt[0],3],['|I| max (A)',top(e),1],['Loading (%)',pc(top(e),e.norm),1],['I2/I1 (%)',pc(i[1],i[0]),2]]},
+'Phase Voltage (kV)':ph('V','V',v=>abs(v)/1000,4),'Phase Voltage (pu)':ph('V','V',(v,t)=>abs(v)/base(t.b),4),'Phase Voltage (°)':ph('V','V',ang,1),
+'Line Voltage (kV)':li(v=>abs(v)/1000,4),'Line Voltage (pu)':li((v,t)=>abs(v)/base(t.b)/Math.sqrt(3),4),'Line Voltage (°)':li(ang,1),
+'Sequence Voltage (kV)':se('V',1000,4),'Voltage Unbalance (%)':un('V'),'Voltage Drop (V)':dr(v=>v,1),'Voltage Drop (%)':dr((v,b)=>100*v/b,2),
+'Current (A)':(e,t,P)=>[...ph('I','I',abs,1)(e,t,P),...(P.length>1&&(wide||e.c==='Line')?[['I residual',e.c==='Line'?abs(t.I.reduce(add,[0,0])):null,1]]:[])],'Current (°)':ph('I','I',ang,1),
+'Sequence Current (A)':se('I',1,1),'Current Unbalance (%)':un('I'),'Loading (% of normal)':lo('norm'),'Loading (% of emergency)':lo('emg'),
+'Active Power (kW)':po('P',s=>s[0],1),'Reactive Power (kvar)':po('Q',s=>s[1],1),'Apparent Power (kVA)':po('S',abs,1),'Power Factor':po('PF',pf,3),
+'Active Losses (kW)':ls(0,3),'Reactive Losses (kvar)':ls(1,3),'Losses (%)':e=>[['Total',e.lt&&pc(e.lt[0],Math.abs(tot(e.T[0])[0])),2]],
+'Tap (pu)':e=>[['Winding 1',e.tap&&1,5],['Winding 2',e.tap,5]],'Tap Position':e=>[['Winding 1',e.tap&&0,0],['Winding 2',e.tap&&Math.round((e.tap-1)/.00625),0]],'Steps':e=>[['Step 1',e.st,0]]};
+const names=Object.keys(Q).slice(1);let at=0;const GR=[['Voltage',10],['Current',6],['Power',4],['Losses',3],['Taps',2],['Steps',1]].map(([t,n])=>[t,names.slice(at,at+=n)]);
+const has=(e,k)=>{const n=e.T[0].ph.length,b=e.c==='Bus';if(k==='Summary')return!b;if(/^Phase V/.test(k))return true;if(/^Line V/.test(k))return n>1;if(/^Seq|Unb/.test(k))return n>2&&!(b&&/Curr/.test(k));if(/Drop/.test(k))return e.c==='Line';if(/^Load/.test(k))return!!e.norm;if(/Losses/.test(k))return!!e.lt;if(/^Tap/.test(k))return e.tap!=null;if(k==='Steps')return e.st!=null;return!b};
+const PC={A:'#e00000',B:'#009a00',C:'#0030d0'},OT=['#1a1a1a','#0072b2','#d55e00'],col=(n,k)=>{const m=/^(?:PF|V|I|P|Q|S)?([ABC])[ABC]?$/.exec(n);return m?PC[m[1]]:/otal|Max|resid/.test(n)?OT[0]:OT[k%3]};
+const z0=s=>s.replace(/^-(0(\.0+)?)$/,'$1');
+const chart=rows=>{const W=538,H=312,l=58,r=14,t=30,b=38,nm=rows[0][1].map(x=>x[0]),v=rows.flatMap(x=>x[1].map(y=>y[1])).filter(x=>x!=null);let lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<1e-6){const m=Math.abs(hi)*.01||1;lo-=m;hi+=m}
+const z=(hi-lo)/5,p=10**Math.floor(Math.log10(z)),s=[1,2,2.5,5,10].find(m=>m*p>=z*.999)*p;lo=Math.floor(lo/s+1e-9)*s;hi=Math.ceil(hi/s-1e-9)*s;let dg=0;while(dg<6&&Math.abs(s*10**dg-Math.round(s*10**dg))>1e-6)dg++;
+const x=h=>(l+(h-1)/23*(W-l-r)).toFixed(1),y=u=>+(t+(hi-u)/(hi-lo)*(H-t-b)).toFixed(1);let o='',u=l;
+for(let a=lo;a<=hi+s*.01;a+=s)o+=`<path d="M${l} ${y(a)}H${W-r}" stroke="#d9e4ed"/><text x="${l-5}" y="${y(a)+4}" text-anchor="end">${z0(a.toFixed(dg))}</text>`;
+for(const h of[4,8,12,16,20,24])o+=`<path d="M${x(h)} ${t}V${H-b}" stroke="#d9e4ed"/><text x="${x(h)}" y="${H-b+15}" text-anchor="middle">${h}</text>`;
+o+=`<rect x="${l}" y="${t}" width="${W-l-r}" height="${H-t-b}" fill="none" stroke="#728bab"/><text x="${(l+W-r)/2}" y="${H-5}" text-anchor="middle">Hour</text><text transform="translate(13 ${(t+H-b)/2}) rotate(-90)" text-anchor="middle">${K}</text>`;
+nm.forEach((n,k)=>{const c=col(n,k);o+=`<path d="${rows.map((w,i)=>(i?'L':'M')+x(w[0])+' '+y(w[1][k][1]||0)).join('')}" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M${u} 16h16" stroke="${c}" stroke-width="2"/><text x="${u+21}" y="20">${n}</text>`;u+=36+n.length*6});
+return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${K} por hora" style="display:block;width:100%;font:11px Tahoma,Verdana,sans-serif" fill="#1a1a1a">${o}</svg>`};
+const AC='(all classes)',sel={[AC]:'(all)',Bus:'671',Capacitor:'cap1',Line:'650632',Load:'671',Transformer:'reg1',Vsource:'source'};
+const cell=x=>`<td>${x[1]==null||!isFinite(x[1])?'':z0(x[1].toFixed(x[2]))}</td>`;
+function draw(){
+const day=q('md').value==='24',c=q('cl').value;wide=c===AC;
+const nm=e=>wide?e.c+'.'+e.n:e.n,L=E.filter(e=>wide?e.c!=='Bus':e.c===c).sort((a,b)=>nm(a).localeCompare(nm(b),'en',{numeric:true})),n=sel[c],all=n==='(all)',e=L.find(x=>nm(x)===n)||L[0];
+const ks=Object.keys(Q).filter(k=>all?L.some(x=>has(x,k)):has(e,k));K=ks.includes(want)?want:all&&c!=='Bus'?'Summary':'Phase Voltage (kV)';
+const op=k=>`<option${k===K?' selected':''}>${k}</option>`;
+q('ls').innerHTML=['(all)',...L.map(nm)].map(x=>`<button class="r" aria-pressed="${x===n}">${x}</button>`).join('');
+q('qt').innerHTML=(ks.includes('Summary')?op('Summary'):'')+GR.map(([t,a])=>{const x=a.filter(k=>ks.includes(k));return x.length?`<optgroup label="${t}">${x.map(op).join('')}</optgroup>`:''}).join('');
+const side=!all&&e.T.length>1&&/^(Phase|Line V|Seq|Voltage U|Current|Active P|Reactive P|App|Power)/.test(K);if(!side)T=0;
+q('t1').style.display=side?'':'none';q('h1').style.display=all&&day?'':'none';
+q('tr').innerHTML=side?e.T.map((t,k)=>`<option value="${k}"${k===T?' selected':''}>${k+1}: ${t.b}</option>`).join(''):'';
+let rows=[],first='';
+if(all){first=c==='Bus'?'Bus':'Element';rows=L.map(x=>[nm(x),Q[K](x,x.T[0],P3)])}
+else if(!day)rows=[['',Q[K](e,e.T[T],e.T[T].ph)]];
+else{const f=DAY[e.c+'.'+e.n];first='Hour';if(f)rows=M.map((_,h)=>{const x=f(h);return[h+1,Q[K](x,x.T[T],x.T[T].ph)]})}
+const can=!all&&day&&rows.length>0&&K!=='Summary';q('gr').style.display=can?'':'none';q('gr').setAttribute('aria-pressed',gr);q('tb').style.overflow=can&&gr?'hidden':'auto';
+q('tb').innerHTML=can&&gr?chart(rows):rows.length?`<table class="g"><tr>${first?`<th class="${all?'':'k'}">${first}</th>`:''}${rows[0][1].map(x=>`<th>${x[0]}</th>`).join('')}</tr>${rows.map(r=>`<tr>${first?`<td class="${all?'nm':'k'}">${r[0]}</td>`:''}${r[1].map(cell).join('')}</tr>`).join('')}</table>`:'<p class="no">Nesta prévia, as 24 horas só existem para a Line 650632, a Load 671, o Transformer reg1 e as barras rg60, 632 e 671.</p>';
+q('say').textContent=`${c} ${n}, ${K}, ${rows.length} linhas`;
+q('ls').querySelectorAll('.r').forEach(b=>b.onclick=()=>{sel[c]=b.textContent;draw();q('ls').querySelector('[aria-pressed=true]').focus()});
+}
+q('md').onchange=q('cl').onchange=draw;q('qt').onchange=()=>{want=q('qt').value;draw()};q('tr').onchange=()=>{T=+q('tr').value;draw()};q('gr').onclick=()=>{gr=!gr;draw()};draw();
+})();
+</script>
+</body>
+</html>

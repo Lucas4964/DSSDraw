@@ -27,7 +27,7 @@ dssdraw = "dssdraw.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dssdraw = ["schema/curated/*.toml", "schema/*.json", "i18n/*.qm"]
+dssdraw = ["schema/curated/*.toml", "schema/*.json", "i18n/*.qm", "ui/images/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

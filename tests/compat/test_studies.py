@@ -20,7 +20,7 @@ from dssdraw.project.planner import SetProperty
 from dssdraw.project.session import ProjectSession
 from dssdraw.schema.infer import array_guard
 from dssdraw.schema.registry import load_schema
-from dssdraw.sim.studies import StudySpec
+from dssdraw.sim.studies import MODES, StudySpec, defaults, mode_word
 
 from conftest import DAILY
 
@@ -145,6 +145,33 @@ def test_faultstudy_and_harmonics(pool, case_copy):
         assert max(isc["sourcebus"]) > max(isc["675"]) > 0           # fault level falls along the feeder
         errs, res = _study(e, StudySpec("harmonic"))
         assert not errs
+    finally:
+        e.close()
+
+
+def test_the_modes_and_their_defaults_are_the_ones_of_the_engine(pool, tmp_path):
+    """What the Simulation tab shows in grey is what the engine will use."""
+    (tmp_path / "d.dss").write_bytes(DAILY)
+    e = pool.acquire("study")
+    try:
+        assert e.call("compile_native", str(tmp_path / "d.dss"))[0] == 0
+        for word, (number, step) in MODES.items():
+            e.call("command", "set mode=snapshot number=7 stepsize=77s")       # (as a script may leave them)
+            e.call("command", "solve")                                         # some modes ask for a power flow
+            e.call("command", "set number=7")
+            assert e.call("command", f"set mode={word}").error_code == 0
+            said, n, h = (e.call("command", f"get {what}").result for what in ("mode", "number", "stepsize"))
+            assert mode_word(said) == word, (word, said)
+            assert number is None or int(n) == defaults(word, "7")[0], (word, n)
+            assert step is None or float(h) == pytest.approx(step), (word, h)
+        assert defaults("DutyCycle", "1") == (100, 1) and defaults("Daily", "7") == (24, 3600)
+        # the three Monte Carlo modes are different ones, and each of them runs
+        kw = {}
+        for word in ("M1", "M2", "M3"):
+            errs, res = _study(e, StudySpec(word, number=3))
+            assert not errs and res["converged"], word
+            kw[word] = e.call("command", "get mode").result.lower()
+        assert len(set(kw.values())) == 3
     finally:
         e.close()
 

@@ -56,6 +56,15 @@ def _own_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("DSSDRAW_DATA", str(tmp_path / "dssdraw-data"))
 
 
+@pytest.fixture(autouse=True)
+def _own_look(request):
+    """The windows look as in the program (the sizes of the texts and of the lines depend on it)."""
+    if {"qtbot", "qapp"} & set(request.fixturenames):
+        from dssdraw.ui import theme
+
+        theme.apply(request.getfixturevalue("qapp"))
+
+
 @pytest.fixture
 def case_copy(tmp_path):
     """Copy a corpus case folder to a temp dir and return its master path.

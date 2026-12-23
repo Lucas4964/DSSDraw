@@ -8,6 +8,7 @@ from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
 
 import mouse
 from dssdraw.project.planner import SetProperty
+from dssdraw.ui import theme
 from dssdraw.ui.main_window import LABELS, MainWindow
 from dssdraw.viz.labels import BUS, SEGMENT, power
 from test_drawing import _settle
@@ -229,19 +230,7 @@ def test_choosing_in_the_explorer_shows_the_element(qtbot, window, case_copy):  
     assert view.view_rect() == whole
 
 
-def test_tool_icons_follow_the_theme(qapp, window):  # noqa: F811
-    def ink(action) -> set[bool]:
-        """Whether the pixels of the icon are light or dark."""
-        img = action.icon().pixmap(26, 26).toImage()
-        return {img.pixelColor(x, y).lightness() > 128 for x in range(img.width()) for y in range(img.height())
-                if img.pixelColor(x, y).alpha() > 120}
-
-    hints = qapp.styleHints()
-    try:
-        for scheme, light in ((Qt.ColorScheme.Dark, True), (Qt.ColorScheme.Light, False), (Qt.ColorScheme.Dark, True)):
-            hints.setColorScheme(scheme)
-            qapp.processEvents()
-            for a in (window.act_select, window.act_pan, window.draw_actions["Line"], window.draw_actions["Transformer"]):
-                assert ink(a) == {light}, (scheme, a.text())
-    finally:
-        hints.setColorScheme(Qt.ColorScheme.Unknown)                          # the one of Windows
+def test_the_program_is_light_also_when_windows_is_dark(qapp, window):  # noqa: F811
+    p = window.palette()
+    assert qapp.styleHints().colorScheme() == Qt.ColorScheme.Light
+    assert p.color(p.ColorRole.Window).name() == theme.FACE and p.color(p.ColorRole.Text).lightness() < 50

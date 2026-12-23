@@ -111,7 +111,8 @@ class NetworkItem(QGraphicsItem):
         super().__init__()
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
         self.model: CircuitModel | None = None
-        self._rect = QRectF()
+        self.extent = QRectF()                   # what the buses and symbols take
+        self.area = QRectF()                     # ... and where their texts may reach
         self._groups: list = []
         self.crowded = False                     # too many symbols in the last frame: none drawn
         self._detail: tuple | None = None        # (view and scale, its Detail)
@@ -257,7 +258,7 @@ class NetworkItem(QGraphicsItem):
             w = h = max(10.0, w, h)
         w, h = max(w, 1e-9), max(h, 1e-9)
         m = 0.02 * max(w, h)
-        self._rect = QRectF(cx - w / 2 - m, cy - h / 2 - m, w + 2 * m, h + 2 * m)
+        self.extent = QRectF(cx - w / 2 - m, cy - h / 2 - m, w + 2 * m, h + 2 * m)
 
     def set_overlay(self, branch_colors: np.ndarray | None, bus_colors: np.ndarray | None = None,
                     widths: np.ndarray | None = None, arrows: np.ndarray | None = None, by_bus: bool = False):
@@ -392,8 +393,12 @@ class NetworkItem(QGraphicsItem):
         return self.segment_ends(np.flatnonzero(self.seg_elem == e), px, shown)
 
     # --------------------------------------------------------- painting
+    def set_area(self, rect: QRectF) -> None:
+        self.prepareGeometryChange()
+        self.area = rect
+
     def boundingRect(self) -> QRectF:
-        return self._rect
+        return self.area.united(self.extent)
 
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget=None) -> None:
         if self.model is None:

@@ -15,6 +15,7 @@ def _table(headers: list[str]) -> QTableWidget:
     t = QTableWidget(0, len(headers))
     t.setHorizontalHeaderLabels(headers)
     t.verticalHeader().setVisible(False)
+    t.verticalHeader().setDefaultSectionSize(20)
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     t.horizontalHeader().setStretchLastSection(True)
     t.setSortingEnabled(True)
@@ -61,7 +62,7 @@ class ResultsPanel(QTabWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 4, 4, 4)
-        self.summary = QLabel(self.tr("No results. Solve (F5) or run a study."))
+        self.summary = QLabel(self.tr("No results. Solve the circuit (F2)."))
         self.summary.setWordWrap(True)
         self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.table = _table([self.tr("Bus"), self.tr("Min V (pu)"), self.tr("Max V (pu)"), self.tr("VUF % (derived)")])
@@ -76,7 +77,7 @@ class ResultsPanel(QTabWidget):
         self.meters = _table([self.tr("Register")])
         self.addTab(self.meters, self.tr("Meters"))
         # Monitors
-        w = QWidget()
+        w = self.monitor_page = QWidget()
         lay = QHBoxLayout(w)
         left = QVBoxLayout()
         self.monitor = QComboBox()
@@ -96,6 +97,14 @@ class ResultsPanel(QTabWidget):
         self.faults = _table([self.tr("Bus"), self.tr("Max Isc (A)"), self.tr("Node currents (A)")])
         self.addTab(self.faults, self.tr("Faults"))
         self._monitors: dict = {}
+
+    def turn_to(self, plot: bool) -> None:
+        """The curves (of the monitors, or else the voltage profile), or the tables."""
+        curves = [self.indexOf(w) for w in (self.monitor_page, self.profile_chart)]
+        if plot:
+            self.setCurrentIndex(curves[0 if any(len(m["hours"]) for m in self._monitors.values()) else 1])
+        elif self.currentIndex() in curves:
+            self.setCurrentIndex(0)
 
     # ---------------------------------------------------------------- fill
     def show_results(self, res: dict, model, vmin: np.ndarray, vmax: np.ndarray, vuf: np.ndarray | None = None) -> None:

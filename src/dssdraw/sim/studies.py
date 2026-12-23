@@ -9,9 +9,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# Solution modes accepted by "Set mode=" (OpenDSS keywords).
-MODES = ["snapshot", "daily", "yearly", "dutycycle", "direct", "peakday", "monteCarlo1", "monteCarlo2",
-         "monteCarlo3", "LD1", "LD2", "faultstudy", "dynamic", "harmonic", "harmonicT", "time"]
+# Solution modes: the word "Set mode=" takes -> (number of solutions, seconds of each step) that
+# the engine puts in place with it (tests/compat/test_studies.py asks the engine); None: the mode
+# does not use it.  "MonteCarlo2" would not do: the engine reads it as M1.
+MODES: dict[str, tuple[int | None, float | None]] = {
+    "Snapshot": (None, None), "Daily": (24, 3600), "Yearly": (8760, 3600), "PeakDay": (24, 3600),
+    "DutyCycle": (100, 1), "Time": (1, 3600), "Dynamic": (100, 0.001), "FaultStudy": (None, None),
+    "Harmonic": (None, None), "HarmonicT": (1, 3600), "Direct": (None, None), "M1": (100, None), "M2": (100, 3600),
+    "M3": (100, None), "MF": (100, None), "LD1": (None, 3600), "LD2": (None, None)}
+KEEP_NUMBER = ("DutyCycle", "Dynamic", "M1", "M2", "M3", "MF")       # these go on with the number of before
+
+
+def mode_word(said: str) -> str:
+    """'DUtycycle' -> 'DutyCycle': the mode as "Get mode" tells it, in our spelling."""
+    return next((w for w in MODES if said and w.lower().startswith(said.lower())), said)
+
+
+def defaults(word: str, number: str = "") -> tuple[int | None, float | None]:
+    """Number and step of a mode when nobody says them.  ``number``: what the script leaves set."""
+    n, step = MODES.get(word, (None, None))
+    if word in KEEP_NUMBER and number.isdigit() and int(number) > 1:
+        n = int(number)
+    return n, step
+
 
 # Modes the engine only enters from a solved power flow (Solution.OK_for_Dynamics /
 # OK_for_Harmonics): a snapshot solve is run first, as one would in a script.
@@ -50,5 +70,5 @@ class StudySpec:
 
     @property
     def label(self) -> str:
-        n = f", {self.number} x {self.stepsize}" if self.number else ""
-        return f"{self.mode}{n}"
+        steps = " x ".join(str(v) for v in (self.number, self.stepsize) if v)
+        return f"{self.mode}, {steps}" if steps else self.mode

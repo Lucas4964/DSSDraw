@@ -52,7 +52,7 @@ def test_edit_from_panel_script_and_console(qtbot, window, case_copy):
         _type(win, "length", "2500")
     qtbot.waitUntil(lambda: _engine(win, "length") == "2500", timeout=T)
     assert "Length=2500" in win.script.edit.toPlainText()
-    assert win.windowTitle().endswith("*")
+    assert win.windowTitle() == "dssdraw - [IEEE13Nodeckt.dss]" and win.status.modified.text() == "Modified"
 
     # 2. typed editors come from the schema (enum -> combo with the engine's values)
     table = win.props.table
@@ -102,5 +102,5 @@ def test_edit_from_panel_script_and_console(qtbot, window, case_copy):
         with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
             win.ctl.undo()
     assert win.ctl.session_exec.submit(lambda: next(iter(session.buffers.values()))).result() == original
-    assert not win.windowTitle().endswith("*")
+    assert win.status.modified.text() == ""
     assert "Length=2000" in win.script.edit.toPlainText()

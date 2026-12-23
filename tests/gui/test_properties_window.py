@@ -36,7 +36,7 @@ def _title_bar(dock, kind, button=mouse.LEFT):
 def _drop_at_side(qtbot, win, dock) -> bool:
     """Drag the window by its title bar to the right edge of the main window and drop it there."""
     _title_bar(dock, QEvent.Type.NonClientAreaMouseButtonPress)
-    side = win.center.mapToGlobal(QPoint(win.center.width() - 6, win.center.height() // 2))
+    side = win.mapToGlobal(QPoint(win.width() - 6, win.height() // 2))
     for k in (60, 30, 0):
         dock.move(side - QPoint(60 + k, 0))
         qtbot.wait(30)
@@ -55,7 +55,7 @@ def _line_px(win, bus1, bus2):
 
 
 def _menu(win) -> list[str]:
-    return [a.text() for a in win.menu.actions() if not a.isSeparator()]
+    return [a.text().replace("&", "") for a in win.menu.actions() if not a.isSeparator()]
 
 
 def test_double_click_opens_one_window(qtbot, window, case_copy):  # noqa: F811
@@ -117,17 +117,17 @@ def test_right_click_menu(qtbot, window, case_copy):  # noqa: F811
     win, view, dock = window, window.canvas, window.props_dock
     _open(qtbot, win, case_copy("ieee13"))
     mouse.click(view, _sym_px(win, "Load.671"), mouse.RIGHT)
-    assert _menu(win) == ["Properties", "Connection...", "Copy", "Delete"] and win.selected == ("Load", "671")
+    assert _menu(win) == ["Open", "Connection...", "Copy", "Delete"] and win.selected == ("Load", "671")
     assert not dock.isVisible()
     win.menu.actions()[0].trigger()
     win.menu.close()
     assert dock.isVisible()
     _shows(qtbot, win, "Load", "671")
     mouse.click(view, _line_px(win, "632", "645"), mouse.RIGHT)
-    assert _menu(win) == ["Properties", "Connection...", "Copy", "Delete", "Split line"]
+    assert _menu(win) == ["Open", "Connection...", "Copy", "Delete", "Split line"]
     win.menu.close()
     mouse.click(view, _bus_px(win, "645"), mouse.RIGHT)
-    assert _menu(win) == ["Properties"] and win.selected_bus == "645"
+    assert _menu(win) == ["Open"] and win.selected_bus == "645"
     win.menu.close()
     win.menu = None
 
@@ -171,7 +171,7 @@ def test_explorer_opens_definitions(qtbot, window, case_copy):  # noqa: F811
     assert win.props_dock.isVisible()
     _shows(qtbot, win, "LineCode", "mtx601")
     tree.customContextMenuRequested.emit(rect.center())
-    assert _menu(win) == ["Properties", "Copy", "Delete"]
+    assert _menu(win) == ["Open", "Copy", "Delete"]
     win.menu.close()
 
 
@@ -185,7 +185,7 @@ def test_delete_takes_what_was_clicked(qtbot, window, case_copy):  # noqa: F811
     win.ctl.session_exec.submit(gate.wait, 20)                     # the engine thread is busy
     mouse.click(view, _sym_px(win, "Load.671"), mouse.RIGHT)
     assert win.props.current == ("Load", "692")                    # the panel is still behind
-    next(a for a in win.menu.actions() if a.text() == "Delete").trigger()
+    next(a for a in win.menu.actions() if a is win.act_delete).trigger()
     win.menu.close()
     with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
         gate.set()
@@ -343,7 +343,7 @@ def test_typed_values_are_not_lost(qtbot, window, case_copy, monkeypatch):  # no
         mouse.click(view, _bus_px(win, "645"))
     assert b"kW=222 " in _file(win) and win.selected_bus == "645"
 
-    # F5: the study has the typed value
+    # F2: the study has the typed value
     _choose(qtbot, win, "Load", "692")
     _type(win, "kW", "333")
     with qtbot.waitSignal(win.ctl.solved, timeout=T):
@@ -516,7 +516,7 @@ def test_operating_values_only_if_they_differ(qtbot, window, case_copy):  # noqa
             QTest.keyClick(t, key, mods) if in_front else action.trigger()
 
     assert column() is None
-    press(Qt.Key.Key_F5, Qt.KeyboardModifier.NoModifier, win.act_solve, win.ctl.solved)
+    press(Qt.Key.Key_F2, Qt.KeyboardModifier.NoModifier, win.act_solve, win.ctl.solved)
     qtbot.waitUntil(lambda: column() is not None, timeout=T)        # the regulator moved its tap
     row = _cell(win, "tap", 2)[1]
     assert t.item(row, column()).text().split(", ")[1] != win.props.value("tap", 2)
@@ -606,7 +606,7 @@ def test_dock_choice_is_remembered(qtbot, case_copy):
 
 @pytest.mark.parametrize("prop, text", [("kW", "44"), ("conn", "w")])
 def test_new_values_from_the_engine_do_not_interrupt_typing(qtbot, window, case_copy, prop, text):  # noqa: F811
-    """The answer to F5 arrives while a cell is being typed in: the editor goes on where it was."""
+    """The answer to F2 arrives while a cell is being typed in: the editor goes on where it was."""
     win, props = window, window.props
     _open(qtbot, win, case_copy("ieee13"))
     _choose(qtbot, win, "Load", "671")

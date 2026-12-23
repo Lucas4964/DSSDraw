@@ -1,56 +1,21 @@
-"""Dock panels: library, explorer, properties, console, messages, results.
-
-The property panel is generic: one table driven by the schema
-(:class:`~dssdraw.schema.model.PropertyInfo`), with no per-class code.
-"""
+"""The tree of the objects of the circuit, the console and the messages."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from PyQt6.QtCore import QEvent, QPoint, Qt, pyqtSignal
+from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
-import numpy as np
-from PyQt6.QtCore import QPoint, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                             QPlainTextEdit, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
-                             QVBoxLayout, QWidget)
-
+from ..project.operations import terminal_count
 from ..schema import model as sm
+from . import icons, theme
 
-_GROUPS = [
-    ("Circuit elements", (sm.PD, sm.PC, sm.SOURCE)),
-    ("Controls and meters", (sm.CONTROL, sm.METER)),
-    ("Definitions, curves and data", (sm.GENERAL, sm.OTHER)),
-]
-
-
-class LibraryPanel(QTreeWidget):
-    """All engine classes, grouped by role (read-only in this milestone)."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setHeaderHidden(True)
-
-    def set_schema(self, schema: sm.Schema) -> None:
-        self.clear()
-        for title, cats in _GROUPS:
-            top = QTreeWidgetItem([self.tr(title)])
-            top.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            for cat in cats:
-                for ci in sorted((c for c in schema.classes.values() if c.category == cat), key=lambda c: c.name):
-                    it = QTreeWidgetItem([ci.name])
-                    tip = f"{ci.name} ({ci.category}, {ci.parent}) - {len(ci.properties)} properties"
-                    if ci.probe_error and not ci.properties:
-                        it.setForeground(0, QBrush(QColor("#d62828")))
-                        tip += f"\n{self.tr('Engine failure')}: {ci.probe_error}"
-                    it.setToolTip(0, tip)
-                    top.addChild(it)
-            self.addTopLevelItem(top)
-            top.setExpanded(True)
+_DATA = Qt.ItemDataRole.UserRole
+MONOSPACE = "Consolas"
 
 
 class ExplorerPanel(QWidget):
-    """Hierarchical explorer: classes -> objects (children created on expand)."""
+    """The objects by class.  The names of a class are listed when its branch is opened."""
 
     object_selected = pyqtSignal(str, str)
     object_activated = pyqtSignal(str, str)              # double click
@@ -58,80 +23,99 @@ class ExplorerPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        self.filter = QLineEdit(placeholderText=self.tr("Filter objects..."))
+        self.filter = QLineEdit(placeholderText=self.tr("Filter"), clearButtonEnabled=True)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels([self.tr("Object"), self.tr("Count")])
-        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(14)
+        self.tree.setUniformRowHeights(True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(4)
         lay.addWidget(self.filter)
         lay.addWidget(self.tree)
         self._objects: dict[str, list[str]] = {}
-        self.tree.itemExpanded.connect(self._fill)
-        self.tree.currentItemChanged.connect(self._current)
+        self._icons: dict[str, QIcon] = {}
+        self._open: set[str] = set()                     # classes whose branch the user opened
+        self._classes: dict[str, QTreeWidgetItem] = {}
+        self.tree.itemExpanded.connect(self._expanded)
+        self.tree.itemCollapsed.connect(lambda item: self._open.discard((item.data(0, _DATA) or ("", ""))[1]))
+        self.tree.currentItemChanged.connect(lambda cur, _prev: self._emit(cur, self.object_selected))
         self.tree.itemDoubleClicked.connect(lambda item, _c: self._emit(item, self.object_activated))
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(
             lambda p: self._emit(self.tree.itemAt(p), self.object_menu, self.tree.viewport().mapToGlobal(p)))
-        self.filter.textChanged.connect(self._refilter)
+        self.filter.textChanged.connect(self._refill)
+
+    def set_schema(self, schema: sm.Schema) -> None:
+        self._icons = {name: icons.of_class(name, terminal_count(schema, name)) for name in schema.classes}
 
     def set_objects(self, objects: dict[str, list[str]]) -> None:
-        self._objects = objects
-        self._refilter()
+        if objects != self._objects:
+            self._objects = objects
+            self._refill()
 
-    def _refilter(self) -> None:
-        text = self.filter.text().strip().lower()
+    def _refill(self) -> None:
+        text, was = self.filter.text().strip().lower(), set(self._open)
         self.tree.clear()
+        self._classes = {}
+        found = {}
         for cls in sorted(self._objects, key=str.lower):
-            names = [n for n in self._objects[cls] if text in n.lower() or text in cls.lower()] if text else \
-                self._objects[cls]
-            if not names:
-                continue
-            top = QTreeWidgetItem([cls, str(len(names))])
-            top.setData(0, Qt.ItemDataRole.UserRole, ("class", cls, names))
-            top.addChild(QTreeWidgetItem(["..."]))
-            self.tree.addTopLevelItem(top)
-            if text and len(names) <= 200:
-                top.setExpanded(True)
-
-    def _fill(self, item: QTreeWidgetItem) -> None:
-        data = item.data(0, Qt.ItemDataRole.UserRole)
-        if not data or data[0] != "class" or item.childCount() != 1 or item.child(0).text(0) != "...":
+            names = self._objects[cls]
+            if text and text not in cls.lower():
+                names = [n for n in names if text in n.lower()]
+            if names:
+                found[cls] = names
+        if not found:
             return
-        item.takeChildren()
-        cls = data[1]
-        for n in data[2]:
-            ch = QTreeWidgetItem([n])
-            ch.setData(0, Qt.ItemDataRole.UserRole, ("object", cls, n))
-            item.addChild(ch)
+        root = QTreeWidgetItem([f"ObjectList ({sum(map(len, found.values()))})"])
+        self.tree.addTopLevelItem(root)
+        for cls, names in found.items():
+            it = self._classes[cls.lower()] = QTreeWidgetItem([f"{cls} ({len(names)})"])
+            it.setIcon(0, self._icons.get(cls, QIcon()))
+            it.setData(0, _DATA, ("class", cls, names))
+            it.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+            root.addChild(it)
+        root.setExpanded(True)
+        for cls, names in found.items():
+            if cls in was or text and len(names) <= 200:
+                self._classes[cls.lower()].setExpanded(True)
+        self._open = was                                 # what the filter opened does not stay open
 
-    def _current(self, cur: QTreeWidgetItem, _prev) -> None:
-        self._emit(cur, self.object_selected)
+    def _expanded(self, item: QTreeWidgetItem) -> None:
+        kind, cls, names = item.data(0, _DATA) or ("", "", ())
+        if kind == "class":
+            self._open.add(cls)
+            if not item.childCount():
+                rows = [QTreeWidgetItem([n]) for n in names]
+                for n, it in zip(names, rows):
+                    it.setData(0, _DATA, ("object", cls, n))
+                item.addChildren(rows)
 
     @staticmethod
     def _emit(item: QTreeWidgetItem | None, signal, *args) -> None:
-        data = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        data = item.data(0, _DATA) if item else None
         if data and data[0] == "object":
             signal.emit(data[1], data[2], *args)
 
-    def clear_current(self) -> None:
+    def _set_current(self, item: QTreeWidgetItem | None) -> None:
         self.tree.blockSignals(True)
-        self.tree.setCurrentItem(None)
+        self.tree.setCurrentItem(item)
         self.tree.blockSignals(False)
 
+    def clear_current(self) -> None:
+        self._set_current(None)
+
     def reveal(self, cls: str, name: str) -> None:
-        for i in range(self.tree.topLevelItemCount()):
-            top = self.tree.topLevelItem(i)
-            if top.text(0).lower() == cls.lower():
-                top.setExpanded(True)
-                for k in range(top.childCount()):
-                    ch = top.child(k)
-                    if ch.text(0).lower() == name.lower():
-                        self.tree.blockSignals(True)
-                        self.tree.setCurrentItem(ch)
-                        self.tree.blockSignals(False)
-                        self.tree.scrollToItem(ch)
-                        return
+        """Select an object in the tree, without telling anyone."""
+        branch = self._classes.get(cls.lower())
+        if branch is None:
+            return
+        branch.setExpanded(True)
+        for k in range(branch.childCount()):
+            if branch.child(k).text(0).lower() == name.lower():
+                self._set_current(branch.child(k))
+                self.tree.scrollToItem(branch.child(k))
+                return
 
 
 class ConsolePanel(QWidget):
@@ -142,14 +126,15 @@ class ConsolePanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(4)
         self.out = QPlainTextEdit(readOnly=True)
-        self.out.setFont(QFont("Consolas", 9))
+        self.out.setFont(QFont(MONOSPACE, 9))
         self.out.setMaximumBlockCount(5000)
         row = QHBoxLayout()
         row.addWidget(QLabel("DSS>"))
         self.inp = QLineEdit()
-        self.inp.setFont(QFont("Consolas", 9))
+        self.inp.setFont(QFont(MONOSPACE, 9))
         row.addWidget(self.inp)
         lay.addWidget(self.out)
         lay.addLayout(row)
@@ -175,8 +160,6 @@ class ConsolePanel(QWidget):
             self.out.appendPlainText(res.result.strip())
 
     def eventFilter(self, obj, event) -> bool:
-        from PyQt6.QtCore import QEvent
-
         if obj is self.inp and event.type() == QEvent.Type.KeyPress and self._history:
             if event.key() == Qt.Key.Key_Up:
                 self._pos = max(0, self._pos - 1)
@@ -190,7 +173,7 @@ class ConsolePanel(QWidget):
 
 
 class MessagesPanel(QPlainTextEdit):
-    COLORS = {"warning": "#d08a2c", "error": "#e5383b"}
+    COLORS = {"warning": "#8a5a00", "error": theme.ERROR}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -200,42 +183,5 @@ class MessagesPanel(QPlainTextEdit):
     def add(self, level: str, text: str) -> None:
         if level == "debug":
             return
-        from PyQt6.QtGui import QPalette
-
-        color = self.COLORS.get(level) or self.palette().color(QPalette.ColorRole.Text).name()
         safe = text.replace("&", "&amp;").replace("<", "&lt;")
-        self.appendHtml(f'<span style="color:{color}">[{level}] {safe}</span>')
-
-
-class ResultsPanel(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        self.summary = QLabel(self.tr("No results. Solve the circuit (F5)."))
-        self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels([self.tr("Bus"), self.tr("Min V (pu)"), self.tr("Max V (pu)")])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        lay.addWidget(self.summary)
-        lay.addWidget(self.table, 1)
-
-    def show_results(self, res: dict, bus_names: list[str], vmin: np.ndarray, vmax: np.ndarray) -> None:
-        p, q = (res["total_power"].tolist() + [0, 0])[:2]
-        lw, lq = (res["losses"].tolist() + [0, 0])[:2]
-        self.summary.setText(
-            f"{'Converged' if res['converged'] else 'NOT converged'} - mode {res['mode']}, "
-            f"{res['iterations']} iterations | Source power: {-p:,.1f} kW, {-q:,.1f} kvar | "
-            f"Losses: {lw / 1000:,.1f} kW, {lq / 1000:,.1f} kvar  (values from the engine; "
-            f"limits {res['limits']['norm_min']:.3f}-{res['limits']['norm_max']:.3f} pu)")
-        order = np.argsort(np.where(np.isnan(vmin), np.inf, vmin))[:500]
-        self.table.setRowCount(len(order))
-        for r, j in enumerate(order.tolist()):
-            for c, text in enumerate((bus_names[j], f"{vmin[j]:.4f}", f"{vmax[j]:.4f}")):
-                self.table.setItem(r, c, QTableWidgetItem(text))
-
-
-def short_location(path: Path | str, line: int) -> str:
-    return f"{Path(path).name}:{line}"
+        self.appendHtml(f'<span style="color:{self.COLORS.get(level, theme.TEXT)}">[{level}] {safe}</span>')

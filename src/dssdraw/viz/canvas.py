@@ -91,7 +91,7 @@ class CanvasView(QGraphicsView):
 
     # ------------------------------------------------------------ helpers
     def fit(self) -> None:
-        r = self.circuit_scene.net.boundingRect()
+        r = self.circuit_scene.net.extent
         if r.isValid():
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             self._zoomed()
@@ -191,6 +191,17 @@ class CanvasView(QGraphicsView):
         d = self.mapFromScene(p) - pos
         self.pan_by(-d.x(), -d.y())
         self._zoomed()
+
+    def zoom_by(self, factor: float) -> None:
+        """Zoom at the middle of the window."""
+        self.zoom_at(self.viewport().rect().center(), factor)
+
+    def set_grid(self, on: bool) -> None:
+        self.grid = on
+        self.viewport().update()
+
+    def set_snap(self, on: bool) -> None:
+        self.snap = on
 
     def view_state(self) -> tuple:
         return self.transform(), self.horizontalScrollBar().value(), self.verticalScrollBar().value()

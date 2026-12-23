@@ -51,6 +51,7 @@ from .recovery import RecoveryCopy
 # Console commands that change the circuit but are session settings rather
 # than circuit content: they run on the Study engine only.
 _CONSOLE_SESSION_ONLY = {"set", "select"}
+_DETAILS = ("elements", "sequence", "meters", "monitors", "profile")       # tables and curves of a solution
 CRLF = "\r\n"
 
 
@@ -112,7 +113,7 @@ class ProjectController(QObject):
     tx_done = pyqtSignal(object)             # TxResult of every transaction attempt
     dirty_changed = pyqtSignal(bool)
     solved = pyqtSignal(object)
-    study_started = pyqtSignal(str)
+    study_started = pyqtSignal(str)          # a calculation: Solve or a study
     study_finished = pyqtSignal(bool)
     message = pyqtSignal(str, str)           # level ('info'|'warning'|'error'|'debug'), text
     busy = pyqtSignal(bool, str)
@@ -132,7 +133,8 @@ class ProjectController(QObject):
         self.study: EngineProcess | None = None
         self.study_revision = -1
         self.results: dict | None = None
-        self.study_running = False
+        self.study_running = False           # also during a plain Solve
+        self._cancelled = False
         self._catalog: CommandCatalog | None = None
         self._closed = False
         self.edits_running = 0               # sent to the session thread, not answered in the GUI yet
@@ -176,6 +178,8 @@ class ProjectController(QObject):
                 self.tx_done.emit(TxResult(False, label, diagnostics=[str(e)]))
                 return
             except Exception as e:  # noqa: BLE001 - surfaced to the user
+                if on_error is not None and on_error(e):
+                    return
                 self.message.emit("error", f"{label}: {e}")
                 self.message.emit("debug", traceback.format_exc())
                 return
@@ -232,7 +236,7 @@ class ProjectController(QObject):
                                       f"{sum(len(c.properties) for c in schema.classes.values())} properties")
             for c in schema.classes.values():
                 if c.probe_error and not c.properties:
-                    self.message.emit("warning", f"{c.name}: {c.probe_error}")
+                    self.message.emit("info", f"{c.name}: {c.probe_error}")
 
         return self._run(self.study_exec, self.tr("Starting OpenDSS engine"), job, ok)
 
@@ -580,6 +584,9 @@ class ProjectController(QObject):
             if self.study is not None:
                 self.study.close()
             s = self._pool().acquire("study")
+            self.study, self.study_revision = s, -1          # cancel_study can stop it from here on
+            if self._cancelled:
+                raise RuntimeError("stopped")
             if overlay:          # unsaved edits: replay the in-memory document
                 rep = s.call("replay", str(self.project.master), Profile.FAITHFUL,
                              array_guard(self.schema), overlay)
@@ -589,7 +596,7 @@ class ProjectController(QObject):
                 code, msg = s.call("compile_native", str(self.project.master))
                 if code:
                     self.message.emit("warning", f"Compile: {msg.strip().splitlines()[0][:200]}")
-            self.study, self.study_revision = s, revision
+            self.study_revision = revision
         return self.study
 
     def pd_prefixes(self) -> tuple[str, ...]:
@@ -613,6 +620,32 @@ class ProjectController(QObject):
                 on_result(got)
 
         return self._run(self.study_exec, "", lambda: study.call("powers", which), ok, quiet=True)
+
+    def request_details(self, on_result) -> Future | None:
+        """Add to ``results`` the tables and curves a plain Solve does not read."""
+        res, study = self.results, self.study
+        if res is None or study is None:
+            return None
+
+        def ok(got: dict) -> None:
+            if self.results is res:
+                res.update(got)
+                on_result()
+
+        return self._run(self.study_exec, self.tr("Reading the results"),
+                         lambda: study.call("study_results", _DETAILS, self.pd_prefixes()), ok)
+
+    def request_options(self, on_result) -> Future | None:
+        """What the script leaves set: mode, number, step size, hour, load multiplier, control mode."""
+        s = self.session
+        if s is None:
+            return None
+
+        def job() -> tuple[str, ...]:
+            got = s.engine.call("command", "get mode number stepsize hour loadmult controlmode").result or ""
+            return tuple(v.strip() for v in got.split(","))
+
+        return self._run(self.session_exec, "", job, lambda got: len(got) == 6 and on_result(got), quiet=True)
 
     def request_connection(self, cls: str, name: str, on_result) -> Future | None:
         """How an element is connected (``Connection``)."""
@@ -640,24 +673,42 @@ class ProjectController(QObject):
             res["revision"] = rev
             return res
 
-        def ok(res: dict) -> None:
-            self.results = res
+        def report(res: dict) -> None:
             code, text = res["solve_error"]
             if code:
                 self.message.emit("warning", f"Solve: {text.strip().splitlines()[0][:200]}")
             self.message.emit("info" if res["converged"] else "warning",
                               f"Solution {'converged' if res['converged'] else 'did NOT converge'} "
                               f"({res['mode']}, {res['iterations']} iterations)")
+
+        return self._calculate("", self.tr("Solving"), job, report)
+
+    def _calculate(self, name: str, label: str, job, report) -> Future:
+        """Run a calculation on the study thread; ``cancel_study`` stops it."""
+        self.study_running, self._cancelled = True, False
+        self.study_started.emit(name)
+
+        def ok(res: dict) -> None:
+            if self._cancelled:                          # stopped when it was about to end: its engine is gone
+                failed(None)
+                return
+            self.study_running = False
+            self.results = res
+            report(res)
+            self.study_finished.emit(True)               # first: whoever gets the results may calculate again
             self.solved.emit(res)
 
-        return self._run(self.study_exec, self.tr("Solving"), job, ok)
+        def failed(_e: Exception | None) -> bool:
+            self.study_running = False
+            self.study_finished.emit(False)
+            return self._cancelled                       # the user knows why
+
+        return self._run(self.study_exec, label, job, ok, on_error=failed)
 
     def run_study(self, spec) -> Future | None:
         """Run a native study on a *fresh* Study engine (current document revision)."""
         if self.project is None:
             return None
-        self.study_running = True
-        self.study_started.emit(spec.label)
 
         def job() -> dict:
             overlay, rev = self._overlay_and_revision()
@@ -668,7 +719,7 @@ class ProjectController(QObject):
                 r = st.call("command", cmd)
                 if r.error_code:
                     errors.append(f"{cmd}: {r.error_text.strip().splitlines()[0][:200]}")
-            what = ("elements", "sequence", "meters", "monitors", "profile")
+            what = _DETAILS
             if spec.mode.lower() == "faultstudy":
                 what += ("faults",)
             res = st.call("solution_results", self.pd_prefixes())
@@ -678,32 +729,22 @@ class ProjectController(QObject):
             res["solve_error"] = (0, "")
             return res
 
-        def ok(res: dict) -> None:
-            self.study_running = False
-            self.results = res
+        def report(res: dict) -> None:
             for e in res["errors"]:
                 self.message.emit("warning", f"Study: {e}")
             self.message.emit("info" if res["converged"] else "warning",
                               f"Study {res['study'].label}: {'converged' if res['converged'] else 'did NOT converge'}"
                               f" ({res['mode']}, {res['iterations']} iterations)")
-            self.solved.emit(res)
-            self.study_finished.emit(True)
 
-        fut = self._run(self.study_exec, self.tr("Study: %s") % spec.label, job, ok)
-
-        def failed(f: Future) -> None:
-            if f.exception() is not None:
-                self.study_running = False
-                self.study_finished.emit(False)
-
-        self.bridge.watch(fut, failed)
-        return fut
+        return self._calculate(spec.label, self.tr("Study: %s") % spec.label, job, report)
 
     def cancel_study(self) -> None:
         """Kill the Study engine: the running native call stops immediately."""
-        if self.study is not None and getattr(self, "study_running", False):
-            self.study.kill()
-            self.message.emit("warning", self.tr("Study cancelled (engine stopped); it will be rebuilt."))
+        if self.study_running and not self._cancelled:
+            self._cancelled = True                       # (first: the calculation looks at it before it starts)
+            if self.study is not None:
+                self.study.kill()
+            self.message.emit("info", self.tr("Calculation stopped"))
 
     # -------------------------------------------------------------- console
     def console_category(self, line: str) -> str:

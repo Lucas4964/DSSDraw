@@ -33,7 +33,7 @@ def test_open_inspect_solve_ieee13(qtbot, window, case_copy):
     assert m.n_buses >= 15 and len(m.branch_elem) >= 12
     drawn = set(win.scene.net.seg_elem.tolist())                 # every branch element has its line or wires
     assert drawn == set(m.branch_elem.tolist()) and np.isfinite(win.scene.net.x2).all()
-    assert win.library.topLevelItemCount() == 3
+    assert win.library.topLevelItemCount() == 10
     assert "Line" in p.objects and "650632" in p.objects["Line"]
 
     # inspect: generic property table straight from the engine + provenance

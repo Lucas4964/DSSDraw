@@ -50,9 +50,8 @@ class CircuitScene(QGraphicsScene):
         self.handles = HandleItem(self.net)
         for it in (self.net, self.sel, self.hover, self.ghost, self.provisional, self.handles):
             self.addItem(it)
-        self.sceneRectChanged.connect(self.handles.set_area)
-        self.sceneRectChanged.connect(self.ghost.set_area)
-        self.sceneRectChanged.connect(self.provisional.set_area)
+        for it in (self.net, self.handles, self.ghost, self.provisional):
+            self.sceneRectChanged.connect(it.set_area)
         self.px = self.py = np.empty(0)
         self.pos_kind = np.empty(0, np.int8)
         self.sym: Placement | None = None                         # y up, like the layout
@@ -89,7 +88,7 @@ class CircuitScene(QGraphicsScene):
         self.px, self.py, self.pos_kind = x, -y, kind
         self.sym = place(model, x, y, unit, self.overrides)
         self._show()
-        r = self.net.boundingRect()
+        r = self.net.extent
         size = max(r.width(), r.height())
         m = FREE_MARGIN * size
         area = r.adjusted(-m, -m, m, m)

@@ -1,40 +1,41 @@
-"""Main window: diagram and script in the centre, docks around them, one toolbar."""
+"""Main window: the drawing in the middle, the side bar at its left, one toolbar and the menus."""
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QRect, QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette
-from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                             QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QTabWidget, QToolBar,
-                             QToolButton, QToolTip, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QDateTime, QLocale, QPoint, QSize, Qt, QTimer
+from PyQt6.QtGui import QGuiApplication, QIcon
+from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
+                             QPushButton, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
-from ..model.circuit import LINE, SERIES, SHUNT
+from ..model.circuit import SHUNT
 from ..project import circuit, connection
 from ..project.planner import RawText, SetProperty
 from ..results import mapping
-from ..viz import labels, symbols
+from ..schema import curated
+from ..viz import labels
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
-from . import errors, settings
+from . import errors, icons, settings, theme
+from .actions import DRAW_KEYS, Actions
 from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
-from .panels import ConsolePanel, ExplorerPanel, LibraryPanel, MessagesPanel
+from .help import KeysDialog
+from .panels import ConsolePanel, MessagesPanel
 from .place_tool import PlaceTool
 from .results_panel import ResultsPanel
-from .study_dialog import StudyDialog
 from .property_panel import PropertyPanel
 from .script_editor import ScriptEditor
+from .selection import ClassDialog, fill_menu
+from .side_bar import (COLOR_FLOW, COLOR_LEVELS, COLOR_LOADING, COLOR_LOSSES, COLOR_UNBALANCE, COLOR_VOLTAGE, LABELS, WIDTH,
+                       SideBar)
+from .status_line import StatusLine
 from .table_dialog import TableDialog
-
-PROPS_SIZE = QSize(700, 430)             # properties window, the first time
-PROPS_DOCKED = 380                       # its width at the side of the main window
-
-COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE = range(6)
-LABELS = ("names", "values", "phases", "none")          # in the order of the box in the toolbar
+from .windows import BELOW, RIGHT, ToolWindow, beside, over
 
 
 class Notice(QFrame):
@@ -42,16 +43,13 @@ class Notice(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("Notice { background: #f6d55c; } Notice QLabel { color: #1d1d1d; } "
-                           "Notice QPushButton { color: #1d1d1d; background: #fff3c4; border: 1px solid #8a6d00; "
-                           "border-radius: 4px; padding: 3px 10px; } Notice QPushButton:hover { background: #ffffff; }")
+        self.setStyleSheet("Notice { background: #fdf3c4; border: 0; border-bottom: 1px solid #c9b458; }")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 4, 6, 4)
+        lay.setContentsMargins(6, 3, 3, 3)
         self.text = QLabel(wordWrap=True)
         self.button = QPushButton()
-        close = QToolButton(text="\u00d7", autoRaise=True, clicked=self.hide)
+        close = QToolButton(icon=QIcon("theme:close.svg"), clicked=self.hide)
         close.setToolTip(self.tr("Close"))
-        close.setStyleSheet("color: #1d1d1d")
         self._action = None
         self.button.clicked.connect(lambda: self._action and self._action())
         for w, stretch in ((self.text, 1), (self.button, 0), (close, 0)):
@@ -68,55 +66,89 @@ class Notice(QFrame):
 class MainWindow(QMainWindow):
     def __init__(self, controller: ProjectController | None = None):
         super().__init__()
-        self.resize(1500, 900)
+        self.resize(1280, 820)
         self.ctl = controller or ProjectController(self)
         self.project: LoadedProject | None = None
-        self.vmin = self.vmax = self.powers = None
-        self.loading_branch = None
+        self.vmin = self.vmax = self.powers = self.loading_branch = self.flow_branch = self.losses_branch = self.vuf = None
         self.dirty = False
+        self.placing: str | None = None                       # class being drawn or attached
+        self.clipboard: tuple[str, str] | None = None
+        self.selected: tuple[str, str] | None = None          # class, name - at once, before the engine answers
+        self.selected_bus: str | None = None
+        self.menu: QMenu | None = None
+        self._then = None                                     # what waits for the results
+        self._answering = 0                                   # windows waiting for an answer: they show the errors
+        self._asking = self._closed = False
 
         self.scene = CircuitScene(self)
         self.canvas = CanvasView(self.scene, self)
-        self.script = ScriptEditor()
-        self.center = QTabWidget()
         self.notice = Notice()
-        page = QWidget()
-        lay = QVBoxLayout(page)
+        self.center = QWidget()
+        lay = QVBoxLayout(self.center)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.notice)
         lay.addWidget(self.canvas, 1)
-        self.center.addTab(page, self.tr("Diagram"))
-        self.center.addTab(self.script, self.tr("Script"))
         self.setCentralWidget(self.center)
+        self._side_bar()
+        self._tool_windows()
+        self.status = StatusLine()
+        self.progress = self.status.progress
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().addPermanentWidget(self.status, 1)      # its hint shows the messages of the status bar
+        self.statusBar().messageChanged.connect(self.status.hint.setText)
+        self.status.progress_clicked.connect(lambda: self.act_messages.trigger())
+        self.tool = PlaceTool(self)
+        self.commands = Actions(self)
+        self._connect()
+        self._sync_tools()
+        self._sync_actions()
+        self._update_title()
 
-        self.library = LibraryPanel()
-        self.explorer = ExplorerPanel()
-        self.props = PropertyPanel()
-        self.console = ConsolePanel()
-        self.messages = MessagesPanel()
-        self.results = ResultsPanel()
-        left = self._dock(self.tr("Library"), self.library, Qt.DockWidgetArea.LeftDockWidgetArea)
-        self._dock(self.tr("Explorer"), self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.props_dock = self._dock(self.tr("Properties"), self.props, Qt.DockWidgetArea.RightDockWidgetArea)
-        bottom = QTabWidget()
-        bottom.addTab(self.messages, self.tr("Messages"))
-        bottom.addTab(self.console, self.tr("Console"))
-        bottom.addTab(self.results, self.tr("Results"))
-        self.bottom_tabs = bottom
-        out = self._dock(self.tr("Output"), bottom, Qt.DockWidgetArea.BottomDockWidgetArea)
-        self.resizeDocks([left, self.props_dock], [260, PROPS_DOCKED], Qt.Orientation.Horizontal)
-        self.resizeDocks([out], [220], Qt.Orientation.Vertical)
+    # ----------------------------------------------------------- building
+    def _side_bar(self) -> None:
+        side = self.side = SideBar()
+        self.library, self.explorer = side.selection.tree, side.project
+        self.place_name, self.place_bus = side.selection.name, side.selection.bus
+        self.color_mode, self.label_mode = side.simulation.color, side.simulation.labels
+        d = self.side_dock = QDockWidget(self.tr("Side bar"), self)
+        d.setObjectName("side-bar")
+        d.setTitleBarWidget(QWidget())                        # always at the left; View shows and hides it
+        d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
+        d.setWidget(side)
+        left = Qt.DockWidgetArea.LeftDockWidgetArea
+        d.setAllowedAreas(left)
+        self.addDockWidget(left, d)
+        self.setCorner(Qt.Corner.BottomLeftCorner, left)      # as high as the window
+        self.resizeDocks([d], [int(settings.store().value("side/width", WIDTH))], Qt.Orientation.Horizontal)
+        d.setVisible(str(settings.store().value("side/shown", "true")).lower() == "true")
 
-        self._setup_properties_window()
+    def _tool_windows(self) -> None:
+        self.props, self.script, self.results = PropertyPanel(), ScriptEditor(), ResultsPanel()
+        self.messages, self.console = MessagesPanel(), ConsolePanel()
+        page = self.center
 
-        self._toolbar()
-        self.status_engine = QLabel()
-        self.progress = QProgressBar(maximumWidth=160, maximum=0)
-        self.progress.hide()
-        self.statusBar().addPermanentWidget(self.progress)
-        self.statusBar().addPermanentWidget(self.status_engine)
+        def low(size: QSize) -> QPoint:
+            return page.mapToGlobal(QPoint(20, max(page.height() - size.height() - 40, 40)))
 
+        def window(key, title, widget, w, h, side, room, corner) -> ToolWindow:
+            return ToolWindow(self, key, title, widget, QSize(w, h), side, room, corner)
+
+        self.props_dock = window("properties", self.tr("Component"), self.props, 700, 430, RIGHT, 380, beside(page))
+        self.script_dock = window("script", self.tr("Script"), self.script, 760, 520, BELOW, 260, over(page))
+        self.results_dock = window("results", self.tr("Results"), self.results, 720, 460, BELOW, 260, over(page, 24, 24))
+        self.messages_dock = window("messages", self.tr("Messages"), self.messages, 620, 200, BELOW, 160, low)
+        self.console_dock = window("console", self.tr("Console"), self.console, 560, 320, BELOW, 220, over(page, 48, 48))
+        self.windows = [self.props_dock, self.script_dock, self.results_dock, self.messages_dock, self.console_dock]
+        self.props.set_floating(self.props_dock.isFloating())
+        self.props_dock.docked.connect(lambda on: self.props.set_floating(not on))
+        self.props_dock.closing.connect(self.props.discard)                      # the X of the window is Cancel
+        self.props.dock_requested.connect(lambda: self.props_dock.set_docked(self.props_dock.isFloating()))
+        self.props.close_requested.connect(self.props_dock.close)
+        self.messages_dock.visibilityChanged.connect(lambda on: on and self.status.set_unread(False))
+        self.results_dock.visibilityChanged.connect(lambda on: on and self._with_details())
+
+    def _connect(self) -> None:
         c = self.ctl
         c.schema_ready.connect(self._on_schema)
         c.project_loaded.connect(self._on_project)
@@ -124,141 +156,81 @@ class MainWindow(QMainWindow):
         c.dirty_changed.connect(self._on_dirty)
         c.tx_done.connect(self._on_tx)
         c.solved.connect(self._on_solved)
-        c.study_started.connect(lambda _l: self.act_cancel.setEnabled(True))
-        c.study_finished.connect(lambda _ok: self.act_cancel.setEnabled(False))
-        c.message.connect(self.messages.add)
+        c.study_started.connect(lambda _l: self._on_running(True))
+        c.study_finished.connect(self._on_finished)
+        c.message.connect(self._on_message)
         c.busy.connect(self._on_busy)
         c.message.connect(errors.log_message)
         c.outside_changed.connect(self._on_outside_changed)
         c.save_failed.connect(self._on_save_failed)
         c.recovery_found.connect(self._on_recovery_found)
         c.confirm_expression = self._confirm_expression
-        self._asking = False
         QGuiApplication.instance().applicationStateChanged.connect(self._on_app_state)
-        self.canvas.picked.connect(self._on_pick)
-        self.canvas.activated.connect(lambda *_: self.open_properties())
-        self.canvas.menu_requested.connect(self._on_canvas_menu)
-        self.canvas.hovered.connect(self._on_hover)
-        self.canvas.attach_clicked.connect(self._on_attach_click)
-        self.tool = PlaceTool(self)
-        self.canvas.place_pressed.connect(self.tool.press)
-        self.canvas.place_moved.connect(self.tool.moved)
-        self.canvas.place_released.connect(self.tool.release)
-        self.canvas.place_left.connect(self.tool.left)
-        self.canvas.finish_requested.connect(self._on_finish)
+        v = self.canvas
+        v.picked.connect(self._on_pick)
+        v.activated.connect(lambda *_: self.open_properties())
+        v.menu_requested.connect(self._on_canvas_menu)
+        v.hovered.connect(self._on_hover)
+        v.attach_clicked.connect(self._on_attach_click)
+        v.place_pressed.connect(self.tool.press)
+        v.place_moved.connect(self.tool.moved)
+        v.place_released.connect(self.tool.release)
+        v.place_left.connect(self.tool.left)
+        v.finish_requested.connect(self._on_finish)
+        v.mode_changed.connect(lambda _mode: self._sync_tools())
+        v.items_moved.connect(self._on_items_moved)
+        v.reconnected.connect(self._on_reconnected)
+        v.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        v.rubber_selected.connect(self._on_rubber)
+        v.mode_cancelled.connect(self._cancel_place)
         self.tool.created.connect(self._after_create)
         self.tool.prompt.connect(self.statusBar().showMessage)
-        self.canvas.items_moved.connect(self._on_items_moved)
-        self.canvas.reconnected.connect(self._on_reconnected)
-        self.canvas.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
-        self.canvas.rubber_selected.connect(self._on_rubber)
-        self.canvas.mode_cancelled.connect(self._cancel_place)
-        self.library.itemDoubleClicked.connect(lambda item, _c: self.start_place(item.text(0)))
-        self.placing: str | None = None                       # class being drawn or attached
-        self.clipboard: tuple[str, str] | None = None
-        self.selected: tuple[str, str] | None = None          # class, name - at once, before the engine answers
-        self.selected_bus: str | None = None
-        self.menu: QMenu | None = None
+        self.library.chosen.connect(self.start_place)
         self.explorer.object_selected.connect(self._on_explorer_selected)
         self.explorer.object_activated.connect(self._on_explorer_activated)
         self.explorer.object_menu.connect(self._on_explorer_menu)
         self.console.submitted.connect(lambda line: c.console(line, self.console.show_result))
         self.props.edit_requested.connect(self._edit_properties)
-        self.props.values_requested.connect(lambda cls, name: c.request_table(cls, name, self._open_table))
+        self.props.values_requested.connect(self._request_table)
         self.script.commit_requested.connect(self._commit_script)
         self.script.pending_changed.connect(self._on_script_pending)
-        self._update_title()
+        self.color_mode.currentIndexChanged.connect(self._apply_coloring)
+        self.label_mode.currentIndexChanged.connect(self._on_label_mode)
 
-    # ----------------------------------------------------------- building
-    def _dock(self, title: str, widget, area) -> QDockWidget:
-        d = QDockWidget(title, self)
-        d.setObjectName(title)
-        d.setWidget(widget)
-        self.addDockWidget(area, d)
-        return d
+    def _sync_actions(self) -> None:
+        """Grey out what cannot be done now."""
+        self.commands.sync(self.project is not None, self.selected is not None)
+        cls = self.selected[0].lower() if self.selected is not None else ""
+        ready = self.project is not None and not self.script.pending
+        for a, on in ((self.act_solve, ready), (self.act_results, ready), (self.act_plot, ready),
+                      (self.act_split, cls == "line"), (self.act_values, cls in curated.tables()),
+                      (self.act_connection, bool(cls) and connection.has_buses(self.ctl.schema.cls(cls))),
+                      (self.act_paste, self.project is not None and self.clipboard is not None)):
+            a.setEnabled(on)
 
-    # -------------------------------------------------- properties window
-    def _setup_properties_window(self) -> None:
-        """The properties are a floating window, opened on demand; the user can dock
-        them at the right side instead.  The choice, place and size are remembered."""
-        s, d = settings.store(), self.props_dock
-        g = s.value("properties/place")
-        self._props_geometry: QRect | None = g if isinstance(g, QRect) and g.isValid() else None
-        docked = str(s.value("properties/docked", "false")).lower() == "true"
-        d.topLevelChanged.connect(self._on_props_floating)
-        if docked:
-            self._on_props_floating(False)
-        else:
-            d.setFloating(True)
-            self._on_props_floating(True)
-            d.hide()
-        self.props.dock_requested.connect(self._toggle_props_dock)
-        self.props.close_requested.connect(d.close)
-        d.visibilityChanged.connect(self._on_props_visible)
-        d.installEventFilter(self)
-
-    def _on_props_floating(self, floating: bool) -> None:
-        # while floating only the button docks it: not a drag that ends near a side,
-        # nor a double click on the title bar (see eventFilter)
-        areas = Qt.DockWidgetArea
-        self.props_dock.setAllowedAreas(areas.NoDockWidgetArea if floating else
-                                        areas.LeftDockWidgetArea | areas.RightDockWidgetArea)
-        self.props.set_floating(floating)
-
-    def eventFilter(self, obj, event) -> bool:
-        if event.type() == QEvent.Type.NonClientAreaMouseButtonDblClick and obj is self.props_dock:
-            return True
-        if event.type() == QEvent.Type.Close and obj is self.props_dock:
-            self.props.discard()                                     # the X of the window is Cancel
-        return super().eventFilter(obj, event)
-
-    def _on_props_visible(self, visible: bool) -> None:
-        if not visible and self.props_dock.isFloating():             # closed: it opens there again
-            self._props_geometry = self.props_dock.geometry()
-
-    def _toggle_props_dock(self) -> None:
-        d = self.props_dock
-        if d.isFloating():
-            self._props_geometry = d.geometry()
-            d.setFloating(False)
-            d.show()
-            self.resizeDocks([d], [PROPS_DOCKED], Qt.Orientation.Horizontal)
-        else:
-            d.setFloating(True)
-            self._place_props()
-            d.show()
-
-    def _place_props(self) -> None:
-        """Put the floating window where it was last, or over the right side of the diagram."""
-        g = self._props_geometry
-        # its title bar must be reachable on some screen (one may have been unplugged)
-        if g is None or not any(s.availableGeometry().intersected(QRect(g.x(), g.y() - 30, g.width(), 60)).width() >= 80
-                                for s in QGuiApplication.screens()):
-            size = PROPS_SIZE.boundedTo(QSize(PROPS_SIZE.width(), max(self.center.height() - 90, 300)))
-            corner = self.center.mapToGlobal(QPoint(self.center.width() - size.width() - 20, 70))
-            g = QRect(corner, size)
-        self.props_dock.setGeometry(g)
-
+    # ------------------------------------------------------------ windows
     def open_properties(self) -> None:
         """Show the properties of the selected element or bus."""
-        d = self.props_dock
-        if not d.isVisible():
-            if self.selected is not None and self.props.current != self.selected:
-                self.props.clear_object("%s: %s" % self.selected)      # until the engine answers
-            if d.isFloating():
-                self._place_props()
-            d.show()
-        d.raise_()
-        d.activateWindow()
-        self.props.table.setFocus()
+        if not self.props_dock.isVisible() and self.selected is not None and self.props.current != self.selected:
+            self.props.clear_object("%s: %s" % self.selected)          # until the engine answers
+        self.props_dock.open(self.props.table)
 
-    def _save_props_window(self) -> None:
-        d, s = self.props_dock, settings.store()
-        s.setValue("properties/docked", not d.isFloating())
-        if d.isFloating() and d.isVisible():
-            self._props_geometry = d.geometry()
-        if self._props_geometry is not None:
-            s.setValue("properties/place", self._props_geometry)
+    def all_classes(self) -> None:
+        d = ClassDialog(self.ctl.schema, self)
+        d.chosen.connect(self.start_place)
+        d.open()
+
+    def show_keys(self) -> None:
+        KeysDialog(self).show()
+
+    def show_about(self) -> None:
+        try:
+            own = version("dssdraw")
+        except PackageNotFoundError:                          # run from the source folder
+            own = ""
+        engine = self.ctl.schema.engine_version.split(";")[0] if self.ctl.schema else "-"
+        QMessageBox.about(self, self.tr("About dssdraw"),
+                          self.tr("dssdraw %s\nGraphical editor for OpenDSS\n\nCalculation: OpenDSS of EPRI, %s") % (own, engine))
 
     # -------------------------------------------------------------- menus
     def _on_canvas_menu(self, kind: str, index: int, pos: QPoint) -> None:
@@ -277,120 +249,17 @@ class MainWindow(QMainWindow):
         """What can be done with the selected element or bus."""
         m = QMenu(self)
         m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        m.setDefaultAction(m.addAction(self.tr("Properties"), self.open_properties))
+        m.setDefaultAction(m.addAction(icons.icon("component"), self.tr("Open"), self.open_properties))
         if self.selected is not None:
             m.addSeparator()
             m.addAction(self.act_copy)
             m.addAction(self.act_delete)
-            if self.selected[0].lower() == "line":
+            if self.act_split.isEnabled():
                 m.addAction(self.act_split)
-            if connection.has_buses(self.ctl.schema.cls(self.selected[0])):
+            if self.act_connection.isEnabled():
                 m.insertAction(self.act_copy, self.act_connection)
         self.menu = m
         m.popup(pos)
-
-    # ------------------------------------------------------------ toolbars
-    def _toolbar(self) -> None:
-        tb = QToolBar(self.tr("Main"), self)
-        tb.setObjectName("main-toolbar")
-        tb.setMovable(False)
-        self.addToolBar(tb)
-        self.act_open = QAction(self.tr("Open..."), self, shortcut=QKeySequence.StandardKey.Open,
-                                triggered=self.open_dialog)
-        self.act_save = QAction(self.tr("Save"), self, shortcut=QKeySequence.StandardKey.Save,
-                                triggered=self.save)
-        self.act_undo = QAction(self.tr("Undo"), self, shortcut=QKeySequence.StandardKey.Undo, triggered=self.undo)
-        self.act_redo = QAction(self.tr("Redo"), self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.ctl.redo)
-        self.act_solve = QAction(self.tr("Solve"), self, shortcut=QKeySequence("F5"), triggered=self.solve)
-        self.act_fit = QAction(self.tr("Fit"), self, shortcut=QKeySequence("F"), triggered=self.canvas.fit)
-        self.act_study = QAction(self.tr("Study..."), self, shortcut=QKeySequence("Ctrl+F5"), triggered=self.study_dialog)
-        self.act_circuit = QAction(self.tr("Circuit settings..."), self, triggered=self.circuit_dialog)
-        self.act_circuit.setToolTip(self.tr("Source, frequency and voltage bases"))
-        self.act_circuit.setEnabled(False)
-        self.act_cancel = QAction(self.tr("Cancel study"), self, triggered=self.ctl.cancel_study)
-        self.act_cancel.setEnabled(False)
-        for a in (self.act_undo, self.act_redo):
-            a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            self.canvas.addAction(a)
-            self.props.addAction(a)
-            self.explorer.addAction(a)
-        for a in (self.act_open, self.act_save, None, self.act_undo, self.act_redo, None, self.act_solve,
-                  self.act_study, self.act_cancel, None, self.act_circuit, self.act_fit):
-            tb.addSeparator() if a is None else tb.addAction(a)
-        tb.addSeparator()
-        tb.addWidget(QLabel(self.tr(" Color: ")))
-        self.color_mode = QComboBox()
-        self.color_mode.addItems([self.tr("Voltage level (kV base)"), self.tr("Voltage (results)"),
-                                  self.tr("Loading (results)"), self.tr("Power flow (results)"),
-                                  self.tr("Losses (results)"), self.tr("Unbalance VUF (results)")])
-        self.color_mode.currentIndexChanged.connect(self._apply_coloring)
-        tb.addWidget(self.color_mode)
-        tb.addWidget(QLabel(self.tr("  Labels: ")))
-        self.label_mode = QComboBox()
-        for text, tip in ((self.tr("Names"), self.tr("Buses and elements, with the phases of those that do not use the three")),
-                          (self.tr("Values"), self.tr("After Solve (F5): voltage in pu, power and loading")),
-                          (self.tr("Phases"), self.tr("Only the phases")), (self.tr("None"), "")):
-            self.label_mode.addItem(text)
-            self.label_mode.setItemData(self.label_mode.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
-        self.label_mode.setToolTip(self.tr("Texts on the diagram. Those that do not fit are left out: zoom in to see them"))
-        kept = settings.store().value("labels", "names")
-        self.label_mode.setCurrentIndex(LABELS.index(kept) if kept in LABELS else 0)
-        self.label_mode.currentIndexChanged.connect(self._on_label_mode)
-        tb.addWidget(self.label_mode)
-        for a in (self.act_save, self.act_undo, self.act_redo, self.act_solve, self.act_study):
-            a.setEnabled(False)
-        self._edit_toolbar()
-        self._draw_toolbar()
-
-    def _draw_toolbar(self) -> None:
-        """Select, pan and the most used classes; every other class is in the Library."""
-        tb = QToolBar(self.tr("Draw"), self)
-        tb.setObjectName("draw-toolbar")
-        tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        tb.setIconSize(QSize(26, 26))
-        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, tb)
-        self._icons: list[tuple[QAction, object]] = []             # and how to draw each one in a colour
-
-        def add(text, icon, key, tip, slot) -> QAction:
-            a = QAction(text, self, checkable=True, triggered=slot)
-            self._icons.append((a, icon))
-            if key:
-                a.setShortcut(QKeySequence(key))
-                a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)      # not while typing elsewhere
-                self.canvas.addAction(a)
-                tip += f" ({key})"
-            a.setToolTip(tip)
-            tb.addAction(a)
-            return a
-
-        self.act_select = add(self.tr("Select"), lambda ink: symbols.tool_icon("select", ink), "S",
-                              self.tr("Select and move"), lambda: self._use_mode("select"))
-        self.act_pan = add(self.tr("Pan"), lambda ink: symbols.tool_icon("pan", ink), "H",
-                           self.tr("Drag to move the view; also with the right or middle button, or Space + drag"),
-                           self._on_pan_tool)
-        self.canvas.mode_changed.connect(lambda _mode: self._sync_tools())
-        tb.addSeparator()
-        self.draw_actions: dict[str, QAction] = {}
-        for cls, key, role in (("Line", "L", LINE), ("Transformer", "T", SERIES), ("Load", "O", SHUNT),
-                               ("Generator", "G", SHUNT), ("Capacitor", "C", SHUNT), ("Reactor", "R", SHUNT)):
-            kind = symbols.kind_for_class(cls, role)
-            self.draw_actions[cls] = add(cls, (lambda ink: symbols.tool_icon("line", ink)) if cls == "Line" else
-                                         lambda ink, k=kind: symbols.icon(k, 26, ink.name()), key, self.tr("Draw: %s") % cls,
-                                         lambda _on, c=cls: self._draw_action(c))
-            self.draw_actions[cls].setEnabled(False)
-        self._draw_icons()
-        self._sync_tools()
-
-    def _draw_icons(self) -> None:
-        ink = self.palette().color(QPalette.ColorRole.WindowText)
-        for a, icon in self._icons:
-            a.setIcon(icon(ink))
-
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_icons"):
-            self._draw_icons()                                     # Windows went from light to dark, or back
 
     def _draw_action(self, cls: str) -> None:
         if self.placing == cls:
@@ -399,63 +268,15 @@ class MainWindow(QMainWindow):
             self.start_place(cls)
             self._sync_tools()
 
-    def _edit_toolbar(self) -> None:
-        tb = QToolBar(self.tr("Edit"), self)
-        tb.setObjectName("edit-toolbar")
-        tb.setMovable(False)
-        self.addToolBarBreak()
-        self.addToolBar(tb)
-        self.act_new = QAction(self.tr("New..."), self, shortcut=QKeySequence.StandardKey.New,
-                               triggered=self.new_dialog)
-        self.act_delete = QAction(self.tr("Delete"), self, shortcut=QKeySequence.StandardKey.Delete,
-                                  triggered=self.delete_selected)
-        self.act_copy = QAction(self.tr("Copy"), self, shortcut=QKeySequence.StandardKey.Copy,
-                                triggered=self.copy_selected)
-        self.act_paste = QAction(self.tr("Paste"), self, shortcut=QKeySequence.StandardKey.Paste,
-                                 triggered=self.paste)
-        self.act_split = QAction(self.tr("Split line"), self, triggered=self.split_selected)
-        self.act_connection = QAction(self.tr("Connection..."), self, triggered=self.connection_dialog)
-        self.act_export = QAction(self.tr("Export (OpenDSS Save Circuit)..."), self, triggered=self.export_dialog)
-        self.act_align_h = QAction(self.tr("Align H"), self, triggered=lambda: self.align("h"))
-        self.act_align_v = QAction(self.tr("Align V"), self, triggered=lambda: self.align("v"))
-        self.act_grid = QAction(self.tr("Grid"), self, checkable=True,
-                                toggled=lambda on: (setattr(self.canvas, "grid", on), self.canvas.viewport().update()))
-        self.act_snap = QAction(self.tr("Snap"), self, checkable=True,
-                                toggled=lambda on: setattr(self.canvas, "snap", on))
-        for a in (self.act_delete, self.act_copy, self.act_paste):
-            a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            self.canvas.addAction(a)
-            self.explorer.addAction(a)
-        for a in (self.act_new, self.act_export, None, self.act_delete, self.act_copy, self.act_paste, self.act_split, None,
-                  self.act_align_h, self.act_align_v, self.act_grid, self.act_snap):
-            tb.addSeparator() if a is None else tb.addAction(a)
-        tb.addSeparator()
-        tb.addWidget(QLabel(self.tr(" Phases: ")))
-        self.phase_buttons: dict[str, QToolButton] = {}
-        for c in "ABCN":
-            b = self.phase_buttons[c] = QToolButton(text=c, checkable=True, checked=c != "N")
-            b.setToolTip(self.tr("Neutral conductor (node 4) of the next elements") if c == "N" else
-                         self.tr("Phase %s of the next elements. Two phases without N: between the two") % c)
-            b.clicked.connect(lambda on, c=c: self._on_phase_button(c, on))
-            tb.addWidget(b)
-        tb.addWidget(QLabel(self.tr(" Name: ")))
-        self.place_name = QLineEdit(placeholderText=self.tr("automatic"), maximumWidth=140)
-        tb.addWidget(self.place_name)
-        tb.addWidget(QLabel(self.tr(" New bus: ")))
-        self.place_bus = QLineEdit(placeholderText=self.tr("automatic"), maximumWidth=120)
-        tb.addWidget(self.place_bus)
-
     # ------------------------------------------------------ graphical editing
     def _scene_to_display(self, x: float, y: float) -> tuple[float, float]:
         return float(x), float(-y)
 
     def start_place(self, cls: str) -> None:
-        """Library double-click: place an element (buses), attach a control/meter
-        (element), or create a definition object (no terminals)."""
+        """Place an element (buses), attach a control/meter (element), or create a definition
+        object (no terminals)."""
         from ..project.operations import terminal_count
 
-        if self.ctl.schema is None or self.ctl.schema.cls(cls) is None:       # e.g. the title of a group
-            return
         if self.project is None:
             self._need_circuit()
             return
@@ -492,7 +313,7 @@ class MainWindow(QMainWindow):
             self.phase_buttons[c].setChecked(True)                  # an element has one phase at least
 
     def take_place_options(self) -> tuple[str | None, str, list[str]]:
-        """Name, phases ("ABC", "AN"...) and new bus names chosen in the toolbar; names are used once."""
+        """Name, phases ("ABC", "AN"...) and new bus names chosen for the next element; names are used once."""
         name = self.place_name.text().strip() or None
         letters = "".join(c for c, b in self.phase_buttons.items() if b.isChecked())
         buses = [b.strip() for b in self.place_bus.text().split(",") if b.strip()]
@@ -507,12 +328,14 @@ class MainWindow(QMainWindow):
             self.canvas.set_mode("select")
 
     def _sync_tools(self) -> None:
-        """Check the toolbar button of the tool in use."""
+        """Show the tool in use: its button and the mode in the status line."""
         mode = self.canvas.mode
         self.act_select.setChecked(mode == "select")
         self.act_pan.setChecked(mode == "pan")
         for cls, a in self.draw_actions.items():
             a.setChecked(mode == "place" and self.placing == cls)
+        self.status.set_mode(self.tr("EDIT") if mode == "select" else self.tr("PAN") if mode == "pan" else
+                             (self.placing or "").upper())
 
     def _use_mode(self, mode: str) -> None:
         self._cancel_place()
@@ -581,6 +404,7 @@ class MainWindow(QMainWindow):
             self.selected = self.selected_bus = None
             self.props.clear_object()
             self.explorer.clear_current()
+            self._sync_actions()
         self.statusBar().showMessage(self.tr("%d bus(es), %d element(s) selected") % (len(buses), len(elems)), 4000)
 
     def align(self, axis: str) -> None:
@@ -615,6 +439,7 @@ class MainWindow(QMainWindow):
     def copy_selected(self) -> None:
         if self.selected is not None:
             self.clipboard = self.selected
+            self._sync_actions()
             self.statusBar().showMessage(self.tr("Copied %s.%s") % self.clipboard, 3000)
 
     def paste(self) -> None:
@@ -780,8 +605,32 @@ class MainWindow(QMainWindow):
         self.ctl.save()
 
     def solve(self) -> None:
+        """Solve with the mode of the Simulation tab.  While it calculates, the same key stops it."""
+        if self.ctl.study_running:
+            self.ctl.cancel_study()
+            return
         self._commit_typed()
-        self.ctl.solve()
+        spec = self.side.simulation.spec()
+        self.ctl.solve() if spec is None else self.ctl.run_study(spec)
+
+    def show_results(self, plot: bool = False) -> None:
+        """The results window, or the curves in it; a circuit that changed is solved first."""
+        self._commit_typed()
+        if self.vmin is None or self.ctl.edits_running:
+            self._then = lambda: self.show_results(plot)
+            if not self.ctl.study_running:
+                self.solve()
+            return
+        self.results_dock.open(self.results)
+        self._with_details(lambda: self.results.turn_to(plot))
+
+    def _with_details(self, then=lambda: None) -> None:
+        """The tables and curves of the last solution: a plain Solve reads them only when they are looked at."""
+        res = self.ctl.results
+        if res is None or "elements" in res:
+            then()
+        else:
+            self.ctl.request_details(lambda: (self._take_details(), then()))
 
     def undo(self) -> None:
         """The last value typed in the properties, or the last change of the circuit."""
@@ -809,6 +658,15 @@ class MainWindow(QMainWindow):
 
         self._apply_edits(label, [SetProperty(cls, name, p, v, winding=w) for p, v, w in edits], answer)
 
+    def edit_values(self) -> None:
+        """The lists or matrices of the selected object, in a table."""
+        self._commit_typed()
+        if self.selected is not None:
+            self._request_table(*self.selected)
+
+    def _request_table(self, cls: str, name: str) -> None:
+        self.ctl.request_table(cls, name, self._open_table)
+
     def _open_table(self, table) -> None:
         if table is not None:
             d = TableDialog(table, self)
@@ -828,9 +686,11 @@ class MainWindow(QMainWindow):
                 errors.append(text)
 
         def end() -> None:
+            self._answering -= 1
             self.ctl.message.disconnect(heard)
             answer(bool(taken), errors[-1].removeprefix(label + ": ") if errors else "")
 
+        self._answering += 1
         self.ctl.message.connect(heard)
         if self.ctl.edit(label, lambda _ops: (intents, None, None), on_done=lambda _info: taken.append(True),
                          on_end=end) is None:
@@ -847,10 +707,30 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().clearMessage()
 
+    def _on_message(self, level: str, text: str) -> None:
+        """Messages opens by itself when something went wrong, unless the window where it was asked says it."""
+        self.messages.add(level, text)
+        if level == "error" and not self._answering:
+            self.messages_dock.open(activate=False)
+        elif level in ("error", "warning") and not self.messages_dock.isVisible():
+            self.status.set_unread(True)
+
+    def _on_running(self, on: bool) -> None:
+        """While it calculates, Solve is Stop."""
+        self.act_solve.setIcon(icons.icon("stop" if on else "solve"))
+        self.act_solve.setText(self.tr("&Stop") if on else self.tr("&Solve"))
+        self.act_solve.setToolTip(self.tr("Stop the calculation (F2)") if on else self.tr("Solve (F2)"))
+
+    def _on_finished(self, ok: bool) -> None:
+        self._on_running(False)
+        if not ok:
+            self._then = None                                      # stopped or failed: nothing to show
+
     def _on_schema(self, schema) -> None:
         self.library.set_schema(schema)
+        self.explorer.set_schema(schema)
+        fill_menu(self.library_menu, schema, self.start_place, DRAW_KEYS, self.all_classes)
         self.script.set_catalog(self.ctl.catalog)
-        self.status_engine.setText(schema.engine_version.split(";")[0])
 
     def _on_project(self, p: LoadedProject) -> None:
         self.project = p
@@ -869,9 +749,8 @@ class MainWindow(QMainWindow):
         self.props.clear_object()
         self.script.set_document(p.doc)
         self.notice.hide()
-        for a in (self.act_solve, self.act_save, self.act_undo, self.act_redo, self.act_study, self.act_circuit,
-                  *self.draw_actions.values()):
-            a.setEnabled(True)
+        self.ctl.request_options(self.side.simulation.show_script)
+        self._sync_actions()
         self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
         self._update_title()
@@ -897,6 +776,7 @@ class MainWindow(QMainWindow):
             self.explorer.set_objects(p.objects)
             self.props.set_objects(p.objects)
             self.script.set_document(p.doc)
+            self.ctl.request_options(self.side.simulation.show_script)
         if not same_circuit and self.color_mode.currentIndex() != COLOR_LEVELS:
             self.color_mode.setCurrentIndex(COLOR_LEVELS)
         self._apply_coloring()
@@ -928,18 +808,11 @@ class MainWindow(QMainWindow):
     def _on_script_pending(self, pending: bool) -> None:
         why = self.tr("The script has uncommitted edits (Ctrl+Enter, or wait a second)")
         self.props.set_read_only(pending, why)
-        self.act_solve.setEnabled(not pending and self.project is not None)
+        self._sync_actions()
 
     def _update_title(self) -> None:
-        name = str(self.project.master) if self.project else self.tr("no circuit")
-        self.setWindowTitle(f"dssdraw - {name}{' *' if self.dirty else ''}")
-
-    def study_dialog(self) -> None:
-        self._commit_typed()
-        dlg = StudyDialog(self, getattr(self, "_last_spec", None))
-        if dlg.exec():
-            self._last_spec = dlg.spec()
-            self.ctl.run_study(self._last_spec)
+        self.setWindowTitle(f"dssdraw - [{self.project.master.name}]" if self.project else "dssdraw")
+        self.status.set_modified(self.dirty)
 
     def _on_solved(self, res: dict) -> None:
         m = self.project.model
@@ -947,15 +820,7 @@ class MainWindow(QMainWindow):
         self._tell_bases(res)
         self.loading_branch = mapping.per_branch(m, res["pd_names"], res["pd_loading"])
         self.flow_branch = mapping.per_branch(m, res["pd_names"], res["pd_p1"])
-        el = res.get("elements")
-        self.losses_branch = mapping.per_branch(m, el["names"], el["loss_kw"]) if el and "names" in el else None
-        seq = res.get("sequence")
-        self.vuf = None
-        if seq and "names" in seq:
-            v1 = mapping.per_bus(m, seq["names"], np.asarray(seq["v1"]))
-            v2 = mapping.per_bus(m, seq["names"], np.asarray(seq["v2"]))
-            self.vuf, self.vuf_band = mapping.unbalance_band(v1, v2)
-        self.results.show_results(res, m, self.vmin, self.vmax, self.vuf)
+        self._take_details()
         self.powers = None                              # of the loads and sources: read when they are shown
         self._apply_labels()
         if self.color_mode.currentIndex() == COLOR_LEVELS:
@@ -963,6 +828,24 @@ class MainWindow(QMainWindow):
         else:
             self._apply_coloring()
         self._refresh_selected()                        # operating values, bus voltage
+        if not res["converged"]:
+            self.messages_dock.open(activate=False)
+        then, self._then = self._then, None
+        if then is not None:
+            then()
+        elif self.results_dock.isVisible():
+            self._with_details()
+
+    def _take_details(self) -> None:
+        res, m = self.ctl.results, self.project.model
+        el, seq = res.get("elements"), res.get("sequence")
+        self.losses_branch = mapping.per_branch(m, el["names"], el["loss_kw"]) if el and "names" in el else None
+        self.vuf = None
+        if seq and "names" in seq:
+            v1 = mapping.per_bus(m, seq["names"], np.asarray(seq["v1"]))
+            v2 = mapping.per_bus(m, seq["names"], np.asarray(seq["v2"]))
+            self.vuf, self.vuf_band = mapping.unbalance_band(v1, v2)
+        self.results.show_results(res, m, self.vmin, self.vmax, self.vuf)
 
     def _tell_bases(self, res: dict) -> None:
         """Without the right voltage bases, the voltages in pu are unknown or wrong."""
@@ -982,15 +865,18 @@ class MainWindow(QMainWindow):
         mode = self.color_mode.currentIndex()
         if self.project is None:
             return
+        if mode in (COLOR_LOSSES, COLOR_UNBALANCE) and self.ctl.results is not None and "elements" not in self.ctl.results:
+            self._with_details(self._apply_coloring)
+            return
         if mode == COLOR_VOLTAGE and self.vmin is not None and self.ctl.results:
             self.scene.overlay_voltage(mapping.voltage_band(self.vmin, self.vmax, self.ctl.results["limits"]))
         elif mode == COLOR_LOADING and self.loading_branch is not None:
             self.scene.overlay_loading(mapping.loading_band(self.loading_branch))
-        elif mode == COLOR_FLOW and getattr(self, "flow_branch", None) is not None and self.vmin is not None:
+        elif mode == COLOR_FLOW and self.flow_branch is not None and self.vmin is not None:
             self.scene.overlay_flow(self.flow_branch)
-        elif mode == COLOR_LOSSES and getattr(self, "losses_branch", None) is not None and self.vmin is not None:
+        elif mode == COLOR_LOSSES and self.losses_branch is not None and self.vmin is not None:
             self.scene.overlay_bands(mapping.relative_band(self.losses_branch))
-        elif mode == COLOR_UNBALANCE and getattr(self, "vuf", None) is not None and self.vmin is not None:
+        elif mode == COLOR_UNBALANCE and self.vuf is not None and self.vmin is not None:
             self.scene.overlay_bands(mapping.branch_from_bus2(self.project.model, self.vuf_band), self.vuf_band)
         else:
             self.scene.clear_overlay()
@@ -998,11 +884,11 @@ class MainWindow(QMainWindow):
     def _on_label_mode(self, index: int) -> None:
         settings.store().setValue("labels", LABELS[index])
         if LABELS[index] == "values" and self.vmin is None:
-            self.statusBar().showMessage(self.tr("The values appear after Solve (F5)"), 5000)
+            self.statusBar().showMessage(self.tr("The values appear after Solve (F2)"), 5000)
         self._apply_labels()
 
     def _apply_labels(self) -> None:
-        """The texts beside the buses and elements, as chosen in the toolbar."""
+        """The texts beside the buses and elements, as chosen in the side bar."""
         if self.project is None:
             return
         m, net, marks = self.project.model, self.scene.net, self.scene.marks
@@ -1057,6 +943,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_selection()
             self.explorer.clear_current()
             self.props.clear_object()
+        self._sync_actions()
 
     def _select_object(self, cls: str, name: str) -> None:
         p = self.project
@@ -1065,6 +952,7 @@ class MainWindow(QMainWindow):
         if self.props.current != (cls, name):
             self.props.flush()                                       # typed for the previous one: it goes in first
         self.selected, self.selected_bus = (cls, name), None
+        self._sync_actions()
         elem = p.model.elem_index.get(f"{cls}.{name}".lower())
         self.canvas.set_selection([], [] if elem is None else [elem])
         ci = self.ctl.schema.cls(cls) if self.ctl.schema else None
@@ -1093,6 +981,10 @@ class MainWindow(QMainWindow):
         QToolTip.showText(pos, text, self.canvas)
 
     # --------------------------------------------------------------- close
+    def showEvent(self, event) -> None:
+        theme.frame(self)
+        super().showEvent(event)
+
     def _confirm_discard(self) -> bool:
         self._commit_typed()
         self.ctl.wait_for_edits()
@@ -1160,10 +1052,16 @@ class MainWindow(QMainWindow):
             self.ctl.drop_recovery()
 
     def closeEvent(self, event) -> None:
+        if self._closed:                                # Qt may ask again
+            return super().closeEvent(event)
         if not self._confirm_discard():
             event.ignore()
             return
-        self._save_props_window()
+        self._closed = True
+        for w in self.windows:
+            w.save()
+        settings.store().setValue("side/width", self.side_dock.width() or WIDTH)
+        settings.store().setValue("side/shown", not self.side_dock.isHidden())
         QGuiApplication.instance().applicationStateChanged.disconnect(self._on_app_state)
         self.ctl.shutdown()
         super().closeEvent(event)

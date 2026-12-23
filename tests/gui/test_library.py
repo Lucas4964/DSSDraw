@@ -1,4 +1,4 @@
-"""Double click in the Library: something visible always comes of it."""
+"""The Selection tab: something visible always comes of a click there."""
 
 from __future__ import annotations
 
@@ -40,9 +40,10 @@ def test_without_a_circuit_it_says_so(qtbot, window, monkeypatch, button, dialog
 
 
 def test_the_title_of_a_group_does_nothing(qtbot, window):  # noqa: F811
-    _double_click(window, "Definitions, curves and data")
+    group = window.library.findItems("Curves, data", Qt.MatchFlag.MatchExactly)[0]
+    QTest.mouseClick(window.library.viewport(), Qt.MouseButton.LeftButton, pos=window.library.visualItemRect(group).center())
     qtbot.wait(50)
-    assert not _boxes(window)
+    assert group.isExpanded() and not _boxes(window)                # (it opens, that is all)
 
 
 @pytest.mark.parametrize("cls", ["WireData", "LoadShape"])

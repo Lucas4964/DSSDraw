@@ -27,7 +27,7 @@ def measure(scene) -> dict:
     """Worst case over the zoom levels, in seconds, each at the most crowded place of the circuit."""
     net = scene.net
     img = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
-    full = net.boundingRect()
+    full = net.extent
     scale = min(W / full.width(), H / full.height())
     out = {"frame": 0.0, "drag": 0.0, "pick": 0.0, "symbols": 0, "detail": []}
     for z in ZOOMS:

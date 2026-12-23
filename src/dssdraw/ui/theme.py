@@ -18,12 +18,15 @@ from . import icons
 FACE, MENU, STATUS = "#d9e4ed", "#e6ecf2", "#f0f0f0"
 TITLE = "#87b3ce"                         # title bar of the windows
 TAB, LINE, FIELD, GRID = "#bdd0e1", "#a1b6c4", "#728bab", "#92b2cb"
-HOT, CURRENT = "#ffdb90", "#edd466"       # what the pointer or the keyboard is on
+HOT, CURRENT = "#ffdb90", "#f2da74"       # what the pointer or the keyboard is on
 BUTTON, MAIN_BUTTON = "#e6edf3", "#a2cded"
 POPUP, POPUP_LINE = "#f3f6f9", "#8aa5ba"
 TRACK, THUMB = "#dde7ef", "#b4c9db"
 TEXT, DISABLED, ERROR = "#000000", "#8494a1", "#c00000"
+BUS_NAME = "#c00000"                      # in the grids of the windows
+PHASES = {1: "#e00000", 2: "#009a00", 3: "#0030d0", 4: "#808080"}
 FONT, FONT_PX = "Tahoma", 11
+ROW = 21                                  # height of a row in the grids
 
 _SHEET = """
 QMenuBar { background: %(MENU)s; padding-left: 2px; }
@@ -53,6 +56,8 @@ QPushButton:default { background: %(MAIN_BUTTON)s; border-color: #7fa9c5; }
 QPushButton:default:hover { background: #b4d8f2; }
 QPushButton:focus { border-color: %(FIELD)s; }
 QPushButton:disabled { background: #dfe7ee; color: %(DISABLED)s; border-color: #b9c8d3; }
+QDialogButtonBox { button-layout: 0; dialogbuttonbox-buttons-have-icons: 0; }
+QDialogButtonBox QPushButton { min-width: 68px; }
 
 QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
     background: #ffffff; border: 1px solid %(FIELD)s; selection-background-color: #a2cded; selection-color: %(TEXT)s; }

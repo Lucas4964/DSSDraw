@@ -1,11 +1,49 @@
-"""Help > Keys and mouse."""
+"""Help > Keys and mouse, and the Help button of the windows."""
 
 from __future__ import annotations
 
+from PyQt6.QtCore import QCoreApplication, Qt
 from PyQt6.QtGui import QAction
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QHeaderView, QTableWidget, QTableWidgetItem, QVBoxLayout
+from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QHeaderView, QTableWidget, QTableWidgetItem, QTextBrowser,
+                             QVBoxLayout, QWidget)
 
 from . import theme
+
+
+def _topic(name: str) -> tuple[str, list[str]]:
+    """The title and the paragraphs of the help of a window."""
+    def tr(text: str) -> str:
+        return QCoreApplication.translate("Help", text)
+
+    return {
+        "values": (tr("Edit values"), [
+            tr("Type over a cell, or double click it. Enter goes to the next row."),
+            tr("Ctrl+C and Ctrl+V copy and paste cells, also from Excel. Ctrl+Z undoes, Delete clears the cells."),
+            tr("The empty row at the end takes new values."),
+            tr("Interval (h) is the time between two rows. With 0, each row has its own hour."),
+            tr("The matrices are symmetric: a value also goes to the cell that mirrors it."),
+            tr("Nothing changes in the circuit before OK, which makes one step of Undo."),
+        ]),
+    }[name]
+
+
+def show_topic(name: str, parent: QWidget) -> QDialog:
+    """The help of a window, beside it."""
+    title, paragraphs = _topic(name)
+    d = QDialog(parent)
+    d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    d.setWindowTitle(QCoreApplication.translate("Help", "Help: %s") % title)
+    text = QTextBrowser()
+    text.setPlainText("\n\n".join(paragraphs))
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+    buttons.accepted.connect(d.accept)
+    lay = QVBoxLayout(d)
+    lay.setContentsMargins(8, 8, 8, 8)
+    lay.addWidget(text)
+    lay.addWidget(buttons)
+    d.resize(400, 260)
+    d.show()
+    return d
 
 
 class KeysDialog(QDialog):

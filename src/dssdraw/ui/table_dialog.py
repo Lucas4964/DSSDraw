@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QCheckBox
                              QTabWidget, QVBoxLayout, QWidget)
 
 from ..project import tables
-from . import settings
+from . import help, settings, theme
 
 
 def clipboard():
@@ -65,8 +65,8 @@ class Grid(QAbstractTableModel):
             return self.text(r, c)
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignHCenter if self.square else Qt.AlignmentFlag.AlignRight)
-        if role == Qt.ItemDataRole.ForegroundRole and (self.computed(c) or self.read_only or self.square and c > r):
-            return QGuiApplication.palette().color(QPalette.ColorRole.PlaceholderText)
+        if role == Qt.ItemDataRole.BackgroundRole and (self.computed(c) or self.read_only or self.square and c > r):
+            return theme.brush(theme.FACE)
         return None
 
     def headerData(self, k, orientation, role=Qt.ItemDataRole.DisplayRole):
@@ -149,8 +149,14 @@ class GridView(QTableView):
         self.setModel(grid)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed |
                              QAbstractItemView.EditTrigger.AnyKeyPressed)
-        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        h, v = self.horizontalHeader(), self.verticalHeader()
+        h.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        h.setMinimumSectionSize(50)
+        v.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        v.setDefaultSectionSize(theme.ROW)
+        h.setFixedHeight(theme.ROW)
+        for w in (h, v):
+            w.setHighlightSections(False)
         self.take_hours = None                    # called with pasted rows that begin with their hour
         self._at = (0, 0)
         grid.modelAboutToBeReset.connect(lambda: setattr(self, "_at", self._current()))
@@ -412,6 +418,80 @@ def _thin(x: np.ndarray, y: np.ndarray, pixels: int) -> tuple[np.ndarray, np.nda
     return np.repeat(x[:n:k], 2), np.column_stack((low, high)).ravel()
 
 
+def _curve_view(t: tables.Table, parent: QWidget) -> GridView:
+    """The columns of a curve."""
+    grid = Grid([c.prop for c in t.columns], [c.values for c in t.columns], grows=True, parent=parent)
+    grid.step = float(t.interval) if t.interval is not None else 0.0
+    view = GridView(grid)
+    view.verticalHeader().setVisible(t.interval is None)
+    for k, c in enumerate(t.columns):
+        view.setColumnHidden(k, c.optional and not c.values)
+    return view
+
+
+def _matrix_tabs(t: tables.Table, parent: QWidget) -> tuple[QTabWidget, list[GridView]]:
+    """One tab for each matrix."""
+    tabs, views = QTabWidget(), []
+    for m in t.matrices:
+        n = len(m.values)
+        grid = Grid([str(k + 1) for k in range(n)], [list(r) for r in m.values], grows=False, square=True, parent=parent)
+        grid.read_only = m.locked
+        views.append(GridView(grid))
+        tabs.addTab(views[-1], m.column.prop)
+    return tabs, views
+
+
+def _draw(plot: Plot, t: tables.Table, g: Grid) -> list[np.ndarray]:
+    """Show the numbers of the grid as a curve; the columns, as numbers."""
+    num = [np.array([float(v) if v else np.nan for v in c]) for c in g.columns]
+    x = (np.arange(g.rows) + 1) * g.step if g.step > 0 else num[0]
+    plot.kind = "line" if t.plot == "steps" and g.step <= 0 else t.plot
+    ys = num[1:2] if t.plot == "bars" else num[1:]                 # a spectrum shows its magnitudes
+    plot.show_data(x, ys, QGuiApplication.translate("TableDialog", "hour") if t.interval is not None else t.columns[0].prop)
+    return num
+
+
+class Characteristic(QWidget):
+    """The curve or the matrices of an object, to look at: a tab of the component window."""
+
+    opened = pyqtSignal()                                    # double click on the numbers: to edit them
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.table: tables.Table | None = None
+        self.views: list[GridView] = []
+        self.plot: Plot | None = None
+        self._body: QWidget | None = None
+        QVBoxLayout(self).setContentsMargins(0, 0, 0, 0)
+
+    def show_table(self, t: tables.Table | None) -> None:
+        if self._body is not None:
+            self.layout().removeWidget(self._body)
+            self._body.deleteLater()
+        self.table, self.views, self.plot, self._body = t, [], None, None
+        if t is None:
+            return
+        if t.matrices:
+            self._body, self.views = _matrix_tabs(t, self)
+        else:
+            self._body = QWidget()
+            lay = QHBoxLayout(self._body)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(10)
+            self.views, self.plot = [_curve_view(t, self)], Plot(t.plot)
+            self.plot.setMinimumSize(160, 120)
+            lay.addWidget(self.views[0], 2)
+            lay.addWidget(self.plot, 3)
+            _draw(self.plot, t, self.views[0].grid)
+            self.views[0].selectionModel().currentChanged.connect(lambda i, _: self.plot.show_row(i.row()))
+        for v in self.views:
+            v.grid.beginResetModel()
+            v.grid.read_only = True
+            v.grid.endResetModel()
+            v.doubleClicked.connect(lambda _i: self.opened.emit())
+        self.layout().addWidget(self._body)
+
+
 class TableDialog(QDialog):
     """Edits a :class:`~dssdraw.project.tables.Table`; ``accepted_edits`` carries what OK writes."""
 
@@ -420,12 +500,13 @@ class TableDialog(QDialog):
     def __init__(self, table: tables.Table, parent=None):
         super().__init__(parent)
         self.table = table
-        self.setWindowTitle(self.tr("%s.%s - Edit values") % (table.cls, table.name))
+        self.setWindowTitle(self.tr("Edit values: %s.%s") % (table.cls, table.name))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setModal(True)
         self.interval: str | None = table.interval
         self.plot: Plot | None = None
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
         note = "\n".join(self._note(*n) for n in table.notes)
         self.note = QLabel(note, wordWrap=True, visible=bool(note))
         lay.addWidget(self.note)
@@ -444,9 +525,11 @@ class TableDialog(QDialog):
         self.status = QLabel(wordWrap=True)
         self.status.setMinimumHeight(self.status.sizeHint().height())
         lay.addWidget(self.status)
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        kinds = QDialogButtonBox.StandardButton
+        self.buttons = QDialogButtonBox(kinds.Ok | kinds.Cancel | kinds.Help)
         self.buttons.accepted.connect(self.save)
         self.buttons.rejected.connect(self.reject)
+        self.buttons.helpRequested.connect(lambda: help.show_topic("values", self))
         for b in self.buttons.buttons():
             b.setAutoDefault(False)                       # Enter belongs to the grid
         self.preview = QLabel(enabled=False)
@@ -495,38 +578,25 @@ class TableDialog(QDialog):
                 top.addWidget(self.extra)
         top.addStretch(1)
         lay.addLayout(top)
-        grid = Grid([c.prop for c in t.columns], [c.values for c in t.columns], grows=True, parent=self)
-        grid.step = float(t.interval) if t.interval is not None else 0.0
-        view = GridView(grid)
-        view.verticalHeader().setVisible(t.interval is None)
-        for k, c in enumerate(t.columns):
-            view.setColumnHidden(k, c.optional and not c.values)
-        view.setMinimumWidth(90 * min(len(t.columns), 3) + 60)
+        view = _curve_view(t, self)
+        view.setMinimumWidth(80 * min(len(t.columns), 3) + 40)
         self.plot = Plot(t.plot)
         view.take_hours = self._paste_hours if t.interval is not None else None
         view.selectionModel().currentChanged.connect(lambda i, _: self.plot.show_row(i.row()))
         mid = QHBoxLayout()
+        mid.setSpacing(10)
         mid.addWidget(view, 2)
         mid.addWidget(self.plot, 4)
         lay.addLayout(mid, 1)
-        self.resize(820, 560)
+        self.resize(720, 480)
         return [view]
 
     def _matrices(self, lay: QVBoxLayout) -> list[GridView]:
-        self.tabs = QTabWidget()
-        views = []
-        for m in self.table.matrices:
-            n = len(m.values)
-            grid = Grid([str(k + 1) for k in range(n)], [list(r) for r in m.values], grows=False, square=True, parent=self)
-            grid.read_only = m.locked
-            v = GridView(grid)
-            v.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            self.tabs.addTab(v, m.column.prop)
-            views.append(v)
+        self.tabs, views = _matrix_tabs(self.table, self)
         self.tabs.currentChanged.connect(lambda _k: self._preview())
         lay.addWidget(self.tabs, 1)
-        lay.addWidget(QLabel(self.tr("The matrices are symmetric: the cells in grey repeat the others."), enabled=False))
-        self.resize(600, 400)
+        lay.addWidget(QLabel(self.tr("The matrices are symmetric: the blue-grey cells repeat the others."), enabled=False))
+        self.resize(480, 300)
         return views
 
     # ----------------------------------------------------------- state
@@ -536,7 +606,7 @@ class TableDialog(QDialog):
 
     def say(self, text: str, error: bool = False) -> None:
         self.status.setText(text)
-        self.status.setStyleSheet("color: #e5383b" if error else "")
+        self.status.setStyleSheet(f"color: {theme.ERROR}" if error else "")
 
     def _used(self) -> list[int]:
         """Columns with data to write: not the hours of a fixed interval nor an unused optional one."""
@@ -569,11 +639,7 @@ class TableDialog(QDialog):
                 self.interval_edit.setText(self.interval)
         if any(c.optional and not c.values and any(g.columns[k]) for k, c in enumerate(t.columns)):
             self.extra.setChecked(True)                               # never data in a hidden column
-        num = [np.array([float(v) if v else np.nan for v in c]) for c in g.columns]
-        x = (np.arange(g.rows) + 1) * g.step if g.step > 0 else num[0]
-        self.plot.kind = "line" if t.plot == "steps" and g.step <= 0 else t.plot
-        ys = num[1:2] if t.plot == "bars" else num[1:]             # a spectrum shows its magnitudes
-        self.plot.show_data(x, ys, self.tr("hour") if t.interval is not None else t.columns[0].prop)
+        num = _draw(self.plot, t, g)
         y = num[1][np.isfinite(num[1])]
         text = self.tr("%d point(s)") % g.rows
         if len(y):

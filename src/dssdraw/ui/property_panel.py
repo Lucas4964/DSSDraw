@@ -264,11 +264,14 @@ class PropertyPanel(QWidget):
         at = CHARACTERISTIC if self._at_curve and CHARACTERISTIC in on else ALL if self.show_all and ALL in on else on[0]
         t = self.tabs
         t.blockSignals(True)
+        # only what changes: told what a tab already is, Qt forgets that the tabs have to be laid out
+        # again, and one is cut, or missing, when the window opens
         for k in on:
-            t.setTabVisible(k, True)
+            if not t.isTabVisible(k):
+                t.setTabVisible(k, True)
         t.setCurrentIndex(at)
         for k in range(t.count()):
-            if k not in on:
+            if k not in on and t.isTabVisible(k):
                 t.setTabVisible(k, False)
         t.blockSignals(False)
         home = t.widget(at if at in (ATTRIBUTES, ALL) else ALL if self.show_all else ATTRIBUTES)

@@ -81,7 +81,7 @@ QTabWidget::tab-bar { left: 3px; }
 QTabBar { background: transparent; }
 QTabBar::tab { background: %(TAB)s; border: 1px solid %(LINE)s; padding: 2px 6px 3px 6px; margin: 2px 0 0 0; }
 QTabBar::tab:selected { background: %(FACE)s; border-bottom-color: %(FACE)s; margin-top: 0; padding-bottom: 5px; }
-QTabBar::tab:!first { margin-left: -1px; }
+QTabBar::tab:middle, QTabBar::tab:last { margin-left: -1px; }
 
 QTreeView, QListView, QTableView { background: #ffffff; border: 1px solid %(FIELD)s; gridline-color: %(GRID)s; outline: 0;
     selection-background-color: %(HOT)s; selection-color: %(TEXT)s; }

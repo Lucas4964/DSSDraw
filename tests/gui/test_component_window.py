@@ -3,17 +3,21 @@ curve of an object."""
 
 from __future__ import annotations
 
+from itertools import permutations
+
 import pytest
 from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog, QTextBrowser
 
 import mouse
+from dssdraw.ui import theme
 from dssdraw.ui.property_grid import HINT
 from dssdraw.ui.property_panel import CHARACTERISTIC, Mixed, in_common
 from dssdraw.ui.table_dialog import TableDialog
 from test_navigation import T, _bus_px, _open, window  # noqa: F401
-from test_properties_window import _cell, _choose, _double_click, _file, _tab, _tabs, _type, _visible
+from test_properties_window import _cell, _choose, _double_click, _file, _shows, _tab, _tabs, _type, _visible
 from test_symbols import _sym_px
 
 SHIFT = Qt.KeyboardModifier.ShiftModifier
@@ -239,6 +243,47 @@ def test_the_curve_of_an_object(qtbot, window, tmp_path):  # noqa: F811
     _choose(qtbot, win, "LineCode", "c")
     qtbot.waitUntil(lambda: len(props.curve.views) >= 2, timeout=T)
     assert props.tabs.currentIndex() == CHARACTERISTIC and props.curve.views[0].grid.text(0, 1) == "0.2"
+
+
+def _whole(win) -> bool:
+    """The tabs as they are drawn: a line at both ends of each one, and nothing over them."""
+    tabs, bar = win.props.tabs, win.props.tabs.tabBar()
+    rects = [bar.tabRect(k) for k in range(bar.count()) if bar.isTabVisible(k)]
+    img, y = tabs.grab().toImage(), bar.y() + bar.height() // 2
+    return all(img.pixelColor(bar.x() + x, y) == QColor(theme.LINE) for x in [rects[0].left()] + [r.right() for r in rects])
+
+
+def test_no_tab_is_cut(qtbot, window, case_copy):  # noqa: F811
+    """What is clicked fills the window also while it is closed, and each thing has its own tabs."""
+    win, view, props, dock = window, window.canvas, window.props, window.props_dock
+    _open(qtbot, win, case_copy("ieee13"))
+    load = _sym_px(win, "Load.671")
+    _double_click(view, load)
+    _shows(qtbot, win, "Load", "671")
+    assert _tabs(win) == ["Attributes", "All properties"] and _whole(win)
+
+    # OK, a click on a bus, one on the load, and later the double click that opens it
+    QTest.mouseClick(props.ok_button, mouse.LEFT)
+    mouse.click(view, _bus_px(win, "632"))
+    assert props.is_node and not dock.isVisible()
+    mouse.click(view, load)
+    _shows(qtbot, win, "Load", "671")
+    _double_click(view, load)
+    assert dock.isVisible() and _tabs(win) == ["Attributes", "All properties"] and _whole(win)
+
+    # whatever was clicked before it: two tabs, three, or only one
+    kinds = [("Load", "671"), ("LineCode", "mtx601"), ("GrowthShape", "default"), ("bus", 3), ("", -1)]
+
+    def select(kind, which):
+        win._on_pick(kind, which) if isinstance(which, int) else _choose(qtbot, win, kind, which)
+
+    for before, now in permutations(kinds, 2):
+        for steps in ((now,), (before, now)):
+            dock.close()
+            for what in steps:
+                select(*what)
+            win.open_properties()
+            assert _whole(win), (before, now)
 
 
 def test_help(qtbot, window, case_copy):  # noqa: F811

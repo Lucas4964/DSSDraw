@@ -52,7 +52,8 @@ QToolButton:pressed, QToolButton:checked { background: #c3d5e4; border-color: %(
 
 QPushButton { background: %(BUTTON)s; border: 1px solid %(LINE)s; padding: 3px 10px; min-height: 14px; }
 QPushButton:hover { background: #f2f6f9; border-color: %(FIELD)s; }
-QPushButton:pressed, QPushButton:checked { background: %(TAB)s; border-color: %(FIELD)s; }
+QPushButton:pressed { background: %(TAB)s; border-color: %(FIELD)s; }
+QPushButton:checked { background: %(HOT)s; }
 QPushButton:default { background: %(MAIN_BUTTON)s; border-color: #7fa9c5; }
 QPushButton:default:hover { background: #b4d8f2; }
 QPushButton:focus { border-color: %(FIELD)s; }
@@ -84,6 +85,7 @@ QTabBar::tab:!first { margin-left: -1px; }
 
 QTreeView, QListView, QTableView { background: #ffffff; border: 1px solid %(FIELD)s; gridline-color: %(GRID)s; outline: 0;
     selection-background-color: %(HOT)s; selection-color: %(TEXT)s; }
+QFrame#paper { background: #ffffff; border: 1px solid %(FIELD)s; }
 QTreeView::item { min-height: 16px; border: 0; }
 QTreeView::item:selected { background: %(HOT)s; color: %(TEXT)s; }
 QTreeView::branch { background: #ffffff; }

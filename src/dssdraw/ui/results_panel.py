@@ -3,23 +3,16 @@ beyond re-arranging and labelled ratios such as I2/I1)."""
 
 from __future__ import annotations
 
-import matplotlib
 import numpy as np
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from ..results.quantities import natural
 from . import help, theme
+from .chart import Chart
 from .element_values import ElementValues
 from .table_dialog import Copying
-
-matplotlib.rcParams.update({                              # the letters and the thin lines of the windows
-    "font.family": [theme.FONT, "sans-serif"], "font.size": 8, "lines.linewidth": 1.0, "legend.frameon": False,
-    "axes.edgecolor": theme.FIELD, "axes.linewidth": 0.8, "axes.grid": True, "grid.color": theme.FACE, "grid.linewidth": 0.8,
-    "xtick.color": theme.FIELD, "ytick.color": theme.FIELD, "xtick.labelcolor": theme.TEXT, "ytick.labelcolor": theme.TEXT})
 
 
 def _table(headers: list[str]) -> QTableWidget:
@@ -67,23 +60,6 @@ def _fill(t: QTableWidget, rows: list[list]) -> None:
             t.setItem(r, c, v if isinstance(v, QTableWidgetItem) else _Name(str(v)))
     t.setSortingEnabled(True)
     t.resizeColumnsToContents()
-
-
-class Chart(FigureCanvasQTAgg):
-    def __init__(self):
-        self.fig = Figure(figsize=(5, 3), tight_layout=True)
-        super().__init__(self.fig)
-        self.ax = self.fig.add_subplot(111)
-
-    def reset(self):
-        self.fig.clear()
-        self.ax = self.fig.add_subplot(111)
-        return self.ax
-
-    def tell(self, text: str) -> None:
-        """There is no curve: say why, in the middle of an empty page."""
-        self.ax.set_axis_off()
-        self.ax.text(0.5, 0.5, text, ha="center", va="center", transform=self.ax.transAxes)
 
 
 class ResultsPanel(QWidget):
@@ -174,7 +150,7 @@ class ResultsPanel(QWidget):
         _fill(self.table, [[model.bus_names[j], _Num(vmin[j], "{:.5f}"), _Num(vmax[j], "{:.5f}"),
                             _Num(vuf[j] if vuf is not None else np.nan, "{:.3f}")] for j in order.tolist()])
         if "values" in res:                                   # (a plain Solve reads them when they are looked at)
-            self.elements.show_values(res["values"])
+            self.elements.show_values(res["values"], res.get("instants"))
         mt = res.get("meters")
         if mt and mt.get("meters"):
             names = list(mt["meters"])

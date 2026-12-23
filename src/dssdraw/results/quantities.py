@@ -7,6 +7,7 @@ symmetrical components, a ratio.
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections.abc import Callable
@@ -406,7 +407,8 @@ class Values:
         self.times = raw["times"]
         self.amps = np.full((len(self.names), 2), np.nan)
         self.amps[:n] = np.where(raw["amps"] > 0, raw["amps"], np.nan)
-        self._read(raw, n)
+        self.taps, self.steps, self.variables = raw["taps"], raw["steps"], raw["variables"]       # row -> its own
+        self._read(raw)
         # which can be asked together: the same class, terminals, conductors and phases
         classes = [name.partition(".")[0] for name in self.names]
         self.of_class: dict[str, list[int]] = {}
@@ -423,12 +425,21 @@ class Values:
         self.kind = np.unique(kinds, axis=0, return_inverse=True)[1].reshape(-1)
         self._look()
 
-    def _read(self, raw: dict, n: int) -> None:
+    def _read(self, raw: dict) -> None:
         self.v = np.concatenate([raw["v"], raw["node_v"]])
         self.i = np.concatenate([raw["i"], np.zeros(len(raw["node_v"]), complex)])
         self.losses = np.full(len(self.names), complex(np.nan, np.nan))
-        self.losses[:n] = raw["losses"]
-        self.taps, self.steps, self.variables = raw["taps"], raw["steps"], raw["variables"]       # row -> its own
+        self.losses[:len(raw["losses"])] = raw["losses"]
+
+    def at(self, raw: dict) -> Values:
+        """The same elements in another instant (what ``engine.recorder`` gives of it)."""
+        out = copy.copy(self)
+        out._read(raw)
+        out.losses[~self.has["losses"]] = np.nan
+        out.taps = {r: _with_taps(self.taps[r], x) for r, x in raw["taps"].items()}
+        out.steps = raw["steps"]
+        out.variables = {r: (self.variables[r][0], x) for r, x in raw["variables"].items()}
+        return out
 
     def _look(self) -> None:
         """What each element has, to know which quantities apply to it, and which terminals can be asked."""
@@ -486,6 +497,37 @@ class Values:
         rows = np.asarray(rows, int)
         return _sheet(q, self._blocks(rows, many), len(rows), t, many)
 
+    @property
+    def recorded(self) -> int:
+        """Bytes of an instant in the monitors of ``engine.recorder``: numbers of four, and two of them are the instant."""
+        nt, nc, _phases = self.shape[~self.bus].T
+        more = 4 * int(self.has["losses"].sum()) + 3 * sum(map(len, self.taps.values()))
+        more += sum(2 + len(x) for x in [*self.steps.values(), *(x for _names, x in self.variables.values())])
+        return 4 * (int((2 + 4 * nt * nc).sum()) + more)
+
+    def place(self, row: int) -> tuple:
+        """What to ask ``engine.recorder`` to have an element, or the nodes of a bus, in time."""
+        if not self.bus[row]:
+            return "element", row
+        first = self.start[np.argmax(self.bus)]
+        return "nodes", int(self.start[row] - first), int(self.start[row + 1] - first)
+
+    def in_time(self, q: Quantity, row: int, t: int, raw: dict) -> Sheet:
+        """One row for each instant of an element, or of a bus (``raw``: what ``engine.recorder`` gives of it)."""
+        nt, nc, phases = self.shape[row].tolist()
+        n = len(raw["v"])
+        nothing = np.full(1, complex(np.nan, np.nan))
+        names = self.variables[row][0] if row in self.variables else ()
+        b = Block(
+            self.nodes[self.start[row]:self.start[row + 1]].reshape(1, nt, nc), raw["v"].reshape(n, nt, nc),
+            raw["i"].reshape(n, nt, nc) if "i" in raw else np.zeros((n, nt, nc), complex),
+            self.base[self.end_start[row]:self.end_start[row + 1]][None], self.amps[[row]],
+            raw["losses"] if self.has["losses"][row] else nothing, phases, bool(self.wound[row]), many=False, times=self.times,
+            taps=_with_taps(self.taps[row], raw["taps"]) if "taps" in raw else None, steps=raw.get("steps"),
+            variable=lambda name: raw["variables"][:, names.index(name)])
+        b.numbers = bool((b.nodes > NEUTRAL).any())
+        return _sheet(q, [(np.arange(n), b)], n, t, many=False)
+
     def _blocks(self, rows: np.ndarray, many: bool) -> list[tuple[np.ndarray, Block]]:
         out, kinds = [], self.kind[rows]
         for k in np.unique(kinds).tolist():
@@ -508,6 +550,13 @@ class Values:
             return np.array([dict(zip(*self.variables.get(r, ((), ())))).get(name, np.nan) for r in rows], float)
 
         return of
+
+
+def _with_taps(at: np.ndarray, taps: np.ndarray) -> np.ndarray:
+    """[winding, (tap, lowest, highest, number of steps)] with other taps: [..., winding]."""
+    out = np.broadcast_to(at, (*taps.shape, 4)).copy()
+    out[..., 0] = taps
+    return out
 
 
 def _padded(lists: list[np.ndarray | None]) -> np.ndarray | None:

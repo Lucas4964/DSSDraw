@@ -49,6 +49,7 @@ from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PC, PD, SOURCE, Schema
 from ..schema.registry import load_schema
+from .recording import NEW, RUNNING, Recording
 from .recovery import RecoveryCopy
 
 # Console commands that change the circuit but are session settings rather
@@ -145,16 +146,20 @@ class ProjectController(QObject):
         self.bridge = FutureBridge(self)
         self.session_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-session")
         self.study_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-study")
+        self.record_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-record")
         self.engines: EnginePool | None = None
         self.schema: Schema | None = None
         self.project: LoadedProject | None = None
         self.study: EngineProcess | None = None
         self.study_revision = -1
+        self._overlay: dict[str, bytes] = {}          # with these edits the Study engine was built...
+        self._told: list[tuple[str, int]] = []        # ...and these commands, with their errors, changed it since
         self.results: dict | None = None
-        self.study_running = False           # also during a plain Solve
+        self.recording: Recording | None = None       # of the last calculation
+        self.study_running = False           # also during a plain Solve, or while the instants are recorded
         self._cancelled = False
         self._catalog: CommandCatalog | None = None
-        self._closed = False
+        self.closed = False
         self.edits_running = 0               # sent to the session thread, not answered in the GUI yet
         # the model of the session's current state and the (session, build) it was
         # read from; used on the session thread only (``project`` lags behind while
@@ -176,7 +181,7 @@ class ProjectController(QObject):
         def done(f: Future) -> None:
             # a job may finish after shutdown (e.g. provenance derived while the
             # window closes): its result has no one to go to
-            if self._closed or sip.isdeleted(self):
+            if self.closed or sip.isdeleted(self):
                 return
             if not quiet:
                 self.busy.emit(False, "")
@@ -220,7 +225,7 @@ class ProjectController(QObject):
     def wait_for_edits(self) -> None:
         """Return once every edit sent so far was taken or refused and the window knows it.
         The program keeps painting meanwhile, but takes no clicks or keys."""
-        while self.edits_running and not self._closed:
+        while self.edits_running and not self.closed:
             loop = QEventLoop()
             self.bridge.watch(self.session_exec.submit(lambda: None), lambda _f: loop.quit())
             loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
@@ -523,6 +528,7 @@ class ProjectController(QObject):
         self.project = snap
         if old is None or snap.session is not old.session or snap.model_revision != old.model_revision:
             self.results = None              # results belong to the previous circuit revision
+            self.stop_recording()
         self.model_changed.emit(snap)
         self.dirty_changed.emit(snap.session.is_dirty)
         self._recovery_timer.start()
@@ -583,7 +589,7 @@ class ProjectController(QObject):
     def check_outside(self) -> None:
         """Did another program change the files of the circuit?"""
         s = self.session
-        if s is not None and not self._closed:
+        if s is not None and not self.closed:
             self._run(self.session_exec, self.tr("Checking files"), s.changed_outside,
                       lambda files: files and s is self.session and self.outside_changed.emit(files, False), quiet=True)
 
@@ -594,9 +600,16 @@ class ProjectController(QObject):
 
     # --------------------------------------------------------------- study
     def _drop_study(self) -> None:
+        if self.recording is not None:
+            self.recording.stop()
         if self.study is not None:
             self.study.close()
-        self.study, self.results, self.study_revision = None, None, -1
+        self.study, self.results, self.recording, self.study_revision = None, None, None, -1
+
+    def stop_recording(self) -> None:
+        """What was recorded stays."""
+        if self.recording is not None and self.recording.state in (NEW, RUNNING):
+            self.recording.stop(self.tr("the others were not recorded. Solve again to have them."))
 
     def _ensure_study(self, overlay: dict[str, bytes], revision: int) -> EngineProcess:
         """Runs on the study thread."""
@@ -607,17 +620,25 @@ class ProjectController(QObject):
             self.study, self.study_revision = s, -1          # cancel_study can stop it from here on
             if self._cancelled:
                 raise RuntimeError("stopped")
-            if overlay:          # unsaved edits: replay the in-memory document
-                rep = s.call("replay", str(self.project.master), Profile.FAITHFUL,
-                             array_guard(self.schema), overlay)
-                if rep.aborted:
-                    self.message.emit("warning", f"Study build aborted: {rep.abort_reason}")
-            else:
-                code, msg = s.call("compile_native", str(self.project.master))
-                if code:
-                    self.message.emit("warning", f"Compile: {msg.strip().splitlines()[0][:200]}")
-            self.study_revision = revision
+            wrong = self.load(s, self.project.master, overlay)
+            if wrong:
+                self.message.emit("warning", wrong)
+            self.study_revision, self._overlay, self._told = revision, overlay, []
         return self.study
+
+    def load(self, engine: EngineProcess, master: Path, overlay: dict[str, bytes]) -> str:
+        """Build the circuit on a fresh engine, with the edits that were not saved.  What went wrong."""
+        if overlay:
+            rep = engine.call("replay", str(master), Profile.FAITHFUL, array_guard(self.schema), overlay)
+            return f"Study build aborted: {rep.abort_reason}" if rep.aborted else ""
+        code, msg = engine.call("compile_native", str(master))
+        return f"Compile: {msg.strip().splitlines()[0][:200]}" if code else ""
+
+    def _tell(self, study: EngineProcess, line: str) -> CommandResult:
+        """A command that changes the Study engine (on the study thread)."""
+        r = study.call("command", line)
+        self._told.append((line, r.error_code))
+        return r
 
     def _prefixes(self, *categories: str) -> tuple[str, ...]:
         return tuple(f"{c.name}." for c in self.schema.classes.values() if c.category in categories) if self.schema else ()
@@ -625,9 +646,13 @@ class ProjectController(QObject):
     def pd_prefixes(self) -> tuple[str, ...]:
         return self._prefixes(PD) or ("Line.", "Transformer.")
 
+    def asked(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The classes of ``queries.element_values``."""
+        return self.pd_prefixes(), self._prefixes(PC, SOURCE)
+
     def _details(self, study: EngineProcess, *more: str) -> dict:
         """The tables and curves of the solution of an engine (on the study thread, where they are also prepared)."""
-        got = study.call("study_results", _DETAILS + more, self.pd_prefixes(), self._prefixes(PC, SOURCE))
+        got = study.call("study_results", _DETAILS + more, *self.asked())
         got["values"] = Values(got["values"]) if "names" in got["values"] else None
         return got
 
@@ -692,7 +717,7 @@ class ProjectController(QObject):
         def job() -> dict:
             overlay, rev = self._overlay_and_revision()
             st = self._ensure_study(overlay, rev)
-            r = st.call("command", "solve")
+            r = self._tell(st, "solve")
             res = st.call("solution_results", self.pd_prefixes())
             res["missing_bases"] = self._missing_bases(st)
             res["solve_error"] = (r.error_code, r.error_text)
@@ -711,15 +736,24 @@ class ProjectController(QObject):
 
     def _calculate(self, name: str, label: str, job, report) -> Future:
         """Run a calculation on the study thread; ``cancel_study`` stops it."""
+        if self.recording is not None and self.recording.state == RUNNING:
+            self.stop_recording()
         self.study_running, self._cancelled = True, False
         self.study_started.emit(name)
+
+        def with_instants() -> dict:
+            res = job()
+            res["instants"] = Recording(self, res, self._overlay, list(self._told))
+            return res
 
         def ok(res: dict) -> None:
             if self._cancelled:                          # stopped when it was about to end: its engine is gone
                 failed(None)
                 return
             self.study_running = False
-            self.results = res
+            if self.recording is not None:
+                self.recording.stop()
+            self.results, self.recording = res, res["instants"]
             report(res)
             self.study_finished.emit(True)               # first: whoever gets the results may calculate again
             self.solved.emit(res)
@@ -729,7 +763,7 @@ class ProjectController(QObject):
             self.study_finished.emit(False)
             return self._cancelled                       # the user knows why
 
-        return self._run(self.study_exec, label, job, ok, on_error=failed)
+        return self._run(self.study_exec, label, with_instants, ok, on_error=failed)
 
     def run_study(self, spec) -> Future | None:
         """Run a native study on a *fresh* Study engine (current document revision)."""
@@ -742,7 +776,7 @@ class ProjectController(QObject):
             st = self._ensure_study(overlay, rev)
             errors = []
             for cmd in spec.commands():
-                r = st.call("command", cmd)
+                r = self._tell(st, cmd)
                 if r.error_code:
                     errors.append(f"{cmd}: {r.error_text.strip().splitlines()[0][:200]}")
             res = st.call("solution_results", self.pd_prefixes())
@@ -763,7 +797,9 @@ class ProjectController(QObject):
 
     def cancel_study(self) -> None:
         """Kill the Study engine: the running native call stops immediately."""
-        if self.study_running and not self._cancelled:
+        if self.recording is not None and self.recording.state == RUNNING:
+            self.stop_recording()
+        elif self.study_running and not self._cancelled:
             self._cancelled = True                       # (first: the calculation looks at it before it starts)
             if self.study is not None:
                 self.study.kill()
@@ -812,8 +848,8 @@ class ProjectController(QObject):
             return None
 
         def job():
-            overlay, rev = self._overlay_and_revision()
-            return self._ensure_study(overlay, rev).call("command", line)
+            study = self._ensure_study(*self._overlay_and_revision())
+            return study.call("command", line) if cat in ("report", "ui", "comment") else self._tell(study, line)
 
         return self._run(self.study_exec, self.tr("Running command"), job, on_output)
 
@@ -874,9 +910,10 @@ class ProjectController(QObject):
         fails with EngineCrashed and finishes, so the worker threads (which
         Python joins at exit) can never keep the process alive.
         """
-        self._closed = True
+        self.closed = True
         self.session_exec.shutdown(wait=False, cancel_futures=True)
         self.study_exec.shutdown(wait=False, cancel_futures=True)
+        self.record_exec.shutdown(wait=False, cancel_futures=True)
         self._recovery_timer.stop()
         s = self.session
         if s is not None and s.built is not None:

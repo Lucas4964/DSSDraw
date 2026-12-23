@@ -214,6 +214,7 @@ def solution_results(dll: DirectDLL, pd_prefixes: tuple[str, ...]) -> dict:
         "converged": bool(d.I("Solution", 38)),
         "iterations": d.I("Solution", 7),
         "mode": d.S("Solution", 0),
+        "number": d.I("Solution", 10),
         "node_names": d.V("Circuit", 10),              # AllNodeNames ("bus.node")
         "node_vpu": d.V("Circuit", 9),                 # AllBusVmagPu, same order
         "total_power": d.V("Circuit", 3),              # kW, kvar
@@ -345,10 +346,8 @@ def element_values(dll: DirectDLL, pd_prefixes: tuple[str, ...], prefixes: tuple
             taps[row] = _autotrans_taps(d, at[cls])
         elif cls == "capacitor":
             steps[row] = np.array(_items(d.prop(2, at[cls]["states"])), float)
-        elif not on and cls != "load":
-            what = d.V("CktElement", 15)
-            if what and what[0].lower() != "none":
-                variables[row] = (tuple(what), d.V("CktElement", 16))
+        elif not on and has_variables(d, cls):
+            variables[row] = (tuple(d.V("CktElement", 15)), d.V("CktElement", 16))
     empty = np.empty(0)
     return {
         "names": names, "buses": buses, "shape": np.array(shape, int).reshape(-1, 3),
@@ -359,6 +358,14 @@ def element_values(dll: DirectDLL, pd_prefixes: tuple[str, ...], prefixes: tuple
         "node_names": d.V("Circuit", 10), "node_v": d.V("Circuit", 4).view(complex),
         "bases": {b: (d.S("Circuit", 4, b), d.F("Bus", 0))[1] for b in d.V("Circuit", 7)},
     }
+
+
+def has_variables(d: DirectDLL, cls: str) -> bool:
+    """Has the active element, of this class (small letters), state variables?"""
+    if cls == "load":                                  # (not one of them, and there are many)
+        return False
+    what = d.V("CktElement", 15)
+    return bool(what) and what[0].lower() != "none"
 
 
 def _taps(d: DirectDLL, name: str) -> np.ndarray:

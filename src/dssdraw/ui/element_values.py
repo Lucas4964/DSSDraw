@@ -1,17 +1,19 @@
 """The Elements tab of the results: a class, one of its elements and a quantity, and a table with its values.
 
-With ``(all)`` there is a row for each element.  What is selected on the drawing is shown here too.
+With ``(all)`` there is a row for each element; with one of them, a row for each instant of the calculation.  What
+is selected on the drawing is shown here too.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from PyQt6.QtCore import QAbstractTableModel, QCoreApplication, QEvent, QModelIndex, QSize, QStringListModel, Qt
-from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QListView, QSplitter,
-                             QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QAbstractTableModel, QCoreApplication, QEvent, QModelIndex, QSize, QStringListModel, Qt, QTimer
+from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QListView, QPushButton,
+                             QSplitter, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
 from ..results.quantities import BUS, FOR_A_BUS, SUMMARY, Quantity, Sheet, Values
 from . import theme
+from .recording import NEW, OVER, READY, RUNNING, Recording
 from .table_dialog import Copying
 
 _TITLE, _INSIDE = Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 2
@@ -76,18 +78,19 @@ class GroupedBox(QComboBox):
 
 
 class SheetModel(QAbstractTableModel):
-    """A :class:`Sheet`.  ``names``: what each row is about, in a first column; ``title``: the one of that column."""
+    """A :class:`Sheet`.  ``names``: what each row is about, in a first column; ``title``: the one of that column;
+    ``instants``: they are not elements, but instants of only one."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.sheet: Sheet | None = None
         self.names: list[str] | None = None
-        self.title = ""
+        self.title, self.instants = "", False
         self.order = np.empty(0, int)                          # the rows as they were sorted
 
-    def show(self, sheet: Sheet | None, names: list[str] | None = None, title: str = "") -> None:
+    def show(self, sheet: Sheet | None, names: list[str] | None = None, title: str = "", instants: bool = False) -> None:
         self.beginResetModel()
-        self.sheet, self.names, self.title = sheet, names, title
+        self.sheet, self.names, self.title, self.instants = sheet, names, title, instants
         self.order = np.arange(0 if sheet is None else len(sheet.data))
         self.endResetModel()
 
@@ -108,8 +111,10 @@ class SheetModel(QAbstractTableModel):
             r = int(self.order[index.row()])
             return self.names[r] if c < 0 else self.sheet.text(r, c)
         if role == Qt.ItemDataRole.TextAlignmentRole:
-            side = Qt.AlignmentFlag.AlignLeft if c < 0 else Qt.AlignmentFlag.AlignRight
+            side = Qt.AlignmentFlag.AlignLeft if c < 0 and not self.instants else Qt.AlignmentFlag.AlignRight
             return side | Qt.AlignmentFlag.AlignVCenter
+        if role == Qt.ItemDataRole.BackgroundRole and c < 0 and self.instants:
+            return theme.brush(theme.FACE)
         return None
 
     def headerData(self, k, orientation, role=Qt.ItemDataRole.DisplayRole):
@@ -157,11 +162,11 @@ class SheetView(QTableView):
         self.setSortingEnabled(True)
         h.sortIndicatorChanged.connect(lambda *_: self.fit())
 
-    def show_sheet(self, sheet: Sheet | None, names: list[str] | None = None, title: str = "") -> None:
+    def show_sheet(self, sheet: Sheet | None, names: list[str] | None = None, title: str = "", instants: bool = False) -> None:
         """With the same columns as before, it stays sorted as it was."""
         m, h = self.model(), self.horizontalHeader()
         before = m.columnCount(), m.title, m.sheet.titles if m.sheet else []
-        m.show(sheet, names, title)
+        m.show(sheet, names, title, instants)
         if before == (m.columnCount(), m.title, m.sheet.titles if m.sheet else []):
             if h.sortIndicatorSection() >= 0:
                 m.sort(h.sortIndicatorSection(), h.sortIndicatorOrder())
@@ -178,7 +183,8 @@ class SheetView(QTableView):
             title = titles.horizontalAdvance(m.headerData(c, Qt.Orientation.Horizontal)) + 12
             if c == h.sortIndicatorSection():
                 title += 14                                                   # its arrow
-            need.append(max([title] + [cells.horizontalAdvance(t) + 11 for t in m.widest(c)]))
+            least = 40 if m.instants and c < m.lead else 0
+            need.append(max([title, least] + [cells.horizontalAdvance(t) + 11 for t in m.widest(c)]))
         room = self.viewport().width() - sum(need[:m.lead])
         wide = next((w for w in range(WIDE, 0, -1) if sum(max(n, w) for n in need[m.lead:]) <= room), 0)
         for c, n in enumerate(need):
@@ -191,11 +197,15 @@ class SheetView(QTableView):
 
 
 class ElementValues(QWidget):
-    """``values`` are those of the last solution.  What was chosen stays when they change."""
+    """``values`` are those of the last solution, and ``instants`` how to have all of them, if it has more than one.
+    What was chosen stays when they change."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.values: Values | None = None
+        self.instants: Recording | None = None
+        self._held: tuple = ((), None)                         # the last that was asked to them, and the answer
+        self._asking = False
         self.cls = ""                                          # shown now: a class, or "" for all of them
         self.picked: dict[str, str] = {}                       # class -> its element that was chosen; "" for (all)
         self.wanted = SUMMARY.title                            # quantity chosen; the one shown may be another
@@ -213,6 +223,17 @@ class ElementValues(QWidget):
         self.quantity.setFixedWidth(168)
         self.terminal.setFixedWidth(96)
         self.terminal_label = QLabel(self.tr("Terminal"))
+        self.hour, self.hour_label = QComboBox(), QLabel()
+        self.hour.view().setUniformItemSizes(True)             # (a year has 8760)
+        self.graph = QPushButton(self.tr("Graph"))
+        self.graph.setCheckable(True)
+        self.graph.setAutoDefault(False)
+        self.graph.setFixedSize(60, 20)
+        self.paper, self.curves = QFrame(), None               # made when it is asked for the first time
+        self.paper.setObjectName("paper")
+        self.paper.hide()
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
 
         left, right, top = QWidget(), QWidget(), QHBoxLayout()
         lay = QVBoxLayout(left)
@@ -225,14 +246,17 @@ class ElementValues(QWidget):
         top.addWidget(QLabel(self.tr("Quantity")))
         top.addWidget(self.quantity)
         top.addSpacing(8)
-        top.addWidget(self.terminal_label)
-        top.addWidget(self.terminal)
+        for w in (self.terminal_label, self.terminal, self.hour_label, self.hour):
+            top.addWidget(w)
         top.addStretch(1)
+        top.addWidget(self.graph)
         lay = QVBoxLayout(right)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         lay.addLayout(top)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.paper, 1)
+        lay.addWidget(self.notice)
         split = self.split = QSplitter()
         split.addWidget(left)
         split.addWidget(right)
@@ -248,12 +272,16 @@ class ElementValues(QWidget):
         self.list.selectionModel().currentChanged.connect(self._on_name)
         self.quantity.activated.connect(self._on_quantity)
         self.terminal.activated.connect(self._on_terminal)
+        self.hour.activated.connect(lambda _k: self._fill_table())
+        self.graph.toggled.connect(lambda _on: self._fill_table())
         self._fill()
 
     # ------------------------------------------------------- what to show
-    def show_values(self, values: Values | None) -> None:
+    def show_values(self, values: Values | None, instants: Recording | None = None) -> None:
         """Of a new solution; None: another circuit was opened."""
-        self.values = values
+        self.values, self.instants, self._held = values, instants, ((), None)
+        if self._ready():
+            self._take_instants()
         if values is None:
             self.cls, self.picked, self._asked, self.end = "", {}, None, 0
         self._refresh()
@@ -262,6 +290,11 @@ class ElementValues(QWidget):
         """This element, or bus, was selected on the drawing; without a name, nothing or many of them."""
         self._asked = (cls, name) if name else None
         if name:
+            self._refresh()
+
+    def go_on(self) -> None:
+        """The next calculation was stopped: these values stay, and nothing has to wait for it any more."""
+        if self.instants is not None and self.instants.state == NEW:
             self._refresh()
 
     def _refresh(self) -> None:
@@ -353,18 +386,97 @@ class ElementValues(QWidget):
         self.terminal.setCurrentIndex(self.terminal.findData(self.end))
         for w in (self.terminal_label, self.terminal):
             w.setVisible(bool(ends))
+        for w in (self.hour_label, self.hour):
+            w.setVisible(one is None and q is not None and self._ready())
         self._fill_table()
 
     def _fill_table(self) -> None:
-        one, q = None if self.values is None else self.element(), self.shown()
+        v, q, rec = self.values, self.shown(), self.instants if self._ready() else None
+        one = None if v is None else self.element()
+        self.graph.setVisible(rec is not None and one is not None and q is not SUMMARY and bool(np.all(np.diff(rec.at) > 0)))
         if q is None:
-            self.table.show_sheet(None)
+            self._show(None)
         elif one is None:
             title = self.tr("Bus") if self.cls == BUS else self.tr("Element")
-            self.table.show_sheet(self.values.sheet(q, self.rows, many=True), self.names.stringList()[1:], title)
+            k = self.hour.currentIndex()
+            at = v if rec is None or k == len(rec.texts) - 1 else self._recorded("instant", k)
+            if at is not None:
+                self._show(at.sheet(q, self.rows, many=True), self.names.stringList()[1:], title)
         else:
-            t = self.end if self.terminal.count() else (self.values.ends[one] or [0])[0] if q.terminal else 0
-            self.table.show_sheet(self.values.sheet(q, [one], t))
+            t = self.end if self.terminal.count() else (v.ends[one] or [0])[0] if q.terminal else 0
+            raw = self._recorded(*v.place(one)) if rec is not None else None
+            if rec is None:
+                self._show(v.sheet(q, [one], t))
+            elif raw is not None:
+                self._show(v.in_time(q, one, t, raw), rec.texts, rec.title, True)
+        self._tell()
+        if self.instants is not None and v is not None:        # (when it can be seen: only then is it filled)
+            self.instants.start(v, self._on_recorded)
+            if self.instants.state == RUNNING:
+                QTimer.singleShot(500, self._tell)             # (most of them end before)
+
+    def _show(self, sheet: Sheet | None, *names) -> None:
+        """In the table, or as curves."""
+        curves = self.graph.isChecked() and not self.graph.isHidden()
+        if curves:
+            if self.curves is None:
+                from .chart import Curves
+
+                self.curves = Curves()
+                lay = QVBoxLayout(self.paper)
+                lay.setContentsMargins(1, 1, 1, 1)
+                lay.addWidget(self.curves)
+            rec = self.instants
+            self.curves.show_sheet(sheet, rec.at, _said(self.shown().title), self.tr("Angle (°)"), rec.title, rec.spectrum)
+        self.table.show_sheet(sheet, *names)
+        self.table.setVisible(not curves)
+        self.paper.setVisible(curves)
+
+    # ------------------------------------------------------------- the instants
+    def _ready(self) -> bool:
+        return self.instants is not None and self.instants.state == READY
+
+    def _tell(self) -> None:
+        """Why there is only the last instant."""
+        rec = self.instants
+        text = "" if rec is None else rec.why if rec.state == OVER else self.tr("Recording the instants...") if (
+            rec.state == RUNNING) else ""
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+
+    def _on_recorded(self) -> None:
+        """The recording ended, well or not."""
+        if self._ready():
+            self._take_instants()
+        self._old = True
+        if self.isVisible():
+            self._fill()
+
+    def _take_instants(self) -> None:
+        rec = self.instants
+        self.values, self._held = rec.values, ((), None)
+        self.hour.clear()
+        self.hour_label.setText(rec.title)
+        self.hour.addItems(rec.texts)
+        self.hour.setCurrentIndex(len(rec.texts) - 1)
+        self.hour.setFixedWidth(max(52, self.hour.fontMetrics().horizontalAdvance(max(rec.texts, key=len)) + 28))
+
+    def _recorded(self, *what):
+        """An element in all the instants, or all of them in one.  None: it was asked for, and the table is filled
+        again when it comes.  What is not wanted any more by the time the engine is free is never asked."""
+        if self._held[0] == what:
+            return self._held[1]
+        if not self._asking:
+            self._asking, rec = True, self.instants
+
+            def came(raw: dict | None) -> None:
+                self._asking = False
+                if raw is not None and rec is self.instants:
+                    self._held = what, self.values.at(raw) if what[0] == "instant" else raw
+                self._fill_terminals()
+
+            rec.ask(what[0], what[1:], came)
+        return None
 
     # ------------------------------------------------------------- choosing
     def _on_class(self, _k: int) -> None:

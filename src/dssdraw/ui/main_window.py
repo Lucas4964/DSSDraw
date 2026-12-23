@@ -695,6 +695,7 @@ class MainWindow(QMainWindow):
         """The results window, or the curves in it; a circuit that changed is solved first."""
         self.commit_typed()
         if self.vmin is None or self.ctl.edits_running:
+            self.ctl.stop_recording()                              # (of what is not on the drawing any more)
             self._then = lambda: self.show_results(plot)
             if not self.ctl.study_running:
                 self.solve()
@@ -816,6 +817,7 @@ class MainWindow(QMainWindow):
         self._on_running(False)
         if not ok:
             self._then = None                                      # stopped or failed: nothing to show
+            self.results.elements.go_on()
 
     def _on_schema(self, schema) -> None:
         self.library.set_schema(schema)

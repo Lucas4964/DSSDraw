@@ -32,9 +32,15 @@ def panel(qtbot, window, case_copy):  # noqa: F811
 def _results(qtbot, win) -> None:
     win.act_results.trigger()
     qtbot.waitUntil(lambda: win.results_dock.isVisible() and win.results.elements.values is not None, timeout=T)
-    tabs = win.results.tabs
-    QTest.mouseClick(tabs.tabBar(), LEFT, NONE, tabs.tabBar().tabRect(tabs.indexOf(win.results.elements)).center())
-    assert win.results.elements.isVisible()
+    _tab(win)
+
+
+def _tab(win):
+    """A click on its tab."""
+    tabs, e = win.results.tabs, win.results.elements
+    QTest.mouseClick(tabs.tabBar(), LEFT, NONE, tabs.tabBar().tabRect(tabs.indexOf(e)).center())
+    assert e.isVisible()
+    return e
 
 
 def _turn(box, text: str) -> None:

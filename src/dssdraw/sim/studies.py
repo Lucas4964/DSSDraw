@@ -17,7 +17,8 @@ MODES: dict[str, tuple[int | None, float | None]] = {
     "DutyCycle": (100, 1), "Time": (1, 3600), "Dynamic": (100, 0.001), "FaultStudy": (None, None),
     "Harmonic": (None, None), "HarmonicT": (1, 3600), "Direct": (None, None), "M1": (100, None), "M2": (100, 3600),
     "M3": (100, None), "MF": (100, None), "LD1": (None, 3600), "LD2": (None, None)}
-KEEP_NUMBER = ("DutyCycle", "Dynamic", "M1", "M2", "M3", "MF")       # these go on with the number of before
+MONTE_CARLO = ("M1", "M2", "M3", "MF")
+KEEP_NUMBER = ("DutyCycle", "Dynamic", *MONTE_CARLO)                # these go on with the number of before
 
 
 def mode_word(said: str) -> str:
@@ -31,6 +32,11 @@ def defaults(word: str, number: str = "") -> tuple[int | None, float | None]:
     if word in KEEP_NUMBER and number.isdigit() and int(number) > 1:
         n = int(number)
     return n, step
+
+
+def how_many(word: str, number: int) -> int:
+    """Instants of a solution in a mode; about, where they do not go by its number."""
+    return {"Snapshot": 1, "Direct": 1, "FaultStudy": 1, "PeakDay": 24, "Harmonic": 30, "LD1": 24 * 24, "LD2": 24}.get(word, number)
 
 
 # Modes the engine only enters from a solved power flow (Solution.OK_for_Dynamics /

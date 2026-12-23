@@ -5,9 +5,12 @@ from __future__ import annotations
 import time
 
 import pytest
+from PyQt6.QtWidgets import QApplication
 
 from frames import measure
+from dssdraw.sim.studies import StudySpec
 from dssdraw.ui.main_window import MainWindow
+from dssdraw.ui.recording import READY
 
 pytestmark = pytest.mark.perf
 T = 120_000
@@ -59,6 +62,8 @@ def test_8500_open_render_pick(qtbot, case_copy):
         for act in actions:
             t = time.perf_counter()
             act()
+            while e._asking:                          # (an instant, or an element in time: its engine gives it)
+                QApplication.processEvents()
             e.table.viewport().repaint()
             out.append(time.perf_counter() - t)
         return max(out)
@@ -69,4 +74,26 @@ def test_8500_open_render_pick(qtbot, case_copy):
     one = worst([lambda who=who: e.follow(*who) for who in lines])
     print(f"8500: another quantity of all {everything * 1000:.0f} ms, another element {one * 1000:.0f} ms")
     assert everything <= 0.2 and one <= 0.05
+
+    # the 24 hours of a day <= 5 s; then another hour of all of them <= 200 ms, and another element <= 50 ms
+    e.follow()
+    e._pick("")
+    e._fill()
+    with qtbot.waitSignal(win.ctl.solved, timeout=T):
+        win.ctl.run_study(StudySpec("Daily", number=24, stepsize="1h"))
+    t = time.perf_counter()
+    qtbot.waitUntil(lambda: e.instants is win.ctl.recording and e.instants.state == READY, timeout=T)
+    t_day = time.perf_counter() - t
+
+    def hour(k: int) -> None:
+        e.hour.setCurrentIndex(k)
+        e.hour.activated.emit(k)
+
+    another = worst([lambda k=k: hour(k) for k in (3, 11, 17)])
+    e._pick("Line." + lines[-1][1])
+    e._fill()
+    one = worst([lambda who=who: e.follow(*who) for who in lines])
+    assert e.table.model().rowCount() == 24
+    print(f"8500, 24 hours: recorded in {t_day:.2f} s, another hour of all {another * 1000:.0f} ms, another element {one * 1000:.0f} ms")
+    assert t_day <= 5 and another <= 0.2 and one <= 0.05
     win.close()

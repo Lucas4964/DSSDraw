@@ -64,6 +64,7 @@ _FAMILIES: dict[str, tuple[str | None, str | None, str | None, str | None]] = {
     "LoadShapes": ("LoadShapeI", "LoadShapeF", "LoadShapeS", "LoadShapeV"),
     "XYCurves": ("XYCurvesI", "XYCurvesF", "XYCurvesS", "XYCurvesV"),
     "Transformers": ("TransformersI", "TransformersF", "TransformersS", "TransformersV"),
+    "SystemY": ("SystemYChanged", None, None, None),                    # 0: has it to be built again? 1: yes (1) or no (0)
 }
 
 # V-interface element types reported by the DLL.

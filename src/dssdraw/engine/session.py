@@ -15,6 +15,7 @@ from .commands import CommandCatalog
 from .ddll import CommandResult, DirectDLL
 from .locate import sha256_of
 from .protocol import Profile, ReplayReport, StateDump, WorkerConfig
+from .recorder import Recorder
 from .replay import Replayer, native_compile
 from .state import collect_state
 
@@ -22,8 +23,9 @@ RPC_METHODS = frozenset({
     "info", "command", "commands", "replay", "compile_native", "state_dump",
     "tokenize", "executive_catalog", "ping", "getcwd", "debug_block", "active_info", "probe_class",
     "topology", "bus_names", "object_properties", "solution_results", "class_names", "study_results",
-    "voltage_levels", "bus_kv", "powers",
+    "voltage_levels", "bus_kv", "powers", "record",
 })
+RECORDING = frozenset({"start", "again", "read", "element", "nodes", "instant"})         # what "record" can be asked
 
 
 class EngineSession:
@@ -37,6 +39,7 @@ class EngineSession:
         self.dll.set_allow_forms(False)
         self._pin_globals()
         self._catalog: CommandCatalog | None = None
+        self._recorder: Recorder | None = None
 
     def _pin_globals(self) -> None:
         """Override settings the engine read from the registry at load time."""
@@ -124,6 +127,16 @@ class EngineSession:
             except OSError as e:                # a read the engine cannot serve in this state
                 out[w] = {"error": str(e)}
         return out
+
+    def record(self, step: str, *args):
+        """Every instant of a calculation: a step of the :class:`Recorder` ('start' takes the classes, as
+        'values' of ``study_results``)."""
+        if step not in RECORDING:
+            raise ValueError(step)
+        self._limit(long=True)
+        if step == "start":
+            self._recorder, args = Recorder(self.dll, *args), ()
+        return getattr(self._recorder, step)(*args)
 
     def class_names(self) -> dict[str, list[str]]:
         from .queries import class_names

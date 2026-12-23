@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QToolButton
 from dssdraw.project.planner import SetProperty
 from dssdraw.sim.studies import MODES
 from dssdraw.ui import selection
-from dssdraw.ui.main_window import MainWindow
+from dssdraw.ui.main_window import COLOR_BLACK, MainWindow
 
 from conftest import DAILY
 from test_navigation import T, _open, window  # noqa: F401
@@ -45,10 +45,11 @@ def test_everything_has_its_place(window):  # noqa: F811
     assert list(bar) == ["File", "Edit", "View", "OpenDSS", "Library", "Tools", "Window", "Help"]
     for title, items in MENUS.items():
         assert _texts(bar[title]) == items.split(" | "), title
-    for title, inside in (("Align", "In a row | In a column"), ("Color", " | ".join(win.color_mode.itemText(k) for k in range(6))),
-                          ("Labels", "Names | Values | Phases | None"), ("Docked", "Component | Script | Results | Messages | Console")):
+    for title, inside in (("Align", "In a row | In a column"), ("Color", " | ".join(win.color_mode.itemText(k) for k in range(7))),
+                          ("Labels", "Names | Values | Phases | None"),
+                          ("Docked", "Component | Script | Results | Messages | Console | Map")):
         sub = next(a.menu() for m in bar.values() for a in m.actions() if a.menu() and a.text().replace("&", "") == title)
-        assert _texts(sub)[:6] == inside.split(" | "), title
+        assert _texts(sub) == inside.split(" | "), title
     # one row of icons without text; the phases at its end
     shown = [win.toolbar.widgetForAction(a) for a in win.toolbar.actions() if not a.isSeparator()]
     want = [win.phase_buttons[n] if len(n) == 1 else win.draw_actions["Line"] if n == "LINE" else getattr(win, f"act_{n}")
@@ -99,10 +100,11 @@ def test_the_menu_and_the_side_bar_show_the_same_choice(window):  # noqa: F811
     win = window
     view = next(a.menu() for a in win.menuBar().actions() if a.text() == "&View")
     color = next(a.menu() for a in view.actions() if a.menu() and "olor" in a.text())
-    color.actions()[2].trigger()
-    assert win.color_mode.currentIndex() == 2
+    assert [a.isChecked() for a in color.actions()].index(True) == win.color_mode.currentIndex() == COLOR_BLACK
+    color.actions()[3].trigger()
+    assert win.color_mode.currentIndex() == 3
     win.color_mode.setCurrentIndex(1)
-    assert [a.isChecked() for a in color.actions()] == [False, True, False, False, False, False]
+    assert [a.isChecked() for a in color.actions()] == [False, True, False, False, False, False, False]
 
 
 def test_f2_solves_and_stops(qtbot, window, case_copy):  # noqa: F811

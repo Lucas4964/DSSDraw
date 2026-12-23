@@ -537,7 +537,7 @@ def test_docking_keeps_the_circuit_in_view(qtbot, window, case_copy):  # noqa: F
     win.open_properties()
     win.props.dock_button.click()
     width = view.width()
-    qtbot.waitUntil(lambda: view.width() == view.viewport().width() + 2 * view.frameWidth()
+    qtbot.waitUntil(lambda: view.width() == view.viewport().width() + view.verticalScrollBar().width()
                     and 0 < _bus_px(win, rightmost).x() < view.viewport().width(), timeout=T)
     assert view.width() <= width
     # but a view the user chose does not change

@@ -10,10 +10,13 @@ Modes
   place  : clicks, drags and moves go to the drawing tool (see ui/place_tool.py).
   attach : click an element (controls/meters attach to an element).
   pan    : drag with the left button to pan (the "Pan" tool).
-Navigation in every mode: the wheel zooms at the cursor; dragging with the
-right or the middle button, or with Space held, pans; so do the arrow keys.
-Esc cancels the current mode.
-Grid and snap use one spacing, chosen from the circuit size when it is opened.
+Navigation in every mode: the wheel zooms at the cursor (or scrolls, see View > Options);
+dragging with the right or the middle button, or with Space held, pans; so do the arrow keys
+and the scroll bars.  Esc cancels the current mode.
+
+The grid has about eight steps in a typical line (``layout.elements.grid_step``).  At a zoom of
+100 % a step takes ten pixels.  With snap on, what is moved goes to the grid: the item under the
+pointer lands on it, the others of the selection keep their distances to it.
 """
 
 from __future__ import annotations
@@ -21,12 +24,14 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from PyQt6 import sip
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QGraphicsView, QRubberBand, QToolTip
+from PyQt6.QtGui import QColor, QPainter, QPen, QTransform
+from PyQt6.QtWidgets import QGraphicsView, QRubberBand
 
 from .ghost import Shape
 from .handles import Handle
+from .network import FULL_PX
 from .scene import CircuitScene
 
 SELECT, PLACE, ATTACH, PAN = "select", "place", "attach", "pan"
@@ -35,6 +40,7 @@ CLICK_PX = 4               # a press that moves less than this is a click
 DRAW_PX = 10               # ... and while drawing (a fast click may slip a little)
 SEEN_PX, SHOWN_PX = 8.0, 40.0      # an element smaller than this is hard to see; how large to show it then
 MAX_EXTENT_PX = 1e9        # largest zoomed scene (the scroll bars hold 32-bit integers)
+GRID_PX, GRID_COLOR = 8.0, "#8d9aa6"                # dots of the grid: at least this far from each other
 
 _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 
@@ -43,7 +49,8 @@ class CanvasView(QGraphicsView):
     picked = pyqtSignal(str, int)                   # ("element"|"bus"|"", index)
     activated = pyqtSignal(str, int)                # double click: ("element"|"bus", index)
     menu_requested = pyqtSignal(str, int, QPoint)   # right click on something, global position
-    hovered = pyqtSignal(str, int, QPoint)
+    hovered = pyqtSignal(str, int, QPoint)          # what the pointer is over; ("", -1) when it leaves it
+    view_changed = pyqtSignal()                     # another zoom, or another part of the drawing
     place_pressed = pyqtSignal(float, float)        # drawing: scene x, y
     place_moved = pyqtSignal(float, float, bool)    # ... and whether the button is dragging
     place_released = pyqtSignal(float, float, bool)
@@ -62,15 +69,17 @@ class CanvasView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.MinimalViewportUpdate)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)     # see zoom_at
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setFrameShape(QGraphicsView.Shape.NoFrame)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setMouseTracking(True)
         self.setBackgroundBrush(Qt.GlobalColor.white)
         self.mode = SELECT
-        self.grid = False
-        self.snap = False
+        self.grid = False                           # its dots are shown
+        self.snap = True
+        self.wheel_zooms = True                     # or it scrolls, and zooms with Ctrl
         self.selected_buses: list[int] = []
         self.selected_elems: list[int] = []
         # last click: position, what was under it, which was taken, which had been taken before
@@ -78,11 +87,11 @@ class CanvasView(QGraphicsView):
         self._press: QPoint | None = None
         self._pan_from: QPoint | None = None
         self._panned = False                        # the pan moved: not a right click
-        self._fitted = False                        # everything in view, until a pan or a zoom
+        self._fitted: float | None = None           # everything in view, at this zoom at most, until a pan or a zoom
         self._space = False                         # Space held: the left button pans
         self._drag: dict | None = None
         self._wire: Handle | None = None            # the terminal being dragged to another bus
-        self._over_handle = False
+        self._over: tuple | None = None             # what the pointer is over: ("handle", 0) or a hit
         self._band: QRubberBand | None = None
 
     @property
@@ -90,12 +99,23 @@ class CanvasView(QGraphicsView):
         return self.scene()
 
     # ------------------------------------------------------------ helpers
-    def fit(self) -> None:
-        r = self.circuit_scene.net.extent
+    def fit(self, most: float = 4.0) -> None:
+        """The whole circuit in the window, at a zoom of ``most`` at most (1.0 is 100 %)."""
+        r, vp = self.circuit_scene.net.extent, self.viewport().size()
         if r.isValid():
-            self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
+            w, h = max(vp.width() - 110, vp.width() // 2, 1), max(vp.height() - 40, vp.height() // 2, 1)      # room for the texts
+            k = min(w / r.width(), h / r.height(), most * FULL_PX / self.grid_step())
+            self.setTransform(QTransform.fromScale(k, k))
+            self.centerOn(r.center())
             self._zoomed()
-            self._fitted = True
+            self._fitted = most
+
+    def zoom(self) -> float:
+        """1.0 at 100 %: a step of the grid in ten pixels."""
+        return self.grid_step() / self.pixel() / FULL_PX
+
+    def set_zoom(self, zoom: float) -> None:
+        self.zoom_by(zoom / self.zoom())
 
     def show_element(self, e: int) -> None:
         """Bring an element into view.  The view moves only if it is not there already, and
@@ -128,15 +148,18 @@ class CanvasView(QGraphicsView):
         if net is not None and net.model is not None:
             if net.detail(self.view_rect(), self.pixel()).key != net.on_screen:
                 self.viewport().update()
+            self.view_changed.emit()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if self._fitted:                            # e.g. a panel was docked: still show everything
-            self.fit()
+        if self._fitted is not None:                # e.g. a panel was docked: still show everything
+            self.fit(self._fitted)
+        self.view_changed.emit()
 
     def _zoomed(self) -> None:
         self._cycle = None
         self.circuit_scene.set_pixel(self.pixel())
+        self.view_changed.emit()
 
     def view_rect(self) -> QRectF:
         """What the window shows, in scene coordinates."""
@@ -148,7 +171,7 @@ class CanvasView(QGraphicsView):
 
     def set_mode(self, mode: str) -> None:
         changed, self.mode = mode != self.mode, mode
-        self.circuit_scene.hover.set_items([], [])
+        self._hover(None)
         self._update_cursor()
         if changed:
             self.mode_changed.emit(mode)
@@ -159,16 +182,24 @@ class CanvasView(QGraphicsView):
             shape = c.ClosedHandCursor
         elif self._space or self.mode == PAN:
             shape = c.OpenHandCursor
-        elif self._over_handle and self.mode == SELECT:
-            shape = c.PointingHandCursor
+        elif self.mode != SELECT or self._over is not None and self._over[0] == "handle":
+            shape = c.CrossCursor
         else:
-            shape = c.ArrowCursor if self.mode == SELECT else c.CrossCursor
-        self.viewport().setCursor(shape)
+            shape = c.ArrowCursor if self._over is None else c.PointingHandCursor
+        if self.viewport().cursor().shape() != shape:
+            self.viewport().setCursor(shape)
+
+    def _hover(self, over: tuple | None, pos: QPoint | None = None) -> None:
+        """The pointer is over something else now (``pos``: on the screen)."""
+        if over != self._over:
+            self._over = over
+            self._update_cursor()
+            self.hovered.emit(*(over or ("", -1)), pos or QPoint())
 
     # --------------------------------------------------------- navigation
     def pan_by(self, dx: int, dy: int) -> None:
         """Move the drawing by (dx, dy) pixels."""
-        self._fitted = False
+        self._fitted = None
         h, v = self.horizontalScrollBar(), self.verticalScrollBar()
         h.setValue(h.value() - dx)
         v.setValue(v.value() - dy)
@@ -202,6 +233,11 @@ class CanvasView(QGraphicsView):
 
     def set_snap(self, on: bool) -> None:
         self.snap = on
+
+    def centre_on(self, x: float, y: float) -> None:
+        """Bring a point of the drawing to the middle of the window."""
+        self._fitted = self._cycle = None
+        self.centerOn(x, y)
 
     def view_state(self) -> tuple:
         return self.transform(), self.horizontalScrollBar().value(), self.verticalScrollBar().value()
@@ -264,9 +300,20 @@ class CanvasView(QGraphicsView):
         elems = [e for e in elems if sc.movable(e)]
         if carry:
             elems = list(dict.fromkeys(elems + [e for j in buses for e in sc.hanging(j)]))
-        self._drag = {"start": self.mapToScene(pos), "hit": hit, "moved": False,
-                      "buses": {j: (float(sc.px[j]), float(sc.py[j])) for j in buses},
-                      "elems": {e: sc.symbol_pos(e) for e in elems}}
+        at = {("bus", j): (float(sc.px[j]), float(sc.py[j])) for j in buses} | {("element", e): sc.symbol_pos(e) for e in elems}
+        self._drag = {"start": self.mapToScene(pos), "hit": hit, "moved": False, "at": at,
+                      "grabbed": at.get(hit, next(iter(at.values())))}         # (a line has no place of its own)
+
+    def _dragged_to(self, pos: QPoint) -> tuple[dict, dict]:
+        """Where the buses and the elements being dragged are now."""
+        d, p = self._drag, self.mapToScene(pos)
+        dx, dy = p.x() - d["start"].x(), p.y() - d["start"].y()
+        x, y = d["grabbed"]
+        if self.snap:
+            sx, sy = self.snapped(x + dx, y + dy)
+            dx, dy = sx - x, sy - y
+        return tuple({i: (x + dx, y + dy) for (kind, i), (x, y) in d["at"].items() if kind == what}
+                     for what in ("bus", "element"))
 
     def _handle_at(self, pos: QPoint) -> Handle | None:
         p = self.mapToScene(pos)
@@ -297,26 +344,34 @@ class CanvasView(QGraphicsView):
         super().drawBackground(painter, rect)
         if not self.grid or self.circuit_scene.model is None:
             return
-        g = self.grid_step()
-        while (rect.width() / g) * (rect.height() / g) > 40000:
-            g *= 5
-        pen = QPen(QColor(220, 224, 230), 0)
-        pen.setCosmetic(True)
-        painter.setPen(pen)
-        x = math.floor(rect.left() / g) * g
-        while x <= rect.right():
-            painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
-            x += g
-        y = math.floor(rect.top() / g) * g
-        while y <= rect.bottom():
-            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-            y += g
+        t = painter.worldTransform()
+        g = self.grid_step() * t.m11()                   # in pixels
+        k = 10.0 ** max(math.ceil(math.log10(GRID_PX / g / 5.0)), 0)
+        g *= next(k * n for n in (1, 2, 5, 10) if g * k * n >= GRID_PX)
+        r = t.mapRect(rect)
+
+        def places(low: float, high: float, move: float) -> np.ndarray:
+            return np.floor(np.arange(math.floor((low - move) / g), math.ceil((high - move) / g) + 1) * g) + move + 0.5
+
+        x, y = np.meshgrid(places(r.left(), r.right(), t.dx()), places(r.top(), r.bottom(), t.dy()))
+        dots = sip.array(QPointF, x.size)
+        np.frombuffer(dots, np.float64).reshape(-1, 2)[:] = np.stack([x.ravel(), y.ravel()], axis=1)
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setPen(QPen(QColor(GRID_COLOR), 1.0))
+        painter.drawPoints(dots)
+        painter.restore()
 
     # ------------------------------------------------------------- events
     def wheelEvent(self, event) -> None:
-        steps = event.angleDelta().y() / 120.0           # touchpads and fine wheels send fractions
-        if steps:
-            self.zoom_at(event.position().toPoint(), 1.25 ** steps)
+        d = event.angleDelta()
+        if bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier) == self.wheel_zooms:
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and not d.x():
+                d = QPoint(d.y(), 0)
+            self.pan_by(d.x() // 2, d.y() // 2)          # (sixty pixels a notch, like the arrows)
+        elif d.y():
+            self.zoom_at(event.position().toPoint(), 1.25 ** (d.y() / 120.0))     # touchpads and fine wheels send fractions
         event.accept()
 
     def keyPressEvent(self, event) -> None:
@@ -376,7 +431,6 @@ class CanvasView(QGraphicsView):
             hit = self._hit_here(pos)
             if (handle := self._handle_at(pos)) is not None:
                 self._wire = handle
-                self.circuit_scene.hover.set_items([], [])
             elif self._grabs(hit):
                 self._start_drag(pos, hit, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             else:
@@ -418,45 +472,30 @@ class CanvasView(QGraphicsView):
                 self._pull_wire(pos)
             return
         if self._drag is not None and (pos - self._press).manhattanLength() >= CLICK_PX:
-            p = self.mapToScene(pos)
             d = self._drag
-            dx, dy = p.x() - d["start"].x(), p.y() - d["start"].y()
             if not d["moved"]:
                 d["moved"] = True
-                self.circuit_scene.hover.set_items([], [])
                 if not self._is_selected(d["hit"]):
                     kind, i = d["hit"]
                     self.set_selection([i] if kind == "bus" else [], [i] if kind == "element" else [])
-            d["last"] = tuple({k: self.snapped(x + dx, y + dy) for k, (x, y) in d[what].items()}
-                              for what in ("buses", "elems"))
-            self.circuit_scene.preview_move(*d["last"])
+            to = self._dragged_to(pos)
+            if to != d.get("last"):                      # (with snap, the grid step it is on may be the same)
+                d["last"] = to
+                self.circuit_scene.preview_move(*to)
             return
         if self._band is not None:
             self._band.setGeometry(QRect(self._press, pos).normalized())
             return
-        if not event.buttons():
-            over = self._handle_at(pos) is not None
-            if over != self._over_handle:
-                self._over_handle = over
-                self._update_cursor()
-            if over:
-                self.circuit_scene.hover.set_items([], [])
-                QToolTip.showText(event.globalPosition().toPoint(), self.tr("Drag to another bus to reconnect"), self)
-                return
-            hit = self._pick_at(pos)
-            self.circuit_scene.hover.set_items(*(([], []) if hit is None else ([hit[1]], []) if hit[0] == "bus"
-                                                 else ([], [hit[1]])))
-            if hit:
-                self.hovered.emit(hit[0], hit[1], event.globalPosition().toPoint())
-            else:
-                QToolTip.hideText()
+        if not event.buttons() and self.mode != PAN:
+            self._hover(("handle", 0) if self._handle_at(pos) is not None else self._pick_at(pos),
+                        event.globalPosition().toPoint())
         super().mouseMoveEvent(event)
 
     def _drawing(self, pos: QPoint) -> bool:
         return self._press is not None and (pos - self._press).manhattanLength() >= DRAW_PX
 
     def leaveEvent(self, event) -> None:
-        self.circuit_scene.hover.set_items([], [])
+        self._hover(None)
         self.place_left.emit()
         super().leaveEvent(event)
 
@@ -497,7 +536,9 @@ class CanvasView(QGraphicsView):
                 self._press = self._cycle = None
                 if len(self.selected_buses) + len(self.selected_elems) == 1:
                     self.picked.emit(*drag["hit"])           # show what was moved in the panels
-                self.items_moved.emit(*drag["last"])
+                if any(to != drag["at"][kind, i] for kind, places in zip(("bus", "element"), drag["last"])
+                       for i, to in places.items()):          # (with snap, it may be where it was)
+                    self.items_moved.emit(*drag["last"])
                 return
         if self._band is not None:
             band, self._band = self._band, None

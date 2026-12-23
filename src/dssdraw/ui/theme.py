@@ -56,7 +56,7 @@ QPushButton:disabled { background: #dfe7ee; color: %(DISABLED)s; border-color: #
 
 QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
     background: #ffffff; border: 1px solid %(FIELD)s; selection-background-color: #a2cded; selection-color: %(TEXT)s; }
-QLineEdit { padding: 1px 2px; }
+QLineEdit { padding: 1px 2px; placeholder-text-color: #5f7180; }
 QAbstractSpinBox { padding: 1px 1px; }
 QComboBox { padding: 1px 2px 1px 3px; min-height: 14px; }
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled { background: #e9eff4; color: %(DISABLED)s; border-color: %(LINE)s; }
@@ -109,8 +109,10 @@ QAbstractScrollArea::corner { background: %(TRACK)s; }
 QGroupBox { border: 1px solid %(LINE)s; margin-top: 7px; padding-top: 6px; }
 QGroupBox::title { subcontrol-origin: margin; left: 7px; padding: 0 2px; color: #44617f; }
 QCheckBox::indicator, QRadioButton::indicator { width: 11px; height: 11px; border: 1px solid %(LINE)s; background: #ffffff; }
+QRadioButton::indicator { border-radius: 6px; }
 QCheckBox::indicator:checked { image: url(theme:check.svg); background: #f8efb5; border-color: %(FIELD)s; }
-QCheckBox::indicator:disabled { background: #e9eff4; }
+QRadioButton::indicator:checked { image: url(theme:dot.svg); background: #f8efb5; border-color: %(FIELD)s; }
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: #e9eff4; }
 
 QStatusBar { background: %(STATUS)s; border-top: 1px solid %(LINE)s; }
 QStatusBar::item { border: 0; }

@@ -46,7 +46,7 @@ def test_select_and_move_elements(qtbot, window, case_copy):  # noqa: F811
     for name in names:
         p = _sym_px(win, name)
         mouse.move(view, p)
-        assert win.scene.hover.elems == [_elem(win, name)]                # what a click will take
+        assert win.status.hint.text().startswith(win.project.model.elem_names[_elem(win, name)])      # what a click will take
         mouse.click(view, p)
         assert picked[-1] == ("element", _elem(win, name)), name
         assert view.selected_elems == [_elem(win, name)] and not view.selected_buses

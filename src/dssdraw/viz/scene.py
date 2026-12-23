@@ -4,19 +4,18 @@ Scene coordinates are the layout's with y growing downwards."""
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QGraphicsScene
 
 from ..layout.coords import STORED, display_positions
-from ..layout.elements import Placement, place, place_attached
+from ..layout.elements import Placement, grid_step, place, place_attached, series_size, shunt_size, typical_unit
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
 from ..results import mapping
 from .ghost import GhostItem
 from .handles import HandleItem
 from .labels import phase_marks
-from .network import HOVER_COLOR, SELECT_COLOR, HighlightItem, NetworkItem, rgba
+from .network import FrameItem, NetworkItem, rgba
 
 GREY = rgba("#c9c9c9")
 BAND_COLORS = {
@@ -28,7 +27,7 @@ LOAD_COLORS = {
     mapping.LOAD_WARN: rgba("#e9a03b"), mapping.LOAD_OVER: rgba("#d62828"),
 }
 
-FREE_MARGIN = 10.0     # free area around the circuit, in circuit sizes (room to pan and draw)
+FREE_MARGIN = 5.0      # free area around the circuit, in circuit sizes (room to pan and draw)
 
 
 def _colors(table: dict[int, int], bands: np.ndarray) -> np.ndarray:
@@ -39,16 +38,17 @@ def _colors(table: dict[int, int], bands: np.ndarray) -> np.ndarray:
 
 
 class CircuitScene(QGraphicsScene):
+    moved = pyqtSignal()                                       # something is at another place
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.model: CircuitModel | None = None
         self.net = NetworkItem()
-        self.sel = HighlightItem(self.net, SELECT_COLOR, z=-1, width=8.0, alpha=150)
-        self.hover = HighlightItem(self.net, HOVER_COLOR, z=-2, width=8.0, alpha=95)
+        self.sel = FrameItem(self.net, z=2)
         self.ghost = GhostItem(z=5, alpha=235)                     # what a click would create
         self.provisional = GhostItem(z=4, alpha=170)               # sent to the engine, not confirmed yet
         self.handles = HandleItem(self.net)
-        for it in (self.net, self.sel, self.hover, self.ghost, self.provisional, self.handles):
+        for it in (self.net, self.sel, self.ghost, self.provisional, self.handles):
             self.addItem(it)
         for it in (self.net, self.handles, self.ghost, self.provisional):
             self.sceneRectChanged.connect(it.set_area)
@@ -63,22 +63,19 @@ class CircuitScene(QGraphicsScene):
     def load(self, model: CircuitModel, overrides: dict[str, tuple[float, float]] | None = None,
              keep_view: bool = False, unit: float | None = None) -> None:
         """``overrides``: sidecar positions (key -> (x, y), y up) placed over the computed ones.
-        ``keep_view``: a new revision of the same circuit; the grid stays the same and the
-        free area only grows, so nothing moves on the screen."""
+        ``keep_view``: a new revision of the same circuit; the free area only grows, so
+        nothing moves on the screen.  ``unit``: typical length of a line, which gives the grid
+        and the size of the symbols."""
         if model is not self.model:
             self.model = model
             self._computed = display_positions(model)
             self.sel.set_items([], [])
-            self.hover.set_items([], [])
             self.handles.set_element(None)
             self.net.set_model(model)
             self.net.set_labels(None, None)                       # (the texts of the other one)
             self.marks = phase_marks(model)
-        if unit is None:
-            from ..layout.elements import typical_unit
-
-            unit = typical_unit(model, self._computed[0], self._computed[1])
-        self.unit = unit
+        self.unit = unit = unit or typical_unit(model, self._computed[0], self._computed[1])
+        self.grid_step = self.net.step = grid_step(unit)
         x, y, kind = (a.copy() for a in self._computed)
         self.overrides = overrides or {}
         for key, (ox, oy) in self.overrides.items():
@@ -96,16 +93,14 @@ class CircuitScene(QGraphicsScene):
             inner = self.sceneRect()
             grown = r.adjusted(-2 * size, -2 * size, 2 * size, 2 * size)
             area = inner if inner.contains(grown) else inner.united(area)
-        else:
-            self.grid_step = 10.0 ** math.floor(math.log10(max(size, 1e-9) / 40.0))
         if area != self.sceneRect():
             self.setSceneRect(area)
 
     def _show(self, dragging: bool = False) -> None:
         s = self.sym
         self.net.set_positions(self.px, self.py, s.x, -s.y, s.size, -s.angle, dragging)
-        for it in (self.sel, self.hover):
-            it.refresh()
+        self.sel.refresh()
+        self.moved.emit()
 
     def preview_move(self, buses: dict[int, tuple[float, float]], elems: dict[int, tuple[float, float]]) -> None:
         """Move buses and symbols (scene coordinates) without a transaction.  Elements
@@ -128,9 +123,11 @@ class CircuitScene(QGraphicsScene):
         t = np.flatnonzero(touched)
         series = t[(m.elem_role[t] == SERIES) | (m.elem_role[t] == LINE)]
         a, b, c = ends[series].T
-        s.angle[series] = np.arctan2((by[b] + by[c]) / 2 - by[a], (self.px[b] + self.px[c]) / 2 - self.px[a])
+        dx, dy = (self.px[b] + self.px[c]) / 2 - self.px[a], (by[b] + by[c]) / 2 - by[a]
+        s.angle[series], s.size[series] = np.arctan2(dy, dx), series_size(np.hypot(dx, dy), self.unit)
         sh = t[(m.elem_role[t] == SHUNT)]
-        s.angle[sh] = np.arctan2(s.y[sh] - by[ends[sh, 0]], s.x[sh] - self.px[ends[sh, 0]])
+        dx, dy = s.x[sh] - self.px[ends[sh, 0]], s.y[sh] - by[ends[sh, 0]]
+        s.angle[sh], s.size[sh] = np.arctan2(dy, dx), shunt_size(np.hypot(dx, dy), self.unit)
         targets = set(t.tolist())
         keep = {i: (s.x[i], s.y[i]) for i, tg in m.elem_target.items() if tg in targets and (s.stored[i] or i in elems)}
         place_attached(m, s, self.px, by, self.unit, keep, only=targets)
@@ -170,6 +167,7 @@ class CircuitScene(QGraphicsScene):
 
     # --------------------------------------------------------------- overlays
     def clear_overlay(self) -> None:
+        """No results: black, or by voltage level (``NetworkItem.set_style``)."""
         self.net.set_overlay(None, None)
 
     def overlay_voltage(self, bands_bus: np.ndarray) -> None:
@@ -212,8 +210,7 @@ class CircuitScene(QGraphicsScene):
         return np.flatnonzero(bus).tolist(), np.flatnonzero(sym | line).tolist()
 
     def set_pixel(self, px: float) -> None:
-        """The zoom changed: scene units per pixel (sizes of the highlights)."""
-        for it in (self.sel, self.hover):
-            it.px = px
-            if it.buses or it.elems:
-                it.refresh()
+        """The zoom changed: scene units per pixel (what the frames take)."""
+        self.sel.px = px
+        if self.sel.buses or self.sel.elems:
+            self.sel.refresh()

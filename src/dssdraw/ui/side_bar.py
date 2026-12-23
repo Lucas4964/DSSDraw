@@ -13,7 +13,7 @@ from .panels import ExplorerPanel
 from .selection import SelectionTree
 
 WIDTH = 200
-(COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE) = range(6)
+(COLOR_BLACK, COLOR_LEVELS, COLOR_VOLTAGE, COLOR_LOADING, COLOR_FLOW, COLOR_LOSSES, COLOR_UNBALANCE) = range(7)
 LABELS = ("names", "values", "phases", "none")          # in the order of the box
 
 
@@ -94,7 +94,7 @@ class SimulationPage(QWidget):
             self.controlmode.addItem(word, word)
         self.controlmode.setToolTip(self.tr("When the regulators, capacitor controls and relays act"))
         self.color, self.labels = QComboBox(), QComboBox()
-        self.color.addItems([self.tr("Voltage level (kV base)"), self.tr("Voltage (results)"),
+        self.color.addItems([self.tr("Black"), self.tr("Voltage level (kV base)"), self.tr("Voltage (results)"),
                              self.tr("Loading (results)"), self.tr("Power flow (results)"),
                              self.tr("Losses (results)"), self.tr("Unbalance VUF (results)")])
         for text, tip in ((self.tr("Names"), self.tr("Buses and elements, with the phases of those that do not use the three")),

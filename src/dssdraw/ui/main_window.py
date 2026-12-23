@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -25,16 +26,18 @@ from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
 from .help import KeysDialog
+from .map_window import MapView
 from .panels import ConsolePanel, MessagesPanel
 from .place_tool import PlaceTool
 from .results_panel import ResultsPanel
 from .property_panel import PropertyPanel
 from .script_editor import ScriptEditor
 from .selection import ClassDialog, fill_menu
-from .side_bar import (COLOR_FLOW, COLOR_LEVELS, COLOR_LOADING, COLOR_LOSSES, COLOR_UNBALANCE, COLOR_VOLTAGE, LABELS, WIDTH,
-                       SideBar)
+from .side_bar import (COLOR_BLACK, COLOR_FLOW, COLOR_LEVELS, COLOR_LOADING, COLOR_LOSSES, COLOR_UNBALANCE, COLOR_VOLTAGE,
+                       LABELS, WIDTH, SideBar)
 from .status_line import StatusLine
 from .table_dialog import TableDialog
+from .view_options import OptionsDialog, ViewOptions
 from .windows import BELOW, RIGHT, ToolWindow, beside, over
 
 
@@ -78,6 +81,7 @@ class MainWindow(QMainWindow):
         self.menu: QMenu | None = None
         self._then = None                                     # what waits for the results
         self._answering = 0                                   # windows waiting for an answer: they show the errors
+        self.view = ViewOptions.load()
         self._asking = self._closed = False
 
         self.scene = CircuitScene(self)
@@ -96,11 +100,12 @@ class MainWindow(QMainWindow):
         self.progress = self.status.progress
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().addPermanentWidget(self.status, 1)      # its hint shows the messages of the status bar
-        self.statusBar().messageChanged.connect(self.status.hint.setText)
+        self.statusBar().messageChanged.connect(self.status.show_message)
         self.status.progress_clicked.connect(lambda: self.act_messages.trigger())
         self.tool = PlaceTool(self)
         self.commands = Actions(self)
         self._connect()
+        self.set_view()
         self._sync_tools()
         self._sync_actions()
         self._update_title()
@@ -139,7 +144,10 @@ class MainWindow(QMainWindow):
         self.results_dock = window("results", self.tr("Results"), self.results, 720, 460, BELOW, 260, over(page, 24, 24))
         self.messages_dock = window("messages", self.tr("Messages"), self.messages, 620, 200, BELOW, 160, low)
         self.console_dock = window("console", self.tr("Console"), self.console, 560, 320, BELOW, 220, over(page, 48, 48))
-        self.windows = [self.props_dock, self.script_dock, self.results_dock, self.messages_dock, self.console_dock]
+        self.map = MapView(self.canvas)
+        self.map_dock = window("map", self.tr("Map"), self.map, 240, 190, RIGHT, 240, lambda size: page.mapToGlobal(
+            QPoint(max(page.width() - size.width() - 30, 10), max(page.height() - size.height() - 30, 10))))
+        self.windows = [self.props_dock, self.script_dock, self.results_dock, self.messages_dock, self.console_dock, self.map_dock]
         self.props.set_floating(self.props_dock.isFloating())
         self.props_dock.docked.connect(lambda on: self.props.set_floating(not on))
         self.props_dock.closing.connect(self.props.discard)                      # the X of the window is Cancel
@@ -171,6 +179,9 @@ class MainWindow(QMainWindow):
         v.activated.connect(lambda *_: self.open_properties())
         v.menu_requested.connect(self._on_canvas_menu)
         v.hovered.connect(self._on_hover)
+        v.view_changed.connect(lambda: self.status.zoom.show_value(self.canvas.zoom()))
+        self.status.zoom.chosen.connect(lambda z: (self.canvas.set_zoom(z), self.canvas.setFocus()))
+        self.status.node_size.chosen.connect(lambda size: (self.set_view(node_size=min(max(size, 0.1), 5.0)), self.canvas.setFocus()))
         v.attach_clicked.connect(self._on_attach_click)
         v.place_pressed.connect(self.tool.press)
         v.place_moved.connect(self.tool.moved)
@@ -194,7 +205,7 @@ class MainWindow(QMainWindow):
         self.props.values_requested.connect(self._request_table)
         self.script.commit_requested.connect(self._commit_script)
         self.script.pending_changed.connect(self._on_script_pending)
-        self.color_mode.currentIndexChanged.connect(self._apply_coloring)
+        self.color_mode.currentIndexChanged.connect(self._on_color_mode)
         self.label_mode.currentIndexChanged.connect(self._on_label_mode)
 
     def _sync_actions(self) -> None:
@@ -222,6 +233,40 @@ class MainWindow(QMainWindow):
 
     def show_keys(self) -> None:
         KeysDialog(self).show()
+
+    def show_map(self) -> None:
+        """Open the map, or close it if it is there."""
+        if self.map_dock.isVisible():
+            self.map_dock.close()
+        else:
+            self.map_dock.open(activate=False)
+
+    # --------------------------------------------------- look of the drawing
+    def set_view(self, **changes) -> None:
+        """Change some of the view options, and keep them for the next time."""
+        if changes:
+            self.view = replace(self.view, **changes)
+            self.view.save()
+        v = self.view
+        self.scene.net.set_style(v.by_level, v.colors, v.thick, v.node_size)
+        self.canvas.set_grid(v.grid)
+        self.canvas.set_snap(v.snap)
+        self.canvas.wheel_zooms = v.wheel_zooms
+        self.act_grid.setChecked(v.grid)
+        self.act_snap.setChecked(v.snap)
+        self.status.node_size.show_value(v.node_size)
+        if self.color_mode.currentIndex() in (COLOR_BLACK, COLOR_LEVELS):
+            self.color_mode.setCurrentIndex(self._plain_color())
+
+    def _plain_color(self) -> int:
+        """The colours while there are no results."""
+        return COLOR_LEVELS if self.view.by_level else COLOR_BLACK
+
+    def options_dialog(self) -> None:
+        d = OptionsDialog(self.view, self)
+        d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        d.applied.connect(lambda o: self.set_view(**{k: getattr(o, k) for k in o.__dataclass_fields__ if k != "node_size"}))
+        d.open()
 
     def show_about(self) -> None:
         try:
@@ -742,7 +787,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_selection()
         self.scene.load(p.model, p.layout, unit=p.unit)
         self._apply_labels()
-        self.canvas.fit()
+        self.canvas.fit(1.0)
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
         self.props.discard()                            # typed for the circuit that was open
@@ -751,7 +796,7 @@ class MainWindow(QMainWindow):
         self.notice.hide()
         self.ctl.request_options(self.side.simulation.show_script)
         self._sync_actions()
-        self.color_mode.setCurrentIndex(COLOR_LEVELS)
+        self.color_mode.setCurrentIndex(self._plain_color())
         self._apply_coloring()
         self._update_title()
         self.canvas.setFocus()                          # the drawing shortcuts work at once
@@ -777,8 +822,8 @@ class MainWindow(QMainWindow):
             self.props.set_objects(p.objects)
             self.script.set_document(p.doc)
             self.ctl.request_options(self.side.simulation.show_script)
-        if not same_circuit and self.color_mode.currentIndex() != COLOR_LEVELS:
-            self.color_mode.setCurrentIndex(COLOR_LEVELS)
+        if not same_circuit:
+            self.color_mode.setCurrentIndex(self._plain_color())
         self._apply_coloring()
         if not same_circuit:
             self._refresh_selected()
@@ -823,7 +868,7 @@ class MainWindow(QMainWindow):
         self._take_details()
         self.powers = None                              # of the loads and sources: read when they are shown
         self._apply_labels()
-        if self.color_mode.currentIndex() == COLOR_LEVELS:
+        if self.color_mode.currentIndex() in (COLOR_BLACK, COLOR_LEVELS):
             self.color_mode.setCurrentIndex(COLOR_VOLTAGE)
         else:
             self._apply_coloring()
@@ -861,6 +906,11 @@ class MainWindow(QMainWindow):
             self.notice.show_text(text, self.tr("Circuit settings..."), self.circuit_dialog)
             self.messages.add("warning", text)
 
+    def _on_color_mode(self, mode: int) -> None:
+        if mode in (COLOR_BLACK, COLOR_LEVELS) and self.view.by_level != (mode == COLOR_LEVELS):
+            self.set_view(by_level=mode == COLOR_LEVELS)
+        self._apply_coloring()
+
     def _apply_coloring(self) -> None:
         mode = self.color_mode.currentIndex()
         if self.project is None:
@@ -896,21 +946,26 @@ class MainWindow(QMainWindow):
         if mode == "names":
             net.set_labels(m.bus_names, labels.element_names(m, marks), marks)
         elif mode == "values" and self.vmin is not None and self.ctl.results is not None:
-            res = self.ctl.results
-            if self.powers is None:
-                self.powers = {}
-                self.ctl.request_powers(self._on_powers)
-            kw, kvar, loading = (dict(zip(res["pd_names"], res[k].tolist())) for k in ("pd_p1", "pd_q1", "pd_loading"))
-            net.set_labels(labels.bus_values(self.vmin, self.vmax),
-                           labels.element_values(m, {**kw, **self.powers}, kvar, loading))
+            net.set_labels(labels.bus_values(self.vmin, self.vmax), labels.element_values(m, *self._flows()), values=True)
         elif mode == "none":
             net.set_labels(None, None)
         else:
             net.set_labels(None, marks)
 
+    def _flows(self) -> tuple[dict, dict, dict]:
+        """kW, kvar and loading by element, in small letters.  The powers of the loads and sources
+        are read when they are to be shown for the first time."""
+        res = self.ctl.results
+        if self.powers is None:
+            names = [n.lower() for n in res["pd_names"]]
+            self.powers = tuple(dict(zip(names, res[k].tolist())) for k in ("pd_p1", "pd_q1", "pd_loading"))
+            self.ctl.request_powers(self._on_powers)
+        return self.powers
+
     def _on_powers(self, kw: dict) -> None:
-        self.powers = kw
-        self._apply_labels()
+        self.powers[0].update({n.lower(): p for n, p in kw.items()})
+        if LABELS[self.label_mode.currentIndex()] == "values":
+            self._apply_labels()
 
     # ----------------------------------------------------------- selection
     def _on_explorer_selected(self, cls: str, name: str) -> None:
@@ -933,7 +988,7 @@ class MainWindow(QMainWindow):
             bus = p.model.bus_names[index]
             self.selected, self.selected_bus = None, bus
             here = [p.model.elem_names[e] for e in p.model.elements_at_bus(index)]
-            kv = p.model.bus_kvbase[index]
+            kv = p.model.bus_kv[index]
             info = (f"kV base {kv:.4g}" if kv > 0 else self.tr("no voltage base")) + f", nodes {p.model.bus_nodes[index]}"
             if self.vmin is not None and not np.isnan(self.vmin[index]):
                 info += f", V {self.vmin[index]:.4f}-{self.vmax[index]:.4f} pu"
@@ -966,19 +1021,32 @@ class MainWindow(QMainWindow):
         self.ctl.request_properties(cls, name, show)
 
     def _on_hover(self, kind: str, index: int, pos) -> None:
-        p = self.project
-        if p is None:
-            return
-        if kind == "bus":
-            text = p.model.bus_names[index]
-            if self.vmin is not None and not np.isnan(self.vmin[index]):
-                text += f"\nV min {self.vmin[index]:.4f} pu / max {self.vmax[index]:.4f} pu"
+        """Say in the status line what the pointer is over."""
+        text = "" if self.project is None or not kind else self.tr("Drag this terminal to another bus to reconnect it") \
+            if kind == "handle" else self._about_bus(index) if kind == "bus" else self._about_element(index)
+        self.status.show_over(text)
+        if self.view.tips and text:
+            QToolTip.showText(pos, text, self.canvas)
         else:
-            text = p.model.elem_names[index]
-            k = np.flatnonzero(p.model.branch_elem == index)
-            if len(k) and self.loading_branch is not None and not np.isnan(self.loading_branch[k[0]]):
-                text += f"\nLoading {self.loading_branch[k[0]]:.1f} % of NormAmps"
-        QToolTip.showText(pos, text, self.canvas)
+            QToolTip.hideText()
+
+    def _about_bus(self, j: int) -> str:
+        m = self.project.model
+        kv = m.bus_kv[j]
+        text = self.tr("Bus %s: ") % m.bus_names[j] + (f"{kv:.4g} kV" if kv > 0 else self.tr("no voltage base"))
+        if self.vmin is not None and not np.isnan(self.vmin[j]):
+            text += ", " + labels.bus_values(self.vmin[j:j + 1], self.vmax[j:j + 1])[0]
+        return text
+
+    def _about_element(self, i: int) -> str:
+        """Its power after Solve; before it, where it is connected."""
+        m = self.project.model
+        name = m.elem_names[i]
+        if self.vmin is not None and self.ctl.results is not None:
+            value = labels.element_value(m, i, *self._flows())
+            if value:
+                return f"{name}: {value}"
+        return f"{name}: " + ", ".join(m.elem_specs[i]) if m.elem_specs[i] else name
 
     # --------------------------------------------------------------- close
     def showEvent(self, event) -> None:

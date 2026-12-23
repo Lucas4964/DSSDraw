@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QFileDialog
 
 from dssdraw.results import mapping
 from dssdraw.ui.circuit_dialog import CircuitDialog
-from dssdraw.ui.main_window import MainWindow
+from dssdraw.ui.main_window import COLOR_VOLTAGE, MainWindow
 
 T = 30_000
 
@@ -149,7 +149,7 @@ def test_circuit_without_bases(qtbot, win, tmp_path):
     with qtbot.waitSignal(win.ctl.solved, timeout=T):
         win.act_solve.trigger()
     assert not win.notice.isVisible() and win.vmin == pytest.approx([1.0, 1.0], abs=1e-3)
-    assert win.color_mode.currentIndex() == 1
+    assert win.color_mode.currentIndex() == COLOR_VOLTAGE
 
     # OK without a change is no edit
     depth = len(win.project.session.undo_stack)

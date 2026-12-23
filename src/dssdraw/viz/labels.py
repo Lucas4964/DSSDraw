@@ -1,10 +1,11 @@
-"""Texts beside the buses and elements of the diagram.
+"""Texts beside the buses and elements of the diagram: the names of the buses, those of the
+elements and the calculated values, each in its colour.
 
 Each one takes the first free place around what it names: not over a symbol, a bus marker
 or a text placed before it (the buses come first), and over a line only if there is no
-other.  What finds no place is left out, so the texts come and go with the zoom.  Places are chosen for an area around
-the view, which serves until the view leaves it: panning does not make the texts move.
-While something is dragged, its texts go along and the others stay.
+other.  What finds no place is left out, so the texts come and go with the zoom.  Places are
+chosen for an area around the view, which serves until the view leaves it: panning does not
+make the texts move.  While something is dragged, its texts go along and the others stay.
 """
 
 from __future__ import annotations
@@ -24,8 +25,7 @@ MAX_PICTURES = 4000                  # texts kept drawn
 SHORTEST_LINE_PX = 34.0
 AROUND = 0.25                        # how much of a view the area goes beyond each side of it
 CELL_PX = 2.0                        # precision of the free places
-BUS_INK, ELEMENT_INK, PAPER = QColor("#1d3557"), QColor("#495057"), QColor("#ffffff")
-
+BUS_INK, ELEMENT_INK, VALUE_INK, PAPER = "#800000", "#000080", "#008000", "#ffffff"
 
 BUS, SYMBOL, SEGMENT = range(3)
 
@@ -54,14 +54,16 @@ class Labels:
         self.serial = 0                          # changes with the places
         self._metrics: QFontMetricsF | None = None
         self._widths: dict[str, float] = {}
-        self._pictures: dict[tuple[str, bool], QPixmap] = {}
+        self._pictures: dict[tuple[str, str], QPixmap] = {}
         self._dpr = 1.0
         self.set_texts(None, None)
 
-    def set_texts(self, bus: list[str] | None, elem: list[str] | None, short: list[str] | None = None) -> None:
+    def set_texts(self, bus: list[str] | None, elem: list[str] | None, short: list[str] | None = None,
+                  values: bool = False) -> None:
         """The text of each bus and element ("" for none); ``short``: what to write beside an
-        element if its text does not fit."""
+        element if its text does not fit; ``values``: they are results, not names."""
         self.bus, self.elem = bus, elem
+        self.inks = (VALUE_INK, VALUE_INK) if values else (BUS_INK, ELEMENT_INK)
         self.short = short if short is not None else elem
         self._named_bus, self._named_elem = (np.array([bool(t) for t in texts], bool) if texts is not None else None
                                              for texts in (bus, elem))
@@ -115,13 +117,9 @@ class Labels:
         room = _Room(x0, y0, px, area)
         near_bus = np.flatnonzero(within(net.bus_x, net.bus_y)) if buses else np.empty(0, np.int64)
         near_sym = np.flatnonzero(shown & within(net.sym_x, net.sym_y))
-        # half width and height of the symbols, as they are turned, in pixels
-        r = net.radius(px)[near_sym] / px
-        along, across = r * net.reach[net.kind[near_sym]], r * np.where(net.model.elem_nbus[near_sym] > 2, 1.6, 1.0)
-        c, s = np.abs(np.cos(net.sym_angle[near_sym])), np.abs(np.sin(net.sym_angle[near_sym]))
-        half_w, half_h = c * along + s * across, s * along + c * across
-        for x, y, w, h in zip(net.sym_x[near_sym].tolist(), net.sym_y[near_sym].tolist(), half_w.tolist(), half_h.tolist()):
-            room.take(x, y, -w, -h, 2 * w, 2 * h)
+        boxes = np.stack(net.box(near_sym, net.radius(px)[near_sym] / px), axis=1)       # of the symbols, in pixels
+        for x, y, (l, t, r, b) in zip(net.sym_x[near_sym].tolist(), net.sym_y[near_sym].tolist(), boxes.tolist()):
+            room.take(x, y, l, t, r - l, b - t)
         for x, y in zip(net.bus_x[near_bus].tolist(), net.bus_y[near_bus].tolist()):
             room.take(x, y, -3, -3, 6, 6)
 
@@ -134,7 +132,7 @@ class Labels:
         if self.elem is not None:
             on = np.flatnonzero(self._named_elem[near_sym])
             on = on[np.argsort(net.model.elem_role[near_sym[on]] == ATTACHED, kind="stable")]     # controls last
-            wanted += self._beside_symbols(net, near_sym[on], half_w[on], half_h[on])
+            wanted += self._beside_symbols(net, near_sym[on], boxes[on])
             wanted += self._along_lines(net, within, shown, px)
         out: list[Label] = []
         for texts, kind, of, x, y, around in wanted:
@@ -158,23 +156,23 @@ class Labels:
     @staticmethod
     def _wires(net, px: float, shown: np.ndarray, area: QRectF, near_sym: np.ndarray) -> np.ndarray:
         """Ends (x1, y1, x2, y2) of the lines and wires of an area, one row each."""
-        sh = near_sym[net.model.elem_role[near_sym] == SHUNT]
-        return np.concatenate([net.segment_ends(np.flatnonzero(net._segments_in(area)), px, shown), net.shunt_wires(sh, px)]).T
+        sh, at = near_sym[net.model.elem_role[near_sym] == SHUNT], net.in_scene(px)
+        return np.concatenate([net.segment_ends(np.flatnonzero(net._segments_in(area)), at, shown), net.shunt_wires(sh, at)]).T
 
-    def _beside_symbols(self, net, e, half_w, half_h) -> list[tuple]:
+    def _beside_symbols(self, net, e, boxes) -> list[tuple]:
         if len(e) > MAX_LABELS:
             return []
         out = []
-        for i, rx, ry, a in zip(e.tolist(), half_w.tolist(), half_h.tolist(), net.sym_angle[e].tolist()):
+        for i, box, a in zip(e.tolist(), boxes.tolist(), net.sym_angle[e].tolist()):
             wires = ((-math.cos(a), -math.sin(a)),)                    # where they leave the symbol
             if net.model.elem_role[i] != SHUNT:
                 wires += ((math.cos(a), math.sin(a)),)
             out.append(((self.elem[i], self.short[i]), SYMBOL, i, float(net.sym_x[i]), float(net.sym_y[i]),
-                        lambda w, h, rx=rx, ry=ry, wires=wires: _beside_symbol(w, h, rx, ry, wires)))
+                        lambda w, h, box=box, wires=wires: _beside_symbol(w, h, box, wires)))
         return out
 
     def _along_lines(self, net, within, shown, px) -> list[tuple]:
-        if not len(net.seg_a):
+        if not len(net.seg_a) or net.step < px:                 # (from so far, only a stray long line would have one)
             return []
         e = net.seg_elem
         x, y = (net.x1 + net.x2) / 2, (net.y1 + net.y2) / 2
@@ -184,10 +182,10 @@ class Labels:
         if len(k) > MAX_LABELS:
             return []
         out = []
-        for g, i, xk, yk, nx, ny, room in zip(k.tolist(), e[k].tolist(), x[k].tolist(), y[k].tolist(), (-dy[k] / length[k]).tolist(),
-                                           (dx[k] / length[k]).tolist(), (1.5 * length[k] / px).tolist()):
-            texts = tuple(t for t in (self.elem[i], self.short[i]) if self.width(t) <= room)
-            out.append((texts, SEGMENT, g, xk, yk, lambda w, h, nx=nx, ny=ny: _beside_line(w, h, nx, ny)))
+        for g, i, xk, yk, nx, ny, long in zip(k.tolist(), e[k].tolist(), x[k].tolist(), y[k].tolist(), (-dy[k] / length[k]).tolist(),
+                                           (dx[k] / length[k]).tolist(), (length[k] / px).tolist()):
+            texts = tuple(t for t in (self.elem[i], self.short[i]) if self.width(t) <= 1.5 * long)
+            out.append((texts, SEGMENT, g, xk, yk, lambda w, h, nx=nx, ny=ny, long=long: _beside_line(w, h, nx, ny, long)))
         return out
 
     # -------------------------------------------------------------- drawing
@@ -213,7 +211,7 @@ class Labels:
 
     def _picture(self, lb: Label) -> QPixmap:
         """The text drawn once, with a thin white halo that keeps it readable over a line."""
-        key = lb.text, lb.kind == BUS
+        key = lb.text, self.inks[lb.kind != BUS]
         pm = self._pictures.get(key)
         if pm is None:
             pm = self._pictures[key] = QPixmap(math.ceil((lb.w + 2) * self._dpr), math.ceil((lb.h + 2) * self._dpr))
@@ -223,10 +221,10 @@ class Labels:
             q.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
             q.setFont(_font())
             box = QRectF(1, 1, lb.w, lb.h)
-            q.setPen(PAPER)
+            q.setPen(QColor(PAPER))
             for ox, oy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 q.drawText(box.translated(ox, oy), Qt.AlignmentFlag.AlignCenter, lb.text)
-            q.setPen(BUS_INK if key[1] else ELEMENT_INK)
+            q.setPen(QColor(key[1]))
             q.drawText(box, Qt.AlignmentFlag.AlignCenter, lb.text)
             q.end()
         return pm
@@ -280,18 +278,23 @@ def _beside_point(w, h):
     return (5, -h - 2), (5, 2), (-w - 5, -h - 2), (-w - 5, 2)
 
 
-def _beside_symbol(w, h, rx, ry, wires):
-    """Right, left, below, above, then the corners; the sides with a wire go last."""
-    rx, ry, cx, cy = rx + 2, ry + 2, 0.8 * rx, 0.8 * ry
-    places = [((1, 0), (rx, -h / 2)), ((-1, 0), (-w - rx, -h / 2)), ((0, 1), (-w / 2, ry)), ((0, -1), (-w / 2, -h - ry)),
-              ((0.7, 0.7), (cx, cy)), ((0.7, -0.7), (cx, -h - cy)), ((-0.7, 0.7), (-w - cx, cy)),
-              ((-0.7, -0.7), (-w - cx, -h - cy))]
+def _beside_symbol(w, h, box, wires):
+    """Right, left, below, above, then the corners; the sides with a wire go last.
+    ``box``: left, top, right and bottom of the symbol from its centre."""
+    l, t, r, b = box
+    x, y = (l + r) / 2, (t + b) / 2                      # its middle
+    places = [((1, 0), (r + 2, y - h / 2)), ((-1, 0), (l - 2 - w, y - h / 2)), ((0, 1), (x - w / 2, b + 2)),
+              ((0, -1), (x - w / 2, t - 2 - h)), ((0.7, 0.7), (0.8 * r, 0.8 * b)), ((0.7, -0.7), (0.8 * r, 0.8 * t - h)),
+              ((-0.7, 0.7), (0.8 * l - w, 0.8 * b)), ((-0.7, -0.7), (0.8 * l - w, 0.8 * t - h))]
     return [at for (ux, uy), at in sorted(places, key=lambda p: any(p[0][0] * x + p[0][1] * y > 0.75 for x, y in wires))]
 
 
-def _beside_line(w, h, nx, ny):
+def _beside_line(w, h, nx, ny, long):
+    """On both sides of its middle, then somewhat nearer to one of its ends."""
     d = abs(nx) * w / 2 + abs(ny) * h / 2 + 4
-    return tuple((s * nx * d - w / 2, s * ny * d - h / 2) for s in (-1, 1))
+    along = max(long - abs(ny) * w - abs(nx) * h, 0.0) / 2
+    return tuple((s * nx * d + k * along * ny - w / 2, s * ny * d - k * along * nx - h / 2)
+                 for k in (0.0, 0.5, -0.5, 0.9, -0.9) for s in (-1, 1))
 
 
 # ------------------------------------------------------------------ what they say
@@ -337,16 +340,18 @@ def bus_values(vmin: np.ndarray, vmax: np.ndarray) -> list[str]:
             for lo, hi in zip(vmin.tolist(), vmax.tolist())]
 
 
+def element_value(m: CircuitModel, i: int, kw: dict[str, float], kvar: dict[str, float], loading: dict[str, float]) -> str:
+    """Power, and how loaded it is (each by the name of the element, in small letters).  Loads
+    show what they take, sources and generators what they give; capacitors and reactors on one
+    bus, their kvar."""
+    name = m.elem_names[i].lower()
+    if name not in kw or m.elem_role[i] == ATTACHED:
+        return ""
+    if m.elem_role[i] == SHUNT and m.elem_class[i].lower() in ("capacitor", "reactor"):
+        return power(abs(kvar.get(name, 0.0)), "var")
+    pct = loading.get(name)
+    return power(kw[name]) + (f", {pct:.0f}%" if pct is not None and pct == pct else "")
+
+
 def element_values(m: CircuitModel, kw: dict[str, float], kvar: dict[str, float], loading: dict[str, float]) -> list[str]:
-    """Power, and how loaded it is.  Loads show what they take, sources and generators what they
-    give; capacitors and reactors on one bus, their kvar."""
-    out = [""] * len(m.elem_names)
-    for name, p in kw.items():
-        i = m.elem_index.get(name.lower())
-        if i is not None and m.elem_role[i] != ATTACHED:
-            if m.elem_role[i] == SHUNT and m.elem_class[i].lower() in ("capacitor", "reactor"):
-                out[i] = power(abs(kvar.get(name, 0.0)), "var")
-                continue
-            pct = loading.get(name)
-            out[i] = power(p) + (f", {pct:.0f}%" if pct is not None and pct == pct else "")
-    return out
+    return [element_value(m, i, kw, kvar, loading) for i in range(len(m.elem_names))]

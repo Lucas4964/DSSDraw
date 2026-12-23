@@ -10,10 +10,10 @@ from PyQt6.QtGui import QBrush, QColor, QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsItem
 
 from ..model.circuit import ATTACHED, LINE, NO_ROLE
-from .network import SELECT_COLOR, NetworkItem, view_of
+from .network import FRAME_COLOR, NetworkItem, view_of
 
-AWAY_PX, HALF_PX, PICK_PX = 18.0, 4.0, 7.0        # from the bus; half its size; how near a click must be
-SHORTEST_PX = 9.0                                 # nearer than this to the bus it would cover it
+AWAY_PX, HALF_PX, PICK_PX = 14.0, 3.0, 7.0        # from the bus; half its size; how near a click must be
+SHORTEST_PX = 6.0                                 # nearer than this to the bus it would cover it
 
 
 @dataclass
@@ -52,7 +52,7 @@ class HandleItem(QGraphicsItem):
         if e is None or n.model is None:
             return []
         out = []
-        lines = n.element_lines(e, px, n.detail(view, px).shown)
+        lines = n.element_lines(e, n.in_scene(px), n.detail(view, px).shown)
         m = n.model
         line = m.elem_role[e] == LINE
         if line:
@@ -82,7 +82,7 @@ class HandleItem(QGraphicsItem):
         if self.elem is None:
             return
         px = 1.0 / max(option.levelOfDetailFromTransform(painter.worldTransform()), 1e-12)
-        pen = QPen(SELECT_COLOR, 1.8)
+        pen = QPen(FRAME_COLOR, 1.5)
         pen.setCosmetic(True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(pen)

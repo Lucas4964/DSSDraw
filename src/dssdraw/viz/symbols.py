@@ -18,11 +18,18 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 
 from ..model.circuit import ATTACHED, LINE, NO_ROLE, SHUNT, CircuitModel, nodes_of
 
 R = 16.0
+
+
+def circle_points(n: int) -> np.ndarray:
+    """Unit polygon with ``n`` sides as segments (n, 4)."""
+    a = np.arange(n + 1) * (2 * np.pi / n)
+    x, y = np.cos(a), np.sin(a)
+    return np.stack([x[:-1], y[:-1], x[1:], y[1:]], axis=1)
 
 
 @dataclass
@@ -37,6 +44,9 @@ class Symbol:
     ports: tuple = ((-R, 0.0), (R, 0.0))              # where the wires of the terminals end
     reach: float = 1.0                                # half length along the axis, in radii
     free: bool = False                                # turns to any angle beside a bus (else by quarters)
+    bold: bool = True                                 # its texts
+    gap: tuple = (0.0, 0.0)                           # on a line: the part of the axis it takes from it
+    paper: np.ndarray | None = None                   # upright polygon that hides what is behind it
 
     def __post_init__(self):
         self.seg_array = np.array(self.segs, float).reshape(-1, 5)
@@ -44,6 +54,11 @@ class Symbol:
         self.sign_array = np.array(self.signs, float).reshape(-1, 7)
         self.circle_array = np.array(self.circles, float).reshape(-1, 4)
         self.port_array = np.array([*self.ports, self.ports[-1]][:3], float)
+        # points around it: of what turns with the symbol, and of what stays upright
+        ring = circle_points(16)[:, :2]
+        self.outline = np.concatenate([self.seg_array[:, :4].reshape(-1, 2), *(ring * r + (x, y) for x, y, r, _s in self.circles),
+                                       *(np.array(p, float) for p in self.fills), np.zeros((1, 2))])
+        self.upright_outline = np.concatenate([self.up_array[:, 2:6].reshape(-1, 2), np.zeros((1, 2))])
 
 
 def _path(pts, side=0):
@@ -69,9 +84,13 @@ def _hang(segs, shift=0.0):
     return [(y1 - shift, -x1, y2 - shift, -x2, s) for x1, y1, x2, y2, s in segs]
 
 
-def _box(name, label, w=22.0, h=14.0, size=13.0):
+def _corners(w, h):
+    return np.array([(-w, -h), (w, -h), (w, h), (-w, h)], float)
+
+
+def _box(name, label, w=18.5, h=10.0, size=13.5):
     return Symbol(name, upright=_rect(-w, -h, 2 * w, 2 * h), texts=[(label, 0, 0, size)],
-                  ports=((-w, 0), (w, 0)), reach=w / R)
+                  ports=((-w, 0), (w, 0)), reach=w / R, bold=False, paper=_corners(w, h))
 
 
 def _wye(u, v, side=0):
@@ -103,9 +122,9 @@ _ALL = [
     Symbol("auto", circles=[(0, 0, 15, 0)], segs=_path(_BEZIER, 1), ports=((-15, 0), (28, 0)), reach=1.6),
     # a switch in its actual state: closed (the line itself is the blade), or blade lifted
     Symbol("switch", circles=[(-16, 0, 3, 0)], segs=[(16, -9, 16, 9, 0)],
-           ports=((-13, 0), (16, 0))),
+           ports=((-13, 0), (16, 0)), gap=(-19, -13)),
     Symbol("switch_open", circles=[(-16, 0, 3, 0)], segs=[(-14, -2, 13, -18, 0), (16, -9, 16, 9, 0)],
-           ports=((-19, 0), (16, 0))),
+           ports=((-19, 0), (16, 0)), gap=(-19, 16)),
     Symbol("fuse", segs=_rect(-18, -8, 36, 16), ports=((-18, 0), (18, 0)), reach=1.1),
     Symbol("breaker", segs=[(-6, -6, 6, 6, 0), (-6, 6, 6, -6, 0)], ports=((0, 0), (0, 0)), reach=0.7),
     Symbol("vsource", circles=[(0, 0, 16, 0)], upright=_wave(0, 0, 20, 7)),
@@ -134,9 +153,9 @@ _ALL = [
     Symbol("fault", segs=_hang(_path([(0, -16), (-9, 3), (7, -1), (-3, 18)]) + [(-8, 11, -3, 18, 0), (4, 14, -3, 18, 0)]),
            ports=((-16, 0), (18, 0)), free=True),
     Symbol("energymeter", upright=_rect(-17, -17, 34, 34) + [(-17, -8, 17, -8, 0)], texts=[("Wh", 0, 5, 14)],
-           ports=((-17, 0), (17, 0))),
+           ports=((-17, 0), (17, 0)), paper=_corners(17, 17)),
     Symbol("monitor", upright=_rect(-17, -17, 34, 34) + _path([(-12, 7), (-6, -7), (0, 7), (6, -7), (12, 7)]),
-           ports=((-17, 0), (17, 0))),
+           ports=((-17, 0), (17, 0)), paper=_corners(17, 17)),
     Symbol("sensor", circles=[(0, 0, 16, 0)], texts=[("V,A", 0, 0, 12)]),
 ]
 SYMBOLS: list[Symbol] = list(_ALL)
@@ -254,13 +273,6 @@ def symbol_kinds(m: CircuitModel) -> np.ndarray:
     return out
 
 
-def circle_points(n: int) -> np.ndarray:
-    """Unit polygon with ``n`` sides as segments (n, 4)."""
-    a = np.arange(n + 1) * (2 * np.pi / n)
-    x, y = np.cos(a), np.sin(a)
-    return np.stack([x[:-1], y[:-1], x[1:], y[1:]], axis=1)
-
-
 def draw(painter: QPainter, kind: int, x: float, y: float, radius: float, angle: float = 0.0,
          color: QColor = QColor("#2b2d42"), width: float = 1.4) -> None:
     """Draw one symbol with plain painter calls (icons and previews)."""
@@ -293,62 +305,20 @@ def draw_texts(painter: QPainter, items, color: QColor | None = None) -> None:
     painter.save()
     painter.resetTransform()
     font = QFont(painter.font())
-    font.setBold(True)
-    size = -1
+    now = None
     for it in items:
         s, x, y, radius = it[:4]
         k = radius * scale / R
         p = t.map(QPointF(x, y))
         painter.setPen(it[4] if len(it) > 4 else color)
         for text, u, v, h in s.texts:
-            px = max(int(round(h * k)), 1)
-            if px != size:
-                size = px
-                font.setPixelSize(px)
+            size = max(int(round(h * k)), 1), s.bold
+            if size != now:
+                now = size
+                font.setPixelSize(size[0])
+                font.setBold(size[1])
                 painter.setFont(font)
             w = 60 * k
             painter.drawText(QRectF(p.x() + u * k - w, p.y() + v * k - h * k, 2 * w, 2 * h * k),
                              Qt.AlignmentFlag.AlignCenter, text)
     painter.restore()
-
-
-def icon(kind: int, size: int = 24, color: str = "#2b2d42") -> QIcon:
-    pm = QPixmap(size * 2, size * 2)
-    pm.setDevicePixelRatio(2)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    s = SYMBOLS[kind]
-    draw(p, kind, size / 2, size / 2, 0.46 * size / max(s.reach, 1.0), 0.0, QColor(color), 1.3)
-    p.end()
-    return QIcon(pm)
-
-
-def tool_icon(name: str, color, size: int = 26) -> QIcon:
-    """Icons of the tools that are not elements: ``select``, ``pan`` and ``line``."""
-    pm = QPixmap(size * 2, size * 2)
-    pm.setDevicePixelRatio(2)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(size / 26, size / 26)
-    ink = QColor(color)
-    pen = QPen(ink, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    if name == "select":                                       # a pointer
-        p.setBrush(ink)
-        p.drawPolygon(QPolygonF([QPointF(*q) for q in ((8, 4), (8, 20), (12, 16), (14.7, 22), (17, 21), (14.4, 15.2),
-                                                       (20, 15))]))
-    elif name == "pan":                                        # four arrows
-        for ux, uy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            tip = QPointF(13 + 9.5 * ux, 13 + 9.5 * uy)
-            p.drawLine(QPointF(13, 13), tip)
-            for side in (1, -1):
-                p.drawLine(tip, tip + QPointF(-3 * ux + 3 * side * uy, -3 * uy + 3 * side * ux))
-    else:                                                      # two buses and a line
-        p.drawLine(QPointF(5, 20), QPointF(21, 6))
-        p.setBrush(ink)
-        for x, y in ((5, 20), (21, 6)):
-            p.drawRect(QRectF(x - 2, y - 2, 4, 4))
-    p.end()
-    return QIcon(pm)

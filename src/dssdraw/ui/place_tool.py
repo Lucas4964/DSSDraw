@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from ..layout.elements import SYMBOL, free_spot
+from ..layout.elements import free_spot, series_size, shunt_size
 from ..model.circuit import SERIES, SHUNT
 from ..project import connection
 from ..project.operations import terminal_count
@@ -203,14 +203,14 @@ class PlaceTool(QObject):
         if self.terminals < 2:
             t = terminals[0]
             d = math.hypot(spot[0] - t.x, spot[1] - t.y)
-            r = min(SYMBOL * u, max(0.33 * d, 0.03 * u))
+            r = float(shunt_size(d, u))
             return Shape([(t.x, t.y, *spot)], (self.kind, *spot, r, math.atan2(spot[1] - t.y, spot[0] - t.x)), dots)
         a, b = terminals
         line = (a.x, a.y, b.x, b.y)
         if self.kind is None:
             return Shape([line], None, dots)
         length = math.hypot(b.x - a.x, b.y - a.y)
-        r = min(max(0.2 * length, 0.25 * SYMBOL * u), SYMBOL * u)
+        r = float(series_size(length, u))
         return Shape([line], (self.kind, (a.x + b.x) / 2, (a.y + b.y) / 2, r, math.atan2(b.y - a.y, b.x - a.x)), dots)
 
     def refresh(self) -> None:

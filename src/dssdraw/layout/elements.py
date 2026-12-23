@@ -10,11 +10,14 @@
   (``fixed``: it follows the line and cannot be moved on its own).
 
 ``overrides`` (sidecar positions, by ``class.name``) replace computed positions.
+Distances and sizes are in steps of the grid (:func:`grid_step`), so every circuit has the
+same proportions; where two buses are near each other the symbols get smaller.
 Everything is vectorized except ``ATTACHED`` and parallel elements, which are few.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -22,9 +25,10 @@ import numpy as np
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
 
 INLINE_CLASSES = {"fuse", "relay", "recloser"}     # drawn on the line they protect
+METERS = {"monitor", "energymeter", "sensor"}
 DOWN = 1.5 * np.pi
-MARGIN, PITCH = np.radians(35.0), np.radians(50.0)  # fan of shunts: to the branches, between symbols
-SYMBOL = 0.15              # symbol radius, in units
+MARGIN, PITCH = np.radians(35.0), np.radians(55.0)  # fan of shunts: to the branches, between symbols
+HANG, SYMBOL = 3.0, 1.3    # in grid steps: from a bus to its symbols, radius of a symbol with room
 _FRACTIONS = (0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6, 0.2, 0.8)
 
 
@@ -48,6 +52,26 @@ def typical_unit(m: CircuitModel, x: np.ndarray, y: np.ndarray) -> float:
     return 2.5                                      # a new circuit is shown 10 units wide
 
 
+def grid_step(unit: float) -> float:
+    """Spacing of the grid: a round number, about eight of them in a typical line.  It takes
+    ten pixels at a zoom of 100 %."""
+    k = unit / 8.0
+    power = 10.0 ** math.floor(math.log10(k))
+    return min((s * power for s in (1.0, 2.0, 2.5, 5.0, 10.0)), key=lambda s: abs(math.log(s / k)))
+
+
+def series_size(length, unit: float):
+    """Symbol radius of an element between two buses at this distance."""
+    s = SYMBOL * grid_step(unit)
+    return np.clip(0.22 * length, 0.25 * s, s)
+
+
+def shunt_size(dist, unit: float):
+    """... and of one at this distance from its bus."""
+    s = SYMBOL * grid_step(unit)
+    return np.clip(0.435 * dist, 0.25 * s, s)
+
+
 def place(m: CircuitModel, bx: np.ndarray, by: np.ndarray, unit: float,
           overrides: dict[str, tuple[float, float]] | None = None) -> Placement:
     n = len(m.elem_names)
@@ -67,7 +91,10 @@ def place(m: CircuitModel, bx: np.ndarray, by: np.ndarray, unit: float,
     _place_shunts(m, p, bx, by, unit)
     _override(p, {i: v for i, v in movable.items() if role[i] == SHUNT})
     sh = np.flatnonzero((role == SHUNT) & (ends[:, 0] >= 0))
-    p.angle[sh] = np.arctan2(p.y[sh] - by[ends[sh, 0]], p.x[sh] - bx[ends[sh, 0]])
+    dx, dy = p.x[sh] - bx[ends[sh, 0]], p.y[sh] - by[ends[sh, 0]]
+    p.angle[sh] = np.arctan2(dy, dx)
+    own = p.stored[sh]
+    p.size[sh[own]] = shunt_size(np.hypot(dx, dy)[own], unit)
     place_attached(m, p, bx, by, unit, {i: v for i, v in movable.items() if role[i] == ATTACHED})
     return p
 
@@ -89,7 +116,7 @@ def _place_series(m: CircuitModel, p: Placement, bx, by, unit) -> None:
     length = np.hypot(dx, dy)
     p.angle[s] = np.arctan2(dy, dx)
     p.x[s], p.y[s] = (bx[a] + ex) / 2, (by[a] + ey) / 2
-    p.size[s] = np.clip(0.2 * length, 0.25 * SYMBOL * unit, SYMBOL * unit)
+    p.size[s] = series_size(length, unit)
 
     # parallel elements (same pair of buses): side by side; a line between them keeps the middle
     br = np.sort(np.stack([m.branch_b1, m.branch_b2], axis=1), axis=1)
@@ -109,7 +136,7 @@ def _place_series(m: CircuitModel, p: Placement, bx, by, unit) -> None:
         if len(sym) + lines < 2:
             continue
         done.update(sym)
-        pitch = 4.8 if controlled.intersection(sym) else 2.8          # room for a control between them
+        pitch = 5.8 if controlled.intersection(sym) else 2.8          # room for a control between them
         for k, e in enumerate(sym):
             off = (k // 2 + 1) * (1 if k % 2 == 0 else -1) if lines else k - (len(sym) - 1) / 2
             ref = p.angle[e] if int(m.elem_ends[e, 0]) <= int(m.elem_ends[e, 1]) else p.angle[e] + np.pi
@@ -176,15 +203,22 @@ def _place_shunts(m: CircuitModel, p: Placement, bx, by, unit) -> None:
     below = (down >= MARGIN) & (w - down >= MARGIN) & (hi > lo)
     centre = np.where(below, np.clip(down, lo, np.maximum(lo, hi)), w / 2)
     ang = s0 + centre + (slot % per - (in_ring - 1) / 2) * PITCH
-    dist = np.clip(0.45 * np.where(np.isfinite(reach[bus]), reach[bus], unit), 0.1 * unit, 0.45 * unit)
+    dist = _hang(reach[bus], unit)
     r = dist * (1 + 0.8 * ring)
     p.x[sh], p.y[sh] = bx[bus] + r * np.cos(ang), by[bus] + r * np.sin(ang)
-    p.size[sh] = 0.33 * dist
+    p.size[sh] = shunt_size(dist, unit)
+
+
+def _hang(reach, unit: float):
+    """Distance from a bus to its symbols; ``reach``: to the nearest bus connected to it."""
+    g = grid_step(unit)
+    return np.clip(0.5 * reach, 0.8 * g, HANG * g)
 
 
 def place_attached(m: CircuitModel, p: Placement, bx, by, unit,
                    moved: dict[int, tuple[float, float]], only: set[int] | None = None) -> None:
     """Controls and meters, beside their target (``only``: just those of these targets)."""
+    full = SYMBOL * grid_step(unit)
     on_line: dict[int, list[int]] = {}
     beside: dict[int, int] = {}
     for i, t in m.elem_target.items():
@@ -194,16 +228,17 @@ def place_attached(m: CircuitModel, p: Placement, bx, by, unit,
         line = m.elem_role[t] == LINE
         if not line and np.isnan(p.x[t]) or line and a < 0:
             continue
-        inline = line and m.elem_class[i].lower() in INLINE_CLASSES
-        p.size[i], p.angle[i], p.fixed[i] = (0.75 if inline else 0.6) * SYMBOL * unit, 0.0, False
+        low = m.elem_class[i].lower()
+        inline = line and low in INLINE_CLASSES
+        most, p.angle[i], p.fixed[i] = (0.75 if inline else 0.8 if low in METERS else 1.0) * full, 0.0, False
         if line:
             dx, dy = bx[b] - bx[a], by[b] - by[a]
             length = float(np.hypot(dx, dy))
             axis = float(np.arctan2(dy, dx))
-            p.size[i] = min(p.size[i], max(0.15 * length, 0.03 * unit))
+            p.size[i] = min(most, max(0.2 * length, 0.25 * full))
         else:
             axis = float(p.angle[t])
-            p.size[i] = min(p.size[i], 0.65 * p.size[t]) or p.size[i]
+            p.size[i] = min(most, float(p.size[t])) or most
         if inline:
             seen = on_line.setdefault(t, [])
             taken = 1 if m.elem_switch[t] else 0
@@ -234,7 +269,7 @@ def free_spot(m: CircuitModel, p: Placement, bx, by, unit: float, bus: int | Non
     """A place for one more symbol beside a bus (``None``: a new bus at ``at``): below it
     if possible, away from its branches and from the symbols already there."""
     x0, y0 = at
-    dirs, reach = np.empty(0), unit
+    dirs, reach = np.empty(0), math.inf
     if bus is not None:
         far, near = [], []
         for a, b in ((m.branch_b1, m.branch_b2), (m.branch_b2, m.branch_b1)):
@@ -246,8 +281,8 @@ def free_spot(m: CircuitModel, p: Placement, bx, by, unit: float, bus: int | Non
             near.append(np.hypot(bx[b[k]] - x0, by[b[k]] - y0))
         dirs, near = np.concatenate(far), np.concatenate(near)
         near = near[near > 0]
-        reach = float(near.min()) if len(near) else unit
-    dist = float(np.clip(0.45 * reach, 0.1 * unit, 0.45 * unit))
+        reach = float(near.min()) if len(near) else math.inf
+    dist = float(_hang(reach, unit))
     ok = ~np.isnan(p.x) & (np.hypot(p.x - x0, p.y - y0) < 6 * dist)
     sx, sy = np.r_[p.x[ok], [t[0] for t in taken]], np.r_[p.y[ok], [t[1] for t in taken]]
     for ring in (1.0, 1.8, 2.6):

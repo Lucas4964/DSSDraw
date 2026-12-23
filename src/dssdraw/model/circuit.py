@@ -50,7 +50,7 @@ class CircuitModel:
     bus_x: np.ndarray              # engine coordinates
     bus_y: np.ndarray
     bus_defined: np.ndarray        # engine CoordDefined
-    bus_kvbase: np.ndarray
+    bus_kvbase: np.ndarray         # to neutral, as in the engine
     bus_nodes: list[tuple[int, ...]]
     elem_names: list[str]          # full names "Class.name" as the engine reports them
     elem_specs: list[tuple[str, ...]]   # terminal bus specs (with node lists)
@@ -98,6 +98,7 @@ class CircuitModel:
 
     def _index(self) -> None:
         self.bus_index = {b.lower(): i for i, b in enumerate(self.bus_names)}
+        self.bus_kv = np.asarray(self.bus_kvbase, float) * 3 ** 0.5             # between lines, as in ``Set VoltageBases``
         self.elem_index = {e.lower(): i for i, e in enumerate(self.elem_names)}
         self.elem_class = [e.split(".", 1)[0] for e in self.elem_names]
         virtual: dict[str, int] = {}

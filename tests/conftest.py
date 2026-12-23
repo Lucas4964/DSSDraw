@@ -50,10 +50,13 @@ def corpus_available() -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _own_settings(tmp_path, monkeypatch):
-    """The tests never read or change the user's preferences, recovery copies or log."""
-    monkeypatch.setenv("DSSDRAW_SETTINGS", str(tmp_path / "settings.ini"))
-    monkeypatch.setenv("DSSDRAW_DATA", str(tmp_path / "dssdraw-data"))
+def _own_settings(tmp_path_factory, monkeypatch):
+    """The tests never read or change the user's preferences, recovery copies or log.  What they
+    drag stays exactly where the mouse leaves it (test_view.py turns the grid on)."""
+    own = tmp_path_factory.mktemp("own")
+    (own / "settings.ini").write_text("[view]\nsnap=false\n")
+    monkeypatch.setenv("DSSDRAW_SETTINGS", str(own / "settings.ini"))
+    monkeypatch.setenv("DSSDRAW_DATA", str(own / "dssdraw-data"))
 
 
 @pytest.fixture(autouse=True)

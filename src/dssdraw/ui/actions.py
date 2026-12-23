@@ -61,17 +61,18 @@ class Actions(QObject):
         add("status_bar", tr("&Status bar"), lambda on: w.statusBar().setVisible(on), check=True, always=True)
         w.act_status_bar.setChecked(True)
         add("zoom_in", tr("Zoom &in"), lambda: w.canvas.zoom_by(1.25), "zoom_in", "Ctrl++", drawing)
+        w.act_zoom_in.setShortcuts([QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")])
         add("zoom_out", tr("Zoom &out"), lambda: w.canvas.zoom_by(1 / 1.25), "zoom_out", "Ctrl+-", drawing)
-        add("fit", tr("&Fit"), w.canvas.fit, "fit", "F", drawing, tip=tr("The whole circuit in the window"))
+        add("fit", tr("&Fit"), lambda: w.canvas.fit(), "fit", "F", drawing, tip=tr("The whole circuit in the window"))
         add("lock", tr("&Lock"), None, "unlock", check=True, tip=tr("Lock the drawing: nothing moves or is deleted by accident"))
         w.act_lock.setIcon(icons.two_state("unlock", "lock"))
-        add("grid", tr("&Grid"), w.canvas.set_grid, "", check=True, always=True)
-        add("snap", tr("S&nap to the grid"), w.canvas.set_snap, "", check=True, always=True)
+        add("grid", tr("&Grid"), lambda on: w.set_view(grid=on), "", check=True, always=True)
+        add("snap", tr("S&nap to the grid"), lambda on: w.set_view(snap=on), "", check=True, always=True)
         add("select", tr("&Select"), lambda: w._use_mode("select"), "select", "S", drawing, check=True,
             tip=tr("Select and move"))
         add("pan", tr("&Pan"), w._on_pan_tool, "pan", "H", drawing, check=True,
             tip=tr("Drag to move the view; also with the right or the middle button, or Space + drag"))
-        add("options", tr("&Options..."), None, "settings")
+        add("options", tr("&Options..."), w.options_dialog, "settings", always=True)
         # OpenDSS
         add("circuit", tr("Se&ttings..."), w.circuit_dialog, "settings", "F3", tip=tr("Source, frequency and voltage bases"))
         add("solve", tr("&Solve"), w.solve, "solve", "F2")
@@ -84,7 +85,7 @@ class Actions(QObject):
             tip=tr("The lists or matrices of the selected object, in a table"))
         add("console", tr("&Console"), lambda: w.console_dock.open(w.console.inp), "console", always=True)
         add("messages", tr("&Messages"), lambda: w.messages_dock.open(), "messages", always=True)
-        add("map", tr("&Map"), None, "map", "Ctrl+M")
+        add("map", tr("&Map"), w.show_map, "map", "Ctrl+M", always=True, tip=tr("The whole circuit in small, to move over it"))
         add("component", tr("&Component"), w.open_properties, "component", always=True)
         add("keys", tr("&Keys and mouse"), w.show_keys, "help", "F1", always=True)
         add("about", tr("&About dssdraw"), w.show_about, "about", always=True)
@@ -92,6 +93,8 @@ class Actions(QObject):
         w.draw_actions = {cls: self._draw_action(cls, key) for cls, key in DRAW_KEYS.items()}
         self._menus()
         self._toolbar()
+        w.status.zoom_out.setDefaultAction(w.act_zoom_out)
+        w.status.zoom_in.setDefaultAction(w.act_zoom_in)
         for b, a in ((w.side.simulation.settings_button, w.act_circuit), (w.side.simulation.results_button, w.act_results)):
             b.setIcon(a.icon())
             b.setToolTip(a.toolTip())

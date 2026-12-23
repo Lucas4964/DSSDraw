@@ -150,7 +150,7 @@ def test_reconnect_by_dragging_a_terminal(qtbot, window, case_copy):  # noqa: F8
     # over a handle the pointer changes; the wire follows it, and a bus attracts it
     grip = _handles(win)["611"]
     mouse.move(view, grip)
-    assert view.viewport().cursor().shape() == Qt.CursorShape.PointingHandCursor
+    assert view.viewport().cursor().shape() == Qt.CursorShape.CrossCursor and "another bus" in win.status.hint.text()
     mouse.press(view, grip)
     mouse.move(view, grip + QPoint(60, 40), mouse.LEFT)
     (x1, y1, _x, _y), = win.scene.ghost.shapes[0].wires

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QGraphicsItem
 from . import symbols
 from .network import CAP_PX
 
-GHOST = QColor("#e85d04")
+GHOST = QColor("#00a000")
 
 
 @dataclass
@@ -52,7 +52,7 @@ class GhostItem(QGraphicsItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         px = 1.0 / max(option.levelOfDetailFromTransform(painter.worldTransform()), 1e-12)
         for s in self.shapes:
-            pen = QPen(self.color, 1.8)
+            pen = QPen(self.color, 1.5)
             pen.setCosmetic(True)
             pen.setStyle(Qt.PenStyle.DashLine)
             painter.setPen(pen)
@@ -61,18 +61,17 @@ class GhostItem(QGraphicsItem):
                 painter.drawLines([QLineF(*w) for w in s.wires])
             if s.symbol is not None:
                 kind, x, y, radius, angle = s.symbol
-                symbols.draw(painter, kind, x, y, min(radius, CAP_PX * px), angle, self.color, 1.8)
+                symbols.draw(painter, kind, x, y, min(radius, CAP_PX * px), angle, self.color, 1.5)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(self.color))
-            r = 4.0 * px
             for x, y in s.dots:
-                painter.drawRect(QRectF(x - r, y - r, 2 * r, 2 * r))
+                painter.drawEllipse(QPointF(x, y), 3.2 * px, 3.2 * px)
             if s.ring is not None:
-                pen = QPen(self.color, 2.5)
+                pen = QPen(self.color, 1.5)
                 pen.setCosmetic(True)
                 painter.setPen(pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(QPointF(*s.ring), 9.0 * px, 9.0 * px)
+                painter.drawEllipse(QPointF(*s.ring), 8.0 * px, 8.0 * px)
             if s.label is not None:
                 self._draw_label(painter, *s.label)
 
@@ -81,11 +80,11 @@ class GhostItem(QGraphicsItem):
         p = painter.worldTransform().map(QPointF(x, y))
         painter.save()
         painter.resetTransform()
-        box = QFontMetricsF(painter.font()).boundingRect(text).adjusted(-5, -2, 5, 2)
-        box.moveTopLeft(p + QPointF(14, 12))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 225))
-        painter.drawRoundedRect(box, 3, 3)
-        painter.setPen(QColor("#9d3c00"))
+        box = QFontMetricsF(painter.font()).boundingRect(text).adjusted(-3, -1, 3, 1)
+        box.moveTopLeft(QPointF(round(p.x()) + 14.5, round(p.y()) + 12.5))
+        painter.setPen(QPen(QColor("#767676"), 1.0))                # like a tip of Windows
+        painter.setBrush(QColor("#ffffe1"))
+        painter.drawRect(box)
+        painter.setPen(QColor("#000000"))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()

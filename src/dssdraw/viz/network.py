@@ -5,15 +5,18 @@ would be unusable.  Instead :class:`NetworkItem` holds numpy arrays and draws
 whole groups (one pen each) from arrays that Qt reads directly
 (``sip.array``), so moving things or changing colours is a numpy operation.
 
-What is drawn:
+What is drawn, in black unless a choice or a result gives colours:
 
-* *segments*: a line goes from bus to bus; an element between buses has one wire
-  per bus, ending at its symbol;
+* *segments*: a line goes from bus to bus, with a thin stroke for each of its phases (or a
+  single one, thicker); an element between buses has one wire per bus, ending at its symbol;
 * *symbols* (:mod:`.symbols`) with the wires of single-bus elements, when they
   are big enough on the screen and not too many.  Their size follows the drawing
   up to ``CAP_PX``; below ``MIN_PX`` only the segments remain;
-* bus markers, above a zoom threshold;
+* a round dot at each bus;
 * texts beside them (:mod:`.labels`), where they fit.
+
+From near, buses and symbols sit on the centre of a pixel (:class:`Places`): thin strokes
+come out sharp.  From far, lines have a single stroke and nothing is rounded.
 
 What is left out when there is too much to draw (:class:`Detail`) is decided for the
 whole view, never for the part being repainted: Qt often repaints a few pixels only
@@ -30,7 +33,7 @@ from dataclasses import dataclass
 import numpy as np
 from PyQt6 import sip
 from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QTransform
 from PyQt6.QtWidgets import QGraphicsItem, QStyleOptionGraphicsItem
 
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
@@ -40,30 +43,39 @@ from .symbols import R, SYMBOLS, circle_points, draw_texts, symbol_kinds
 # Segment styles
 S_LINE, S_XFMR, S_SERIES, S_DISABLED, S_OPEN = 0, 1, 2, 3, 4
 
-SELECT_COLOR = QColor("#ff8c00")
-HOVER_COLOR = QColor("#4895ef")
-CAP_PX, MIN_PX = 16.0, 3.5          # symbol radius on the screen: largest, smallest drawn
+FRAME_COLOR = QColor("#00e000")     # what is selected
+CAP_PX, MIN_PX = 13.0, 3.5          # symbol radius on the screen: largest, smallest drawn
 MAX_SYMBOLS, MAX_BUSES, MAX_TEXTS, MAX_ARROWS = 1500, 1500, 700, 3000     # more than this in view: none drawn
-SIGN_PX = 11.0                      # smallest radius with wye and delta in it
+MAX_NEAR = 2000                     # more lines and wires in view: drawn as from far
+FULL_PX, CLOSE_PX, NEAR_PX = 10.0, 7.5, 5.0       # step of the grid on the screen: at 100 %; strokes nearer
+                                    # to each other below the second one, and drawn as from far below the last
+SIGN_PX = 9.0                       # smallest radius with wye and delta in it
 PICK_PX = 6.0
+NODE_PX = 2.9                       # radius of a bus
+WIRE_PX = np.array([1.1, 1.8, 2.6])               # one stroke, for one, two and three phases
+FAR_PX = np.array([1.0, 1.25, 1.6])               # ... from far
+STROKES = {2: (-1.0, 2.0), 3: (-3.0, 0.0, 3.0)}   # the thin strokes of a line, beside its middle: on whole
+CLOSER = {2: (-1.0, 1.0), 3: (-2.0, 0.0, 2.0)}    # pixels, so that they are sharp
+THIN_PX = 1.01                      # (Qt fills wider lines than 1 px much faster)
+SYMBOL_PX, SMALL_PX, SIGNS_PX = 1.3, 1.0, 1.1     # strokes of the symbols, of the small ones, of wye and delta
 
 
 def rgba(name: str) -> int:
     return QColor(name).rgba()
 
 
-DISABLED_RGBA, OPEN_RGBA, NEUTRAL_RGBA = rgba("#b8b8b8"), rgba("#9a9a9a"), rgba("#6c757d")
-ATTACHED_RGBA, BUS_RGBA = rgba("#495057"), rgba("#2b2d42")
-_KV = [(1.0, rgba("#4d908e")), (35.0, rgba("#3d5a80")), (100.0, rgba("#9c4f96"))]     # LV, MV, HV
+INK_RGBA = rgba("#000000")
+DISABLED_RGBA, OPEN_RGBA, NEUTRAL_RGBA = rgba("#b8b8b8"), rgba("#8a8a8a"), rgba("#6c757d")
+LINK_RGBA = rgba("#808080")                       # from a control to its element
+KV_LIMITS = (1.0, 35.0, 230.0)                    # kV between lines: low, medium, high and extra high voltage
+KV_COLORS = ("#4d908e", "#3d5a80", "#9c4f96", "#c1121f")
 
 
-def kv_rgba(kv: np.ndarray) -> np.ndarray:
-    """Colour by voltage level (kV base), used when no result overlay is shown."""
-    out = np.full(len(kv), rgba("#c1121f"), np.uint32)                                # EHV
-    for limit, color in reversed(_KV):
-        out[kv < limit] = color
-    out[kv <= 0] = rgba("#3d5a80")
-    return out
+def kv_rgba(kv: np.ndarray, colors=KV_COLORS) -> np.ndarray:
+    """Colour by voltage level (kV base).  Without a base: the medium voltage one."""
+    lut = np.array([rgba(c) for c in colors], np.uint32)
+    level = np.searchsorted(KV_LIMITS, kv, side="right")
+    return lut[np.where(kv <= 0, 1, level)]
 
 
 def line_array(xy: np.ndarray):
@@ -74,12 +86,32 @@ def line_array(xy: np.ndarray):
     return arr
 
 
-def _pen(color: int, width: float, style: int = S_LINE) -> QPen:
-    pen = QPen(QColor.fromRgba(int(color)), width)
+def _pen(color: int, width: float, dashed: bool = False, cap=Qt.PenCapStyle.FlatCap) -> QPen:
+    pen = QPen(QColor.fromRgba(int(color)), width, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine, cap)
     pen.setCosmetic(True)
-    if style in (S_DISABLED, S_OPEN):
-        pen.setStyle(Qt.PenStyle.DashLine)
     return pen
+
+
+@dataclass
+class Places:
+    """Where the buses and symbols are and how large the symbols: in the scene, or on the screen."""
+    bus_x: np.ndarray
+    bus_y: np.ndarray
+    sym_x: np.ndarray
+    sym_y: np.ndarray
+    radius: np.ndarray
+
+
+@dataclass
+class _Group:
+    """Segments drawn with the same pen."""
+    color: int
+    width: float                   # given by a result; 0: by the phases
+    style: int
+    phases: int                    # 1, 2 or 3 (three or more)
+    line: bool                     # from bus to bus, or the wire of a symbol
+    idx: np.ndarray
+    full: object = None            # all of them, ready to draw in the scene
 
 
 @dataclass
@@ -91,13 +123,13 @@ class Detail:
     buses: bool
     arrows: bool
     texts: bool
-    round_caps: bool
+    near: bool                     # sharp, with every stroke
     labels: list                   # labels.Label
     places: int                    # Labels.serial: which choice of places they come from
 
     @property
     def key(self) -> tuple:
-        return self.symbols, self.crowded, self.buses, self.arrows, self.texts, self.round_caps, self.places
+        return self.symbols, self.crowded, self.buses, self.arrows, self.texts, self.near, self.places
 
 
 def view_of(painter: QPainter) -> QRectF:
@@ -113,9 +145,15 @@ class NetworkItem(QGraphicsItem):
         self.model: CircuitModel | None = None
         self.extent = QRectF()                   # what the buses and symbols take
         self.area = QRectF()                     # ... and where their texts may reach
-        self._groups: list = []
+        self._groups: list[_Group] = []
+        self.step = 1.0                          # of the grid (see layout.elements)
+        self.by_level = False                    # colours by voltage level, or black
+        self.kv_colors = KV_COLORS
+        self.thick = False                       # lines with a single stroke, or one for each phase
+        self.node_size = 1.0
         self.crowded = False                     # too many symbols in the last frame: none drawn
         self._detail: tuple | None = None        # (view and scale, its Detail)
+        self._on_screen: tuple | None = None     # (transform, its Places)
         self.on_screen: tuple | None = None      # Detail.key of what the window shows now
         self._widest = 0.0                       # widest line, in pixels
         self._box: tuple | None = None           # see _extents
@@ -161,8 +199,7 @@ class NetworkItem(QGraphicsItem):
         style[opened], style[off] = S_OPEN, S_DISABLED
         self.elem_off = off
         self.seg_style = style[self.seg_elem]
-        self.elem_width = np.select([m.elem_phases == 1, m.elem_phases == 2], [1.0, 1.6], 2.4)
-        self.seg_width = self.elem_width[self.seg_elem]
+        self.wires = np.clip(m.elem_phases, 1, 3)                                    # strokes of each element
 
         self.kind = symbol_kinds(m)
         self.has_symbol = self.kind >= 0
@@ -175,13 +212,24 @@ class NetworkItem(QGraphicsItem):
         self._round = np.array([s.free or len(s.circles) > 0 and s.circles[0][:3] == (0, 0, 16) for s in SYMBOLS])
         self._boxed = np.array([len(s.upright) > 0 and not s.circles for s in SYMBOLS])
         self._ports = np.array([s.port_array for s in SYMBOLS]).reshape(n, 3, 2) / R
+        self._gap = np.array([s.gap for s in SYMBOLS], float).reshape(n, 2) / R
         self.reach = np.array([s.reach for s in SYMBOLS])
-        self.bus_level = kv_rgba(np.asarray(m.bus_kvbase, float)) if m.n_buses else np.empty(0, np.uint32)
         self._colorize()
 
-    def set_labels(self, bus: list[str] | None, elem: list[str] | None, short: list[str] | None = None) -> None:
+    def set_style(self, by_level: bool, kv_colors=KV_COLORS, thick: bool = False, node_size: float = 1.0) -> None:
+        """How the drawing looks while no result is shown (see View > Options)."""
+        if (by_level, kv_colors, thick, node_size) == (self.by_level, self.kv_colors, self.thick, self.node_size):
+            return
+        self.by_level, self.kv_colors, self.thick, self.node_size = by_level, kv_colors, thick, node_size
+        if self.model is not None:
+            self._colorize()
+            self._fill_groups()
+        self.update()
+
+    def set_labels(self, bus: list[str] | None, elem: list[str] | None, short: list[str] | None = None,
+                   values: bool = False) -> None:
         """Texts of the buses and elements (see ``Labels.set_texts``)."""
-        self.labels.set_texts(bus, elem, short)
+        self.labels.set_texts(bus, elem, short, values)
         self._detail = None
         self.update()
 
@@ -194,7 +242,7 @@ class NetworkItem(QGraphicsItem):
         quarter = self._boxed[k] | (m.elem_role == SHUNT) & ~self._round[k] if len(k) else np.zeros(0, bool)
         turned = np.where(quarter, np.round(sym_angle / (np.pi / 2)) * (np.pi / 2), sym_angle)
         self.sym_angle = np.where(m.elem_role == ATTACHED, sym_angle, turned)
-        self._detail = None
+        self._detail = self._on_screen = None
         self.sym_flip = np.ones(len(k))
         for e in np.flatnonzero(m.elem_nbus > 2).tolist():        # third winding on the side of its bus
             _a, b, c = m.elem_ends[e].tolist()
@@ -279,7 +327,9 @@ class NetworkItem(QGraphicsItem):
         n = len(m.elem_names)
         ends = np.maximum(m.elem_ends, 0)
         if self.overlay is None or self._by_bus:
-            by_bus = self.bus_level if self.overlay is None else self.bus_color
+            by_bus = self.bus_color if self.overlay is not None else \
+                kv_rgba(m.bus_kv, self.kv_colors) if self.by_level else \
+                np.full(m.n_buses, INK_RGBA, np.uint32)
             seg = by_bus[self.seg_a if self.overlay is None else self.seg_volt] if m.n_buses else np.empty(0, np.uint32)
             sym = by_bus[ends] if m.n_buses else np.zeros((n, 3), np.uint32)
         else:
@@ -287,34 +337,67 @@ class NetworkItem(QGraphicsItem):
             sym = np.full((n, 3), NEUTRAL_RGBA, np.uint32)
             sym[self.seg_elem] = seg[:, None]
         sym = sym.astype(np.uint32)
-        sym[m.elem_role == ATTACHED] = ATTACHED_RGBA
+        sym[m.elem_role == ATTACHED] = INK_RGBA
         sym[self.elem_off] = DISABLED_RGBA
         self.sym_rgba = sym
         st = self.seg_style
         seg = seg.astype(np.int64)
-        seg[st == S_DISABLED], seg[st == S_OPEN] = DISABLED_RGBA, OPEN_RGBA
-        width = self.seg_width if self.overlay_width is None else np.asarray(self.overlay_width)[self.seg_branch]
-        key = seg << 16 | np.round(width * 10).astype(np.int64) << 4 | st
+        seg[st == S_DISABLED] = DISABLED_RGBA
+        width = np.zeros(len(st)) if self.overlay_width is None else np.asarray(self.overlay_width)[self.seg_branch]
+        phases, line = self.wires[self.seg_elem], self.seg_b >= 0
+        key = seg << 20 | np.round(width * 10).astype(np.int64) << 6 | st << 3 | phases << 1 | line
         self._groups = []
         self._detail = None
-        self._widest = float(width.max()) if len(width) else 0.0
+        self._widest = max(float(width.max()) if len(width) else 0.0, WIRE_PX[-1], STROKES[3][-1] * 2 + 1)
         if len(key):
             _, at, inv = np.unique(key, return_index=True, return_inverse=True)
             order = np.argsort(inv, kind="stable")
             for g, idx in zip(at.tolist(), np.split(order, np.cumsum(np.bincount(inv))[:-1])):
-                self._groups.append([int(seg[g]), round(float(width[g]), 1), int(st[g]), idx, None])
+                self._groups.append(_Group(int(seg[g]), round(float(width[g]), 1), int(st[g]), int(phases[g]), bool(line[g]), idx))
 
     def _fill_groups(self) -> None:
         if len(self.x1) != len(self.seg_a):
             return
         for g in self._groups:
-            i = g[3]
-            g[4] = line_array(np.stack([self.x1[i], self.y1[i], self.x2[i], self.y2[i]], axis=1))
+            i = g.idx
+            g.full = line_array(np.stack([self.x1[i], self.y1[i], self.x2[i], self.y2[i]], axis=1))
 
     # ---------------------------------------------------------- symbols
     def radius(self, px: float) -> np.ndarray:
         """Drawn radius of every symbol (scene units) at ``px`` scene units per pixel."""
         return np.minimum(self.sym_size, CAP_PX * px)
+
+    def in_scene(self, px: float) -> Places:
+        return Places(self.bus_x, self.bus_y, self.sym_x, self.sym_y, self.radius(px))
+
+    def on_pixels(self, t: QTransform, near: bool, dpr: float = 1.0) -> Places:
+        """The places on the screen, for a painter with the transformation ``t``.  From near, on
+        the centre of a pixel, counted from the origin of the scene: the same after a pan and
+        whatever part is repainted."""
+        key = (t.m11(), t.m22(), t.dx(), t.dy(), near, dpr)
+        if self._on_screen is None or self._on_screen[0] != key:
+            def at(v, scale, move):
+                return (np.floor(v * (scale * dpr)) + 0.5) / dpr + move if near else v * scale + move
+
+            self._on_screen = key, Places(at(self.bus_x, t.m11(), t.dx()), at(self.bus_y, t.m22(), t.dy()),
+                                          at(self.sym_x, t.m11(), t.dx()), at(self.sym_y, t.m22(), t.dy()),
+                                          np.minimum(self.sym_size * t.m11(), CAP_PX))
+        return self._on_screen[1]
+
+    def box(self, e: np.ndarray, radius: np.ndarray) -> tuple[np.ndarray, ...]:
+        """What the symbols of the elements ``e`` take, as they are turned: left, top, right and
+        bottom from their centres."""
+        out = np.zeros((4, len(e)))
+        for k in np.unique(self.kind[e]).tolist():
+            on = np.flatnonzero(self.kind[e] == k)
+            i, f = e[on], (radius[on] / R)[:, None]
+            c, s, flip = np.cos(self.sym_angle[i])[:, None], np.sin(self.sym_angle[i])[:, None], self.sym_flip[i][:, None]
+            (u, v), (x, y) = SYMBOLS[k].outline[:, None].transpose(2, 1, 0), SYMBOLS[k].upright_outline[:, None].transpose(2, 1, 0)
+            v = v * flip
+            xs, ys = (f * np.concatenate([c * u - s * v, np.repeat(x, len(on), 0)], axis=1),
+                      f * np.concatenate([s * u + c * v, np.repeat(y, len(on), 0)], axis=1))
+            out[0, on], out[1, on], out[2, on], out[3, on] = xs.min(1), ys.min(1), xs.max(1), ys.max(1)
+        return tuple(out)
 
     def visible_symbols(self, px: float) -> np.ndarray:
         """Mask of the elements whose symbol is big enough to draw."""
@@ -344,8 +427,8 @@ class NetworkItem(QGraphicsItem):
         lettered = self._lettered[self.kind[syms]] & (self.sym_size[syms] >= 7.0 * px)
         arrows = self.arrows is not None and len(self.x1) and len(self._arrows_in(view)[0]) <= MAX_ARROWS
         buses = len(self._buses_in(view)) <= MAX_BUSES
-        d = Detail(shown, bool(len(syms)), crowded, buses, bool(arrows),
-                   int(lettered.sum()) <= MAX_TEXTS, int(self._segments_in(view).sum()) <= 2000,
+        near = self.step >= NEAR_PX * px and int(self._segments_in(view).sum()) <= MAX_NEAR
+        d = Detail(shown, bool(len(syms)), crowded, buses, bool(arrows), int(lettered.sum()) <= MAX_TEXTS, near,
                    self.labels.place(self, view, px, shown, crowded, buses), self.labels.serial)
         self._detail = at, d
         return d
@@ -364,33 +447,38 @@ class NetworkItem(QGraphicsItem):
         return np.flatnonzero((sign != 0) & (mx >= r.left()) & (mx <= r.right())
                               & (my >= r.top()) & (my <= r.bottom())), sign
 
-    def port(self, e: np.ndarray, which: np.ndarray, radius: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def port(self, e: np.ndarray, which: np.ndarray, at: Places) -> tuple[np.ndarray, np.ndarray]:
         """Where the wire of terminal ``which`` meets the symbol of element ``e``."""
-        p = self._ports[self.kind[e], which] * radius[:, None]
+        return self._on_symbol(e, self._ports[self.kind[e], which], at)
+
+    def _on_symbol(self, e: np.ndarray, uv: np.ndarray, at: Places) -> tuple[np.ndarray, np.ndarray]:
+        """Points (in radii, along and across its axis) of the symbols ``e``."""
+        p = uv * at.radius[e][:, None]
         v = p[:, 1] * self.sym_flip[e]
         c, s = np.cos(self.sym_angle[e]), np.sin(self.sym_angle[e])
-        return self.sym_x[e] + c * p[:, 0] - s * v, self.sym_y[e] + s * p[:, 0] + c * v
+        return at.sym_x[e] + c * p[:, 0] - s * v, at.sym_y[e] + s * p[:, 0] + c * v
 
-    def segment_ends(self, idx: np.ndarray, px: float, shown: np.ndarray) -> np.ndarray:
+    def segment_ends(self, idx: np.ndarray, at: Places, shown: np.ndarray) -> np.ndarray:
         """(n, 4) coordinates of segments, cut at the symbols that are ``shown``."""
-        x2, y2 = self.x2[idx], self.y2[idx]
-        s = self.seg_s[idx]
-        cut = np.flatnonzero((s >= 0) & shown[np.maximum(s, 0)])
+        a, b, s = self.seg_a[idx], self.seg_b[idx], self.seg_s[idx]
+        line = s < 0
+        x2 = np.where(line, at.bus_x[np.maximum(b, 0)], at.sym_x[np.maximum(s, 0)])
+        y2 = np.where(line, at.bus_y[np.maximum(b, 0)], at.sym_y[np.maximum(s, 0)])
+        cut = np.flatnonzero(~line & shown[np.maximum(s, 0)])
         if len(cut):
-            e = s[cut]
-            x2[cut], y2[cut] = self.port(e, self.seg_port[idx][cut], np.minimum(self.sym_size[e], CAP_PX * px))
-        return np.stack([self.x1[idx], self.y1[idx], x2, y2], axis=1)
+            x2[cut], y2[cut] = self.port(s[cut], self.seg_port[idx][cut], at)
+        return np.stack([at.bus_x[a], at.bus_y[a], x2, y2], axis=1)
 
-    def shunt_wires(self, e: np.ndarray, px: float) -> np.ndarray:
+    def shunt_wires(self, e: np.ndarray, at: Places) -> np.ndarray:
         b = self.model.elem_ends[e, 0]
-        x, y = self.port(e, np.zeros(len(e), np.int64), np.minimum(self.sym_size[e], CAP_PX * px))
-        return np.stack([self.bus_x[b], self.bus_y[b], x, y], axis=1)
+        x, y = self.port(e, np.zeros(len(e), np.int64), at)
+        return np.stack([at.bus_x[b], at.bus_y[b], x, y], axis=1)
 
-    def element_lines(self, e: int, px: float, shown: np.ndarray) -> np.ndarray:
-        """All segments of one element as drawn (for highlighting)."""
+    def element_lines(self, e: int, at: Places, shown: np.ndarray) -> np.ndarray:
+        """All segments of one element as drawn (for its handles)."""
         if self.model.elem_role[e] == SHUNT:
-            return self.shunt_wires(np.array([e]), px) if shown[e] else np.empty((0, 4))
-        return self.segment_ends(np.flatnonzero(self.seg_elem == e), px, shown)
+            return self.shunt_wires(np.array([e]), at) if shown[e] else np.empty((0, 4))
+        return self.segment_ends(np.flatnonzero(self.seg_elem == e), at, shown)
 
     # --------------------------------------------------------- painting
     def set_area(self, rect: QRectF) -> None:
@@ -414,41 +502,72 @@ class NetworkItem(QGraphicsItem):
         # not in view), with what sticks out of the lines and points beside it
         pad = (10.0 + self._widest) * px
         r = option.exposedRect.intersected(view).adjusted(-pad, -pad, pad, pad)
-        self._paint_segments(painter, r, px, d)
+        vis = self._segments_in(r)
+        if not d.near and not d.symbols and len(vis) and vis.all():
+            for g in self._groups:                    # a large circuit, all of it in view
+                painter.setPen(self._line_pen(g, d))
+                painter.drawLines(g.full)
+            vis = np.zeros(len(vis), bool)
+        at = self.on_pixels(painter.worldTransform(), d.near, painter.device().devicePixelRatioF())
+        painter.save()
+        painter.resetTransform()
+        if vis.any():
+            self._paint_segments(painter, vis, at, d, px)
         if d.arrows:
-            self._paint_arrows(painter, r, px, d.shown)
+            self._paint_arrows(painter, r, at, d.shown)
         if d.buses:
-            self._paint_buses(painter, r, px)
+            self._paint_buses(painter, r, px, at)
         syms = self._symbols_in(r, px, d.shown)
         if len(syms):
-            self._paint_symbols(painter, syms, px, d.texts)
+            self._paint_symbols(painter, syms, px, d.texts, at)
+        painter.restore()
         self.labels.paint(painter, d.labels, r)
 
-    def _paint_segments(self, painter, r, px, d: Detail) -> None:
-        if not len(self.x1):
-            return
-        vis = self._segments_in(r)
-        cap = Qt.PenCapStyle.RoundCap if d.round_caps else Qt.PenCapStyle.FlatCap
-        everything = not d.symbols and bool(vis.all())
-        for color, width, style, idx, full in self._groups:
-            pen = _pen(color, width + (1.0 if style == S_XFMR and not d.symbols else 0.0), style)
-            pen.setCapStyle(cap)
-            painter.setPen(pen)
-            if everything:
-                painter.drawLines(full)
-                continue
-            sel = idx[vis[idx]]
-            if len(sel):
-                painter.drawLines(line_array(self.segment_ends(sel, px, d.shown)))
+    def _line_pen(self, g: _Group, d: Detail, dashed: bool | None = None) -> QPen:
+        """The pen of a line or wire drawn with one stroke."""
+        width = g.width or float((WIRE_PX if d.near else FAR_PX)[g.phases - 1])
+        if g.style == S_XFMR and not d.symbols:
+            width += 1.0                              # (its symbol is too small to be seen)
+        if dashed is None:
+            dashed = g.style in (S_DISABLED, S_OPEN)
+        return _pen(OPEN_RGBA if dashed and g.style == S_OPEN else g.color, width, dashed)
 
-    def _paint_arrows(self, painter: QPainter, r: QRectF, px: float, shown: np.ndarray) -> None:
+    def _paint_segments(self, painter: QPainter, vis: np.ndarray, at: Places, d: Detail, px: float) -> None:
+        beside = STROKES if self.step >= CLOSE_PX * px else CLOSER
+        for g in self._groups:
+            idx = g.idx[vis[g.idx]]
+            if not len(idx):
+                continue
+            dashed = g.style in (S_DISABLED, S_OPEN)
+            whole, cut = idx, idx[:0]
+            if g.line:                                 # a switch in view shows its state itself
+                e = self.seg_elem[idx]
+                has = d.shown[e] & (self._gap[self.kind[e]] != 0).any(axis=1)
+                whole, cut = idx[~has], idx[has]
+            thin = g.line and d.near and not self.thick and not g.width and g.phases in STROKES
+            for sel, dash in ((whole, dashed), (cut, dashed and g.style != S_OPEN)):
+                if not len(sel):
+                    continue
+                xy = self.segment_ends(sel, at, d.shown)
+                if sel is cut:
+                    e = self.seg_elem[sel]
+                    ends = [self._on_symbol(e, np.stack([self._gap[self.kind[e], k], np.zeros(len(e))], axis=1), at) for k in (0, 1)]
+                    xy = np.concatenate([np.column_stack([xy[:, 0], xy[:, 1], *ends[0]]), np.column_stack([*ends[1], xy[:, 2], xy[:, 3]])])
+                if thin and not dash:
+                    xy = _strokes(xy, beside[g.phases])
+                    painter.setPen(_pen(g.color, THIN_PX))
+                else:
+                    painter.setPen(self._line_pen(g, d, dash))
+                painter.drawLines(line_array(xy))
+
+    def _paint_arrows(self, painter: QPainter, r: QRectF, at: Places, shown: np.ndarray) -> None:
         idx, sign = self._arrows_in(r)
         if not len(idx):
             return
-        xy = self.segment_ends(idx, px, shown)
+        xy = self.segment_ends(idx, at, shown)
         dx, dy = xy[:, 2] - xy[:, 0], xy[:, 3] - xy[:, 1]
         length = np.hypot(dx, dy)
-        s = 6.0 * px
+        s = 6.0
         ok = length >= 4 * s
         ux, uy = dx[ok] / length[ok] * sign[idx][ok], dy[ok] / length[ok] * sign[idx][ok]
         cx, cy = (xy[ok, 0] + xy[ok, 2]) / 2, (xy[ok, 1] + xy[ok, 3]) / 2
@@ -458,52 +577,59 @@ class NetworkItem(QGraphicsItem):
 
     @staticmethod
     def _fill_polygons(painter: QPainter, pts: np.ndarray, color: int) -> None:
-        """Triangles, one row each: x1 y1 x2 y2 x3 y3."""
+        """Polygons, one row each: x1 y1 x2 y2 x3 y3..."""
         path = QPainterPath()
-        for x1, y1, x2, y2, x3, y3 in pts.tolist():
-            path.moveTo(x1, y1)
-            path.lineTo(x2, y2)
-            path.lineTo(x3, y3)
+        path.setFillRule(Qt.FillRule.WindingFill)
+        for row in pts.tolist():
+            path.moveTo(row[0], row[1])
+            for k in range(2, len(row), 2):
+                path.lineTo(row[k], row[k + 1])
             path.closeSubpath()
         painter.fillPath(path, QBrush(QColor.fromRgba(int(color))))
 
-    def _paint_buses(self, painter: QPainter, r: QRectF, px: float) -> None:
+    def dot(self, px: float) -> float:
+        """Radius of the buses on the screen: smaller from far."""
+        return NODE_PX * self.node_size * min(max(0.35 + 0.65 * self.step / px / FULL_PX, 0.45), 1.0)
+
+    def _paint_buses(self, painter: QPainter, r: QRectF, px: float, at: Places) -> None:
         vis = self._buses_in(r)
-        s = 3.0 * px
-        colors = np.full(len(vis), BUS_RGBA, np.uint32) if self.bus_color is None else self.bus_color[vis]
+        colors = np.full(len(vis), INK_RGBA, np.uint32) if self.bus_color is None else self.bus_color[vis]
+        s = self.dot(px)
         painter.setPen(Qt.PenStyle.NoPen)
         for c in np.unique(colors).tolist():
             j = vis[colors == c]
-            arr = sip.array(QRectF, len(j))
-            np.frombuffer(arr, np.float64).reshape(-1, 4)[:] = np.stack(
-                [self.bus_x[j] - s, self.bus_y[j] - s, np.full(len(j), 2 * s), np.full(len(j), 2 * s)], axis=1)
             painter.setBrush(QBrush(QColor.fromRgba(c)))
-            painter.drawRects(arr)
+            for x, y in zip(at.bus_x[j].tolist(), at.bus_y[j].tolist()):
+                painter.drawEllipse(QPointF(x, y), s, s)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
-    def _paint_symbols(self, painter: QPainter, idx: np.ndarray, px: float, lettered: bool) -> None:
-        m = self.model
-        radius = np.minimum(self.sym_size, CAP_PX * px)
+    def _paint_symbols(self, painter: QPainter, idx: np.ndarray, px: float, lettered: bool, at: Places) -> None:
+        """On the screen: the coordinates are pixels."""
+        m, radius = self.model, at.radius
+        small = min(float(self._kind_size.max()) / px, CAP_PX) < 0.6 * CAP_PX
+        stroke = SMALL_PX if small else SYMBOL_PX
+        square = Qt.PenCapStyle.SquareCap
         # links of controls and meters to their element, under everything else
         if len(self.attached):
             on = np.isin(self.attached, idx)
             a, t = self.attached[on], self.attached_to[on]
             if len(a):
-                xy = self._links(a, t, self.inline[on], radius)
-                pen = _pen(rgba("#adb5bd"), 1.0)
-                pen.setStyle(Qt.PenStyle.DotLine)
-                painter.setPen(pen)
-                painter.drawLines(line_array(xy))
-
-        batches, colors, fills, texts = [], [], [], []
+                painter.setPen(_pen(LINK_RGBA, THIN_PX))
+                painter.drawLines(line_array(self._links(a, t, self.inline[on], at)))
         sh = idx[m.elem_role[idx] == SHUNT]
         if len(sh):
-            batches.append(self.shunt_wires(sh, px))
-            colors.append(self.sym_rgba[sh, 0])
+            xy, wires, colors = self.shunt_wires(sh, at), self.wires[sh], self.sym_rgba[sh, 0]
+            for n in np.unique(wires).tolist():
+                for c in np.unique(colors[wires == n]).tolist():
+                    painter.setPen(_pen(c, SMALL_PX if small else float(WIRE_PX[n - 1])))
+                    painter.drawLines(line_array(xy[(wires == n) & (colors == c)]))
+
+        batches, colors, signs, sign_colors, fills, texts = [], [], [], [], [], []
+        paper = []
         for k in np.unique(self.kind[idx]).tolist():
             e, sym = idx[self.kind[idx] == k], SYMBOLS[k]
             f = radius[e] / R
-            x, y, c, s, flip = self.sym_x[e], self.sym_y[e], np.cos(self.sym_angle[e]), np.sin(self.sym_angle[e]), \
+            x, y, c, s, flip = at.sym_x[e], at.sym_y[e], np.cos(self.sym_angle[e]), np.sin(self.sym_angle[e]), \
                 self.sym_flip[e]
 
             def turned(u, v):
@@ -512,9 +638,9 @@ class NetworkItem(QGraphicsItem):
                     y[:, None] + f[:, None] * (s[:, None] * u + c[:, None] * v)
 
             parts = [sym.seg_array] if len(sym.seg_array) else []
-            largest = min(self._kind_size[k], CAP_PX * px)
+            largest = min(self._kind_size[k] / px, CAP_PX)
             for u, v, r, side in sym.circle_array.tolist():
-                n = int(np.clip(4.5 * np.sqrt(r / R * largest / px), 6, 28))
+                n = int(np.clip(4.5 * np.sqrt(r / R * largest), 6, 28))
                 poly = circle_points(n) * r + np.array([u, v, u, v])
                 parts.append(np.column_stack([poly, np.full(n, side)]))
             if parts:
@@ -522,44 +648,52 @@ class NetworkItem(QGraphicsItem):
                 (xa, ya), (xb, yb) = turned(p[:, 0], p[:, 1]), turned(p[:, 2], p[:, 3])
                 batches.append(np.stack([xa, ya, xb, yb], axis=2).reshape(-1, 4))
                 colors.append(self.sym_rgba[e][:, p[:, 4].astype(int)].reshape(-1))
-            for p, big in ((sym.up_array, slice(None)), (sym.sign_array, radius[e] >= SIGN_PX * px)):
+            for p, big, xy, col in ((sym.up_array, slice(None), batches, colors),
+                                    (sym.sign_array, radius[e] >= SIGN_PX, signs, sign_colors)):
                 if len(p):                                # upright, at a point that turns with the symbol
                     ax, ay = turned(p[:, 0], p[:, 1])
-                    at = np.stack([ax, ay, ax, ay], axis=2) + f[:, None, None] * p[None, :, 2:6]
-                    batches.append(at[big].reshape(-1, 4))
-                    colors.append(self.sym_rgba[e][:, p[:, 6].astype(int)][big].reshape(-1))
+                    to = np.stack([ax, ay, ax, ay], axis=2) + f[:, None, None] * p[None, :, 2:6]
+                    xy.append(to[big].reshape(-1, 4))
+                    col.append(self.sym_rgba[e][:, p[:, 6].astype(int)][big].reshape(-1))
+            if sym.paper is not None:                     # nothing shows through it
+                px0, py0 = x[:, None] + f[:, None] * sym.paper[None, :, 0], y[:, None] + f[:, None] * sym.paper[None, :, 1]
+                paper.append(np.stack([px0, py0], axis=2).reshape(len(e), -1))
             for poly in sym.fills:
                 (xa, ya) = turned([q[0] for q in poly], [q[1] for q in poly])
                 fills.append((np.stack([xa, ya], axis=2).reshape(len(e), -1), self.sym_rgba[e, 0]))
             if sym.texts and lettered:
-                big = radius[e] >= 7.0 * px
+                big = radius[e] >= 7.0
                 texts += [(sym, *q, QColor.fromRgba(int(col))) for *q, col in
                           zip(x[big].tolist(), y[big].tolist(), radius[e][big].tolist(), self.sym_rgba[e, 0][big])]
-        xy, col = np.concatenate(batches or [np.empty((0, 4))]), np.concatenate(colors or [np.empty(0, np.uint32)])
-        width = 1.4 if CAP_PX * px <= self._kind_size.max() * 1.6 else 1.0
-        for c in np.unique(col).tolist():
-            painter.setPen(_pen(c, width))
-            painter.drawLines(line_array(xy[col == c]))
+        for pts in paper:
+            self._fill_polygons(painter, pts, rgba("#ffffff"))
+        for xy, col, width in ((batches, colors, stroke), (signs, sign_colors, min(stroke, SIGNS_PX))):
+            if not xy:
+                continue
+            xy, col = np.concatenate(xy), np.concatenate(col)
+            for c in np.unique(col).tolist():
+                painter.setPen(_pen(c, width, cap=square))
+                painter.drawLines(line_array(xy[col == c]))
         for pts, col in fills:
             for c in np.unique(col).tolist():
                 self._fill_polygons(painter, pts[col == c], c)
         if texts:
             draw_texts(painter, texts)
 
-    def _links(self, a, t, inline, radius) -> np.ndarray:
-        """Dotted links control -> target, trimmed at both symbols (none while a
-        protective device sits on its line)."""
+    def _links(self, a, t, inline, at: Places) -> np.ndarray:
+        """Links control -> target, trimmed at both symbols (none while a protective
+        device sits on its line)."""
         m = self.model
         line = m.elem_role[t] == LINE
         b0, b1 = np.maximum(m.elem_ends[t, 0], 0), np.maximum(m.elem_ends[t, 1], 0)
-        ax, ay = self.sym_x[a], self.sym_y[a]
-        dx, dy = self.bus_x[b1] - self.bus_x[b0], self.bus_y[b1] - self.bus_y[b0]
+        ax, ay = at.sym_x[a], at.sym_y[a]
+        dx, dy = at.bus_x[b1] - at.bus_x[b0], at.bus_y[b1] - at.bus_y[b0]
         ll = np.where(dx * dx + dy * dy > 0, dx * dx + dy * dy, 1.0)
-        u = np.clip(((ax - self.bus_x[b0]) * dx + (ay - self.bus_y[b0]) * dy) / ll, 0.1, 0.9)
-        tx = np.where(line, self.bus_x[b0] + u * dx, self.sym_x[t])
-        ty = np.where(line, self.bus_y[b0] + u * dy, self.sym_y[t])
+        u = np.clip(((ax - at.bus_x[b0]) * dx + (ay - at.bus_y[b0]) * dy) / ll, 0.1, 0.9)
+        tx = np.where(line, at.bus_x[b0] + u * dx, at.sym_x[t])
+        ty = np.where(line, at.bus_y[b0] + u * dy, at.sym_y[t])
         d = np.hypot(tx - ax, ty - ay)
-        near, far = 1.1 * radius[a], np.where(line, 0.0, 1.1 * radius[t])
+        near, far = 1.1 * at.radius[a], np.where(line, 0.0, 1.1 * at.radius[t])
         ok = d > near + far + 1e-12
         ux, uy = (tx - ax) / np.where(d > 0, d, 1), (ty - ay) / np.where(d > 0, d, 1)
         return np.stack([ax + ux * near, ay + uy * near, tx - ux * far, ty - uy * far], axis=1)[ok]
@@ -618,16 +752,27 @@ class NetworkItem(QGraphicsItem):
         return h[0] if h else None
 
 
-class HighlightItem(QGraphicsItem):
-    """Halo over some buses and elements (selection, hover).  Reads the positions
-    from the network item, so it follows them while they are dragged."""
+def _strokes(xy: np.ndarray, beside) -> np.ndarray:
+    """Each line drawn at the distances ``beside`` from its middle (towards the same side
+    whichever end comes first)."""
+    dx, dy = xy[:, 2] - xy[:, 0], xy[:, 3] - xy[:, 1]
+    length = np.hypot(dx, dy)
+    length[length == 0] = 1.0
+    length[(dx < -1e-9) | (np.abs(dx) <= 1e-9) & (dy < 0)] *= -1.0
+    n = np.stack([-dy / length, dx / length] * 2, axis=1)
+    return np.concatenate([xy + n * b for b in beside])
 
-    def __init__(self, net: NetworkItem, color: QColor, z: float, width: float = 7.0, alpha: int = 130):
+
+class FrameItem(QGraphicsItem):
+    """A thin frame around each selected bus and element (or, if there are too many in view, all
+    of them in its colour).  Reads the positions from the network item, so it follows them while
+    they are dragged."""
+
+    AWAY_PX, LINE_PX, MOST = 4.0, 6.0, 1500
+
+    def __init__(self, net: NetworkItem, z: float):
         super().__init__()
         self.net = net
-        self.color = QColor(color)
-        self.color.setAlpha(alpha)
-        self.width = width
         self.setZValue(z)
         self.buses: list[int] = []
         self.elems: list[int] = []
@@ -664,28 +809,58 @@ class HighlightItem(QGraphicsItem):
     def boundingRect(self) -> QRectF:
         return self._rect
 
+    def _in_view(self, r: QRectF) -> tuple[np.ndarray, np.ndarray]:
+        """The selected buses and elements of which something is in ``r``."""
+        n, m = self.net, self.net.model
+        j, e = np.array(self.buses, np.int64), np.array(self.elems, np.int64)
+        j = j[(n.bus_x[j] >= r.left()) & (n.bus_x[j] <= r.right()) & (n.bus_y[j] >= r.top()) & (n.bus_y[j] <= r.bottom())]
+        ends = m.elem_ends[e]
+        x, y = (np.column_stack([np.where(ends >= 0, bus[ends], np.nan), sym[e]]) for bus, sym in
+                ((n.bus_x, n.sym_x), (n.bus_y, n.sym_y)))
+        x0, x1, y0, y1 = (f.reduce(v, axis=1) for v, f in ((x, np.fmin), (x, np.fmax), (y, np.fmin), (y, np.fmax)))
+        return j, e[(x1 >= r.left()) & (x0 <= r.right()) & (y1 >= r.top()) & (y0 <= r.bottom())]
+
+    def frames(self, j: np.ndarray, e: np.ndarray, at: Places, shown: np.ndarray, px: float) -> np.ndarray:
+        """The sides of the frames of the buses ``j`` and the elements ``e``: (n, 4) coordinates
+        on the screen."""
+        n, m = self.net, self.net.model
+        line = (m.elem_role[e] == LINE) & (m.elem_ends[e, 0] >= 0) & (m.elem_ends[e, 1] >= 0)
+        along, e = e[line], e[~line & ~np.isnan(n.sym_x[e])]
+        radius = np.where(shown[e], at.radius[e], 0.0)
+        left, top, right, bottom = n.box(e, radius)
+        away, dot = self.AWAY_PX, np.full(len(j), n.dot(px) + self.AWAY_PX)
+        x, y = np.r_[at.sym_x[e], at.bus_x[j]], np.r_[at.sym_y[e], at.bus_y[j]]
+        x0, y0, x1, y1 = (np.floor(v) + 0.5 for v in (x + np.r_[left - away, -dot], y + np.r_[top - away, -dot],
+                                                      x + np.r_[right + away, dot], y + np.r_[bottom + away, dot]))
+        out = [np.stack(c, axis=1) for c in ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0))]
+        if len(along):                                 # a line: from bus to bus
+            a, b = m.elem_ends[along, 0], m.elem_ends[along, 1]
+            half = np.full(len(along), self.LINE_PX)
+            on = np.flatnonzero(shown[along])          # a switch: also around its blade
+            if len(on):
+                half[on] = at.radius[along[on]] * 1.15 + away
+            xy = np.stack([at.bus_x[a], at.bus_y[a], at.bus_x[b], at.bus_y[b]], axis=1)
+            one, two = _strokes(xy, (-half[:, None],)), _strokes(xy, (half[:, None],))
+            out += [one, two, np.column_stack([one[:, :2], two[:, :2]]), np.column_stack([one[:, 2:], two[:, 2:]])]
+        return np.concatenate(out)
+
     def paint(self, painter: QPainter, option, widget=None) -> None:
         n = self.net
         if n.model is None or not (self.buses or self.elems):
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        px = 1.0 / max(option.levelOfDetailFromTransform(painter.worldTransform()), 1e-12)
-        pen = QPen(self.color, self.width)
-        pen.setCosmetic(True)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        shown = n.detail(view_of(painter), px).shown
-        rings = []
-        for e in self.elems[:3000]:
-            lines = n.element_lines(e, px, shown)
-            if len(lines):
-                painter.drawLines(line_array(lines))
-            if shown[e]:
-                rings.append((e, float(min(n.sym_size[e], CAP_PX * px)) * (1.15 * n.reach[n.kind[e]]) + 3 * px))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(self.color))
-        for e, r in rings:
-            painter.drawEllipse(QPointF(n.sym_x[e], n.sym_y[e]), r, r)
-        s = 7.0 * px
-        for j in self.buses[:3000]:
-            painter.drawEllipse(QPointF(n.bus_x[j], n.bus_y[j]), s, s)
+        t, view = painter.worldTransform(), view_of(painter)
+        px = 1.0 / max(option.levelOfDetailFromTransform(t), 1e-12)
+        d, pad = n.detail(view, px), 40.0 * px
+        at = n.on_pixels(t, d.near, painter.device().devicePixelRatioF())
+        j, e = self._in_view(view.adjusted(-pad, -pad, pad, pad))
+        few = len(j) + len(e) <= self.MOST
+        if few:
+            xy = self.frames(j, e, at, d.shown, px)
+        else:
+            xy = n.segment_ends(np.flatnonzero(np.isin(n.seg_elem, e)), at, d.shown)
+        painter.save()
+        painter.resetTransform()
+        painter.setPen(_pen(FRAME_COLOR.rgba(), 1.5 if few else 3.0, cap=Qt.PenCapStyle.SquareCap))
+        painter.drawLines(line_array(xy))
+        painter.restore()

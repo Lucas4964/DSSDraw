@@ -71,6 +71,7 @@ _SHAPES = {
     "align_h": f'<path d="M.5 7.5h15" stroke="{RED}"/><path d="M2.5 3.5h4v8h-4zM9.5 4.5h4v6h-4z" fill="{_TONE}"/>',
     "align_v": f'<path d="M7.5 .5v15" stroke="{RED}"/><path d="M3.5 2.5h8v4h-8zM4.5 9.5h6v4h-6z" fill="{_TONE}"/>',
     "grid": '<path d="M2.5 2v1M2.5 7.5v1M2.5 13v1M8 2v1M8 7.5v1M8 13v1M13.5 2v1M13.5 7.5v1M13.5 13v1" stroke-width="1.6"/>',
+    "node": '<circle cx="8" cy="8" r="6.5" fill="#000000" stroke="none"/>',
     "map": f'<path d="M1.5 2.5h13v11h-13z" fill="{_PAPER}"/><path d="M3.5 5.5h1M5.5 10.5h1M10.5 4.5h1M12 11h1" stroke-width="1.6"/>'
            f'<path d="M6.5 5.5h5v4h-5z" stroke="{RED}"/>',
     "select": f'<path d="M4.5 1.8v11l2.8-2.6 1.9 4 1.7-.8-1.9-3.9h3.8z" fill="{_PAPER}"/>',

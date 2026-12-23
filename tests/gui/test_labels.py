@@ -49,6 +49,11 @@ def _named(win) -> list[tuple[str, str]]:
              lb.text) for lb, _box in _labels(win)]
 
 
+def _wait_powers(qtbot, win) -> None:
+    """Until the powers of the loads and sources were read."""
+    qtbot.waitUntil(lambda: win.powers is not None and any(n.startswith("load.") for n in win.powers[0]), timeout=T)
+
+
 def _solve(qtbot, win) -> dict:
     with qtbot.waitSignal(win.ctl.solved, timeout=T) as got:
         win.ctl.solve()
@@ -114,7 +119,7 @@ def test_values_after_a_solution(qtbot, window, case_copy):  # noqa: F811
     _show(win, "values")
     assert set(_texts(win)) <= {"A", "B", "C", "AC", "BC"}                   # none before it
     res = _solve(qtbot, win)
-    qtbot.waitUntil(lambda: bool(win.powers), timeout=T)
+    _wait_powers(qtbot, win)
 
     j = win.project.model.bus_index["652"]
     assert _of(win, "652") == f"{win.vmin[j]:.3f} pu"
@@ -123,10 +128,10 @@ def test_values_after_a_solution(qtbot, window, case_copy):  # noqa: F811
                 if n.lower().startswith(("line.", "transformer."))}
     beside = {n: t for n, t in shown.items() if n in expected}
     assert len(beside) >= 8 and beside == {n: expected[n] for n in beside}
-    assert _of(win, "Load.671") == power(win.powers[next(n for n in win.powers if n.lower() == "load.671")])
+    assert _of(win, "Load.671") == power(win.powers[0]["load.671"])
     assert 1.0 < float(_of(win, "Load.671").split()[0]) < 1.3 and _of(win, "Load.671").endswith(" MW")
     # what the source gives is what the circuit takes
-    source = next(p for n, p in win.powers.items() if n.lower() == "vsource.source")
+    source = win.powers[0]["vsource.source"]
     assert source == pytest.approx(abs(res["total_power"][0]), rel=1e-6) and source > 0
     assert _of(win, "Capacitor.Cap1").endswith("kvar") and 500 < float(_of(win, "Capacitor.Cap1").split()[0]) < 700
 
@@ -137,7 +142,7 @@ def test_values_after_a_solution(qtbot, window, case_copy):  # noqa: F811
     _change(qtbot, win, lambda: win.ctl.apply(SetProperty("Load", "671", "kw", "900")))
     assert set(_texts(win)) <= {"A", "B", "C", "AC", "BC"}
     _solve(qtbot, win)
-    qtbot.waitUntil(lambda: bool(win.powers), timeout=T)
+    _wait_powers(qtbot, win)
     assert _of(win, "Load.671").endswith(" kW") and 850 < float(_of(win, "Load.671").split()[0]) < 950
 
 
@@ -176,7 +181,7 @@ def test_a_repainted_part_has_the_same_texts(qtbot, window, case_copy):  # noqa:
         _show(win, mode)
         if mode == "values":
             _solve(qtbot, win)
-            qtbot.waitUntil(lambda: bool(win.powers), timeout=T)
+            _wait_powers(qtbot, win)
         view.fit()
         for _ in range(4):
             found = _labels(win)

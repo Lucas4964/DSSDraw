@@ -77,7 +77,7 @@ def test_names(qtbot, window, case_copy):  # noqa: F811
     assert _of(win, "671") == "671"
 
     # what is drawn afterwards has its name too
-    win.start_place("Load")
+    win.start_drawing("Load")
     win.place_name.setText("fresh")
     mouse.click(win.canvas, _bus_px(win, "680"))
     _settle(qtbot, win)

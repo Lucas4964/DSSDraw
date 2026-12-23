@@ -67,7 +67,7 @@ def _set(qtbot, win, cls, name, props, winding=None):
 
 
 def _place(qtbot, win, cls, name, clicks, new_bus=""):
-    win.start_place(cls)
+    win.start_drawing(cls)
     win.place_name.setText(name)
     win.place_bus.setText(new_bus)
     for i, (x, y) in enumerate(clicks):
@@ -158,7 +158,7 @@ def test_move_copy_split_delete(qtbot, window, case_copy, monkeypatch):
     # move a bus (sidecar only) and undo it
     j = win.project.model.bus_index["671"]
     x0, y0 = win.scene.px[j], win.scene.py[j]
-    _wait_change(qtbot, win, lambda: win._on_items_moved({j: (x0 + 50, y0 + 20)}, {}))
+    _wait_change(qtbot, win, lambda: win.move_items({j: (x0 + 50, y0 + 20)}, {}))
     assert win.project.layout["671"] == pytest.approx((x0 + 50, -(y0 + 20)))
     assert win.ctl.session_exec.submit(lambda: next(iter(win.project.session.buffers.values()))).result() == original
     _wait_change(qtbot, win, win.ctl.undo)
@@ -166,27 +166,27 @@ def test_move_copy_split_delete(qtbot, window, case_copy, monkeypatch):
 
     # align two buses horizontally
     win.canvas.set_selection([win.project.model.bus_index["671"], win.project.model.bus_index["692"]])
-    _wait_change(qtbot, win, lambda: win.align("h"))
+    _wait_change(qtbot, win, win.act_align_h.trigger)
     lay = win.project.layout
     assert lay["671"][1] == pytest.approx(lay["692"][1])
 
     # copy / paste a load: new buses, same electrical data (repair if needed)
     win._select_object("Load", "671")
     qtbot.waitUntil(lambda: win.props.current == ("Load", "671") and win.props.table.rowCount() > 0, timeout=T)
-    win.copy_selected()
-    _wait_change(qtbot, win, win.paste)
+    win.act_copy.trigger()
+    _wait_change(qtbot, win, win.act_paste.trigger)
     copies = [n for n in win.project.objects["Load"] if n.lower().startswith("671_c")]
     assert copies
     s = win.project.session
     vals = win.ctl.session_exec.submit(lambda: (s.property_value("Load", "671", "kW"),
                                                 s.property_value("Load", copies[0], "kW"),
                                                 s.property_value("Load", copies[0], "bus1"))).result()
-    assert vals[0] == vals[1] and not vals[2].startswith("671")
+    assert vals[0] == vals[1] and vals[2].partition(".")[0] == "671_c"
 
     # split a line in two halves
     win._select_object("Line", "632670")
     qtbot.waitUntil(lambda: win.props.current == ("Line", "632670") and win.props.table.rowCount() > 0, timeout=T)
-    _wait_change(qtbot, win, win.split_selected)
+    _wait_change(qtbot, win, win.act_split.trigger)
     halves = win.ctl.session_exec.submit(lambda: [s.property_value("Line", n, "length")
                                                   for n in ("632670", "632670_b")]).result()
     assert halves == ["333.5", "333.5"] or halves == ["333.5000000", "333.5000000"] or \
@@ -197,7 +197,7 @@ def test_move_copy_split_delete(qtbot, window, case_copy, monkeypatch):
     win._select_object("Transformer", "reg1")
     qtbot.waitUntil(lambda: win.props.current == ("Transformer", "reg1") and win.props.table.rowCount() > 0,
                     timeout=T)
-    _wait_change(qtbot, win, win.delete_selected)
+    _wait_change(qtbot, win, win.act_delete.trigger)
     objs = {k: [n.lower() for n in v] for k, v in win.project.objects.items()}
     assert "reg1" not in objs.get("Transformer", []) and "reg1" not in objs.get("RegControl", [])
     assert win.ctl.session_exec.submit(s.check_consistency).result(timeout=60) == []

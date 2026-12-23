@@ -77,16 +77,17 @@ def test_one_key_does_one_thing(window):  # noqa: F811
 def test_every_class_is_in_the_selection_menu(qtbot, window, case_copy, monkeypatch):  # noqa: F811
     win = window
     got, menu, chosen = [], QMenu(), []
-    selection.fill_menu(menu, win.ctl.schema, chosen.append, {}, lambda: None)
+    selection.fill_menu(menu, win.ctl.schema, chosen.append, lambda: None)
     for a in menu.actions():
         if a.menu():
             for c in a.menu().actions():
                 got.append(c.text())
                 c.trigger()
-    assert sorted(got) == sorted(c.name for c in win.ctl.schema.classes.values()) and len(set(got)) == len(got)
-    usable = [c.name for c in win.ctl.schema.classes.values() if c.properties]
-    assert sorted(chosen) == sorted(usable) and len(usable) >= 52
-    assert _texts(win.library_menu) == _texts(menu)
+    assert sorted(got) == sorted(["Switch"] + [c.name for c in win.ctl.schema.classes.values()]) and len(set(got)) == len(got)
+    usable = ["Switch"] + [c.name for c in win.ctl.schema.classes.values() if c.properties]
+    assert sorted(chosen) == sorted(usable) and len(usable) >= 53
+    assert _texts(win.select_menu) == _texts(menu)                         # the right button on an empty place
+    assert _texts(win.library_menu) == _texts(menu)[:-1] + ["Draw click after click", "All classes..."]
     tree = win.library
     assert sorted(tree.topLevelItem(g).child(k).text(0) for g in range(tree.topLevelItemCount())
                   for k in range(tree.topLevelItem(g).childCount())) == sorted(got)
@@ -261,7 +262,7 @@ def test_the_project_tree_keeps_its_branches_open(qtbot, window, case_copy):  # 
     branch("Load").setExpanded(True)
     with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
         win._select_object("Load", "671")
-        win.delete_selected()
+        win.act_delete.trigger()
     assert branch("Load").text(0) == "Load (14)" and branch("Load").isExpanded() and not branch("Line").isExpanded()
 
 

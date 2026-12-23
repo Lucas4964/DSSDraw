@@ -7,12 +7,14 @@ none is ever out of reach.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PyQt6.QtCore import QT_TRANSLATE_NOOP, QCoreApplication, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import (QDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout)
 
-from ..project.operations import terminal_count
+from ..project.operations import VARIANTS, attaches, terminal_count
 from ..schema import model as sm
 from . import icons, theme
 
@@ -25,7 +27,7 @@ _GROUPS = (                                               # None: a line between
     (QT_TRANSLATE_NOOP("Selection", "Loads"), "Load"),
     (QT_TRANSLATE_NOOP("Selection", "Capacitors, reactors"), "Capacitor Reactor"),
     None,
-    (QT_TRANSLATE_NOOP("Selection", "Switches, protection"), "SwtControl Fuse Relay Recloser Fault"),
+    (QT_TRANSLATE_NOOP("Selection", "Switches, protection"), "Switch SwtControl Fuse Relay Recloser Fault"),
     (QT_TRANSLATE_NOOP("Selection", "Generation, storage"),
      "Generator PVSystem Storage WindGen IndMach012 Generic5 VCCS VSConverter UPFC"),
     None,
@@ -40,19 +42,32 @@ _OTHER = QT_TRANSLATE_NOOP("Selection", "Other classes")
 _FIRST_OPEN = "Lines/Cables"
 
 
-def groups(schema: sm.Schema) -> list[tuple[str, list[sm.ClassInfo]] | None]:
-    """(title, classes of the engine) of each group; None between two sets of groups."""
-    known = {name.lower(): ci for name, ci in schema.classes.items()}
+@dataclass(frozen=True)
+class Entry:
+    """What a menu offers: a class, or a variant of one (a switch is a line)."""
+    name: str
+    ci: sm.ClassInfo
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.ci.properties)
+
+
+def groups(schema: sm.Schema) -> list[tuple[str, list[Entry]] | None]:
+    """(title, entries) of each group; None between two sets of groups."""
+    known = {name.lower(): Entry(ci.name, ci) for name, ci in schema.classes.items()}
+    known.update({name.lower(): Entry(name, ci) for name, (cls, _props) in VARIANTS.items()
+                  if (ci := schema.cls(cls)) is not None})
     out: list = []
     for g in _GROUPS:
         if g is None:
             out.append(None)
             continue
-        found = [ci for name in g[1].split() if (ci := known.pop(name.lower(), None)) is not None]
+        found = [e for name in g[1].split() if (e := known.pop(name.lower(), None)) is not None]
         if found:
             out.append((g[0], found))
     if known:
-        out.append((_OTHER, sorted(known.values(), key=lambda c: c.name.lower())))
+        out.append((_OTHER, sorted(known.values(), key=lambda e: e.name.lower())))
     return out
 
 
@@ -60,35 +75,44 @@ def _title(text: str) -> str:
     return QCoreApplication.translate("Selection", text)
 
 
-def _icon(schema: sm.Schema, ci: sm.ClassInfo):
-    return icons.of_class(ci.name, terminal_count(schema, ci.name))
+def _icon(schema: sm.Schema, e: Entry):
+    return icons.of_class(e.name, terminal_count(schema, e.ci.name))
 
 
-def _tip(ci: sm.ClassInfo) -> str:
-    if ci.properties:
-        return _title("%s: %d properties") % (ci.name, len(ci.properties))
-    return _title("%s: the engine cannot use this class (%s)") % (ci.name, ci.probe_error)
+def _tip(e: Entry) -> str:
+    if not e.usable:
+        return _title("%s: the engine cannot use this class (%s)") % (e.name, e.ci.probe_error)
+    if e.name != e.ci.name:
+        return _title("%s: a %s with %s") % (e.name, e.ci.name, ", ".join(f"{p}={v}" for p, v in VARIANTS[e.name][1]))
+    return _title("%s: %d properties") % (e.name, len(e.ci.properties))
 
 
-def fill_menu(menu: QMenu, schema: sm.Schema, choose, keys: dict[str, str], everything) -> None:
-    """The groups as submenus.  ``keys``: letters that draw a class, shown beside its name."""
+def fill_menu(menu: QMenu, schema: sm.Schema, choose, everything) -> None:
+    """The groups as submenus."""
     for g in groups(schema):
         if g is None:
             menu.addSeparator()
             continue
         sub = menu.addMenu(_title(g[0]))
-        for ci in g[1]:
-            key = keys.get(ci.name)
-            a = sub.addAction(_icon(schema, ci), ci.name + (f"\t{key}" if key else ""))
-            a.setEnabled(bool(ci.properties))
-            a.triggered.connect(lambda _on, cls=ci.name: choose(cls))
+        for e in g[1]:
+            a = sub.addAction(_icon(schema, e), e.name)
+            a.setEnabled(e.usable)
+            a.triggered.connect(lambda _on, what=e.name: choose(what))
     menu.addSeparator()
     menu.addAction(icons.icon("list"), _title("All classes..."), everything)
 
 
+def draw_menu(menu: QMenu, actions: dict) -> None:
+    """The classes that a letter draws, click after click."""
+    sub = QMenu(_title("Draw click after click"), menu)
+    for a in actions.values():
+        sub.addAction(a)
+    menu.insertMenu(menu.actions()[-1], sub)
+
+
 class SelectionTree(QTreeWidget):
-    """The groups in the side bar.  A click on an element starts placing it; data (a curve, a
-    line code...) needs a double click or Enter, because that creates it at once."""
+    """The groups in the side bar.  A click on an element takes it to the drawing; data (a curve,
+    a line code...) needs a double click or Enter, because that creates it at once."""
 
     chosen = pyqtSignal(str)
 
@@ -106,12 +130,13 @@ class SelectionTree(QTreeWidget):
             if g is None:
                 continue
             top = QTreeWidgetItem([_title(g[0])])
-            for ci in g[1]:
-                it = QTreeWidgetItem([ci.name])
-                it.setIcon(0, _icon(schema, ci))
-                it.setData(0, Qt.ItemDataRole.UserRole, (ci.name, ci.is_circuit_element or ci.category in (sm.CONTROL, sm.METER)))
-                it.setToolTip(0, _tip(ci))
-                if not ci.properties:
+            for e in g[1]:
+                it = QTreeWidgetItem([e.name])
+                it.setIcon(0, _icon(schema, e))
+                it.setData(0, Qt.ItemDataRole.UserRole,
+                           (e.name, bool(terminal_count(schema, e.ci.name)) or attaches(schema, e.ci.name)))
+                it.setToolTip(0, _tip(e))
+                if not e.usable:
                     it.setForeground(0, QBrush(QColor(theme.DISABLED)))
                 top.addChild(it)
             self.addTopLevelItem(top)
@@ -149,10 +174,9 @@ class ClassDialog(QDialog):
         self.setWindowTitle(self.tr("All classes"))
         self.filter = QLineEdit(placeholderText=self.tr("Filter"))
         self.list = QListWidget()
-        for ci in sorted(schema.classes.values(), key=lambda c: c.name.lower()):
-            if ci.properties:
-                it = QListWidgetItem(_icon(schema, ci), ci.name, self.list)
-                it.setToolTip(_tip(ci))
+        entries = (e for g in groups(schema) if g is not None for e in g[1] if e.usable)
+        for e in sorted(entries, key=lambda e: e.name.lower()):
+            QListWidgetItem(_icon(schema, e), e.name, self.list).setToolTip(_tip(e))
         self.filter.textChanged.connect(self._refilter)
         self.filter.returnPressed.connect(lambda: self._take(self.list.currentItem()))
         self.list.itemActivated.connect(self._take)

@@ -1,32 +1,37 @@
-"""Drawing elements on the canvas.
+"""Putting new elements on the canvas.  The tool shows what a click will do before it is done.
 
-The tool shows what a click will do before it is done: the line (or the symbol)
-follows the pointer, and the nearest bus attracts it.  A finished element is
-drawn as provisional until the engine confirms it, and drawing goes on in the
-meantime - also from a bus that does not exist for the engine yet: its name is
-resolved when the queued edit runs, on the session thread.
+* A component chosen in a menu goes with the pointer as a whole, in the frame of what is selected,
+  until a click puts it in its place.  A terminal that comes near a bus is connected to it; the
+  others get buses of their own.  Controls and meters wait for a click on an element.
+* Click after click (the letters and the button of the line): the line, or the symbol, goes from
+  bus to bus - click, click, or press, drag, release - and lines go on from the last bus until
+  Enter or a right click.  An element of one bus goes on a bus or on an empty place; press on
+  the bus and drag to choose where the symbol goes.
 
-* two buses: click, click - or press, drag, release.  Lines go on from the last
-  bus until Enter or a right click.
-* one bus: click a bus (the symbol takes a free place beside it) or empty space
-  (a new bus); press on a bus and drag to choose where the symbol goes.
+A finished element is drawn as provisional until the engine confirms it, and drawing goes on in
+the meantime - also from a bus that does not exist for the engine yet: its name is resolved when
+the queued edit runs, on the session thread.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..layout.elements import free_spot, series_size, shunt_size
-from ..model.circuit import SERIES, SHUNT
+from ..layout.turn import turned
+from ..model.circuit import ATTACHED, SERIES, SHUNT
 from ..project import connection
-from ..project.operations import terminal_count
+from ..project.operations import VARIANTS, attach_props, terminal_count
 from ..project.planner import PlanError
 from ..viz.canvas import MAGNET_PX
 from ..viz.ghost import Shape
-from ..viz.symbols import kind_for_class
+from ..viz.network import CAP_PX
+from ..viz.symbols import kind_for_class, kind_for_new
+
+HALF = 4                                       # steps of the grid from the middle of a component to its terminals
 
 
 class NewBus:
@@ -63,12 +68,15 @@ class _Pending:
 
 class PlaceTool(QObject):
     created = pyqtSignal(str, str)             # class, name
+    placed = pyqtSignal()                      # the component is in its place
     prompt = pyqtSignal(str)
 
     def __init__(self, window):
         super().__init__(window)
         self.w = window
         self.cls: str | None = None
+        self.whole = False                     # the component goes with the pointer
+        self.terminals = 0
         self.first: Terminal | None = None
         self.pressed: Terminal | None = None
         self.pending: list[_Pending] = []
@@ -81,13 +89,33 @@ class PlaceTool(QObject):
         return self.w.scene
 
     def start(self, cls: str) -> None:
-        self.cls = cls
-        self.terminals = terminal_count(self.w.ctl.schema, cls)
+        """Draw click after click."""
+        self._begin(cls, cls, False)
         self.kind = None if cls.lower() == "line" else kind_for_class(cls, SERIES if self.terminals > 1 else SHUNT)
-        self.first = self.pressed = None
-        self._dragging = False
         self._say()
         self.refresh()
+
+    def carry(self, what: str, at: tuple[float, float]) -> None:
+        """The component goes with the pointer; until this moves, it is at ``at``.  ``what``: a
+        class, or one of the variants that the menus offer."""
+        cls, self.extra = VARIANTS.get(what, (what, ()))
+        self._begin(cls, what, True)
+        self.way = (0.0, 1.0) if self.terminals < 2 else (1.0, 0.0)      # to the symbol, or to the second terminal
+        self.turned = False
+        self._cursor = at
+        self._say()
+        self.refresh()
+
+    def _begin(self, cls: str, what: str, whole: bool) -> None:
+        self.cls, self.what, self.whole = cls, what, whole
+        self.terminals = terminal_count(self.w.ctl.schema, cls)
+        self.first = self.pressed = self._cursor = None
+        self._dragging = False
+
+    @property
+    def turns(self) -> bool:
+        """Whether there is a component to turn."""
+        return self.cls is not None and self.whole and self.terminals > 0
 
     def reset(self) -> None:
         """Another circuit was opened."""
@@ -96,10 +124,11 @@ class PlaceTool(QObject):
 
     def stop(self) -> None:
         self.cls = self.first = self.pressed = self._cursor = None
+        self.whole = False
         self.refresh()
 
     def end_sequence(self) -> bool:
-        """Enter / right click: stop continuing from the last bus.  False if there was nothing to stop."""
+        """Stop continuing from the last bus.  False if there was nothing to stop."""
         if self.cls is None or self.first is None:
             return False
         self.first = self.pressed = None
@@ -108,7 +137,12 @@ class PlaceTool(QObject):
         return True
 
     def _say(self) -> None:
-        if self.terminals < 2:
+        if self.whole and not self.terminals:
+            text = self.tr("%s: click the element it acts on (Shift + click goes on, Esc gives up)") % self.what
+        elif self.whole:
+            text = self.tr("%s: click to put it in its place (Ctrl+R turns it, Shift + click puts another one, "
+                           "Esc gives up)") % self.what
+        elif self.terminals < 2:
             text = self.tr("%s: click a bus, or press on a bus and drag to place the symbol; "
                            "click empty space for a new bus (Esc to stop)") % self.cls
         elif self.first is None:
@@ -118,8 +152,8 @@ class PlaceTool(QObject):
         self.prompt.emit(text)
 
     # -------------------------------------------------------------- pointer
-    def _target(self, x: float, y: float) -> Terminal:
-        """The bus that attracts the pointer, or a new one at the (snapped) point."""
+    def _caught(self, x: float, y: float) -> Terminal | None:
+        """The bus that attracts a point, if there is one near."""
         best, found, sc = MAGNET_PX * self.w.canvas.pixel(), None, self.scene
         if (j := sc.bus_near(x, y, best)) is not None:
             found = Terminal(float(sc.px[j]), float(sc.py[j]), bus=sc.model.bus_names[j])
@@ -129,6 +163,11 @@ class PlaceTool(QObject):
             d = math.hypot(t.x - x, t.y - y)
             if d <= best:
                 best, found = d, t
+        return found
+
+    def _target(self, x: float, y: float) -> Terminal:
+        """The bus that attracts the pointer, or a new one at the (snapped) point."""
+        found = self._caught(x, y)
         if found is not None:
             return found
         x, y = self.w.canvas.snapped(x, y)
@@ -144,19 +183,25 @@ class PlaceTool(QObject):
         self.refresh()
 
     def left(self) -> None:
-        self._cursor = None
+        if not self.whole:                                # (a component stays where it was)
+            self._cursor = None
         self.refresh()
 
     def press(self, x: float, y: float) -> None:
         self._cursor = (x, y)
-        self.pressed = self._target(x, y)
+        self.pressed = None if self.whole else self._target(x, y)
         self.refresh()
 
     def release(self, x: float, y: float, dragged: bool) -> None:
         dragged = dragged and self._away(x, y)
         start, self.pressed, self._dragging = self.pressed, None, False
         self._cursor = (x, y)
-        if self.cls is None or start is None:
+        if self.cls is None:
+            return
+        if self.whole:
+            self.put()
+            return
+        if start is None:
             return
         if self.terminals < 2:
             spot = self.w.canvas.snapped(x, y) if dragged else self._spot(start)
@@ -188,13 +233,99 @@ class PlaceTool(QObject):
             return start, t
         return self.first, t
 
+    # ------------------------------------------------- the whole component
+    def put(self) -> None:
+        """Leave the component where it is."""
+        self._create(*self._carried())
+        self.placed.emit()
+
+    def turn(self, how: str) -> None:
+        if self.terminals < 2 and not self.turned:         # from where the symbol is beside this bus
+            (t,), (x, y) = self._carried()
+            dx, dy = x - t.x, y - t.y
+            self.way = (math.copysign(1.0, dx), 0.0) if abs(dx) > abs(dy) else (0.0, math.copysign(1.0, dy))
+        self.way = turned(*self.way, how, upright=self.way[0] == 0)
+        self.turned = True
+        self.refresh()
+
+    def _carried(self) -> tuple[list[Terminal], tuple[float, float] | None]:
+        """The terminals of the component at the pointer, and the place of the symbol beside its bus."""
+        (x, y), (ux, uy) = self._cursor, self.way
+        if self.terminals < 2:                             # the terminal is at the pointer
+            t = self._target(x, y)
+            return [t], self._spot(t, self.way if self.turned or self._is_new(t) else None)
+        half = HALF * self.scene.grid_step                 # its middle is there
+        x, y = self.w.canvas.snapped(x, y)
+        ends = [self._target(x - half * ux, y - half * uy), self._target(x + half * ux, y + half * uy)]
+        caught = [not self._is_new(t) for t in ends]
+        if ends[0].same_bus(ends[1]):                      # (from far, both are near it)
+            near = [math.hypot(ends[k].x - x - s * ux * half, ends[k].y - y - s * uy * half) for k, s in ((0, -1), (1, 1))]
+            caught = [near[0] <= near[1], near[0] > near[1]]
+        if caught[0] != caught[1]:                         # the other one stays in line with it
+            k = caught.index(True)
+            t, s = ends[k], 2 * half * (1 if k == 0 else -1)
+            other = self._caught(t.x + s * ux, t.y + s * uy)
+            ends[1 - k] = other if other is not None and not other.same_bus(t) else \
+                Terminal(t.x + s * ux, t.y + s * uy, new=NewBus())
+        return ends, None
+
+    def _phases(self) -> int:
+        return max(sum(b.isChecked() for c, b in self.w.phase_buttons.items() if c != "N"), 1)
+
+    def _whole_shape(self, terminals: list[Terminal], spot: tuple[float, float] | None) -> Shape:
+        """As it will be, in the frame of what is selected."""
+        shape = replace(self._shape(terminals, spot), solid=True, phases=self._phases(), frame=True)
+        if self.kind is not None and self.cls.lower() != "line":           # (the line of a switch goes from bus to bus)
+            shape.wires, shape.ends, shape.hangs = [], [(t.x, t.y) for t in terminals], self.terminals < 2
+        shape.note = " - ".join((t.name or self.tr("bus")) if not self._is_new(t) else self.tr("new bus") for t in terminals)
+        return shape
+
+    # --------------------------------------------------- controls and meters
+    def _refusal(self, element: str) -> str:
+        """Why it cannot act on this element, or nothing."""
+        try:
+            attach_props(self.w.ctl.schema, self.cls, element)
+        except PlanError as e:
+            return str(e)
+        return ""
+
+    def _beside(self) -> Shape:
+        """The symbol of a control beside the pointer, and what it would act on."""
+        px, over = self.w.canvas.pixel(), self.w.canvas.over
+        name = self.scene.model.elem_names[over[1]] if over is not None and over[0] == "element" else ""
+        x, y = self._cursor
+        return Shape(symbol=(self.kind, x + 2.2 * CAP_PX * px, y - 1.8 * CAP_PX * px, CAP_PX * px, 0.0), solid=True, frame=True,
+                     note=self._refusal(name) or self.tr("on %s") % name if name else self.tr("click an element"))
+
+    def attach(self, kind: str, index: int) -> None:
+        """A click with a control or a meter."""
+        w = self.w
+        if self.cls is None or w.project is None:
+            return
+        if kind != "element":
+            w.statusBar().showMessage(self.tr("Click an element (its symbol or its line)"), 4000)
+            return
+        element, cls = w.project.model.elem_names[index], self.cls
+        if why := self._refusal(element):
+            w.statusBar().showMessage(why, 6000)
+            return
+        name = w.place_name.text().strip() or None
+        w.place_name.clear()
+
+        def build(ops):
+            c, created = ops.attach_control(cls, element, name)
+            return [c], None, (cls, created)
+
+        w.ctl.edit(f"New {cls} on {element}", build, on_done=lambda info: self.created.emit(*info))
+        self.placed.emit()
+
     # ------------------------------------------------------------- previews
-    def _spot(self, t: Terminal) -> tuple[float, float]:
-        """A free place for a symbol beside a bus (scene coordinates)."""
+    def _spot(self, t: Terminal, way: tuple[float, float] | None = None) -> tuple[float, float]:
+        """A free place for a symbol beside a bus, or the one in the direction ``way`` (scene coordinates)."""
         sc = self.scene
         taken = [(p.shape.symbol[1], -p.shape.symbol[2]) for p in self.pending if p.shape.symbol is not None]
         j = sc.model.bus_index.get(t.bus.lower()) if t.bus else None
-        x, y = free_spot(sc.model, sc.sym, sc.px, -sc.py, sc.unit, j, (t.x, -t.y), taken)
+        x, y = free_spot(sc.model, sc.sym, sc.px, -sc.py, sc.unit, j, (t.x, -t.y), taken, way and (way[0], -way[1]))
         return x, -y
 
     def _shape(self, terminals: list[Terminal], spot: tuple[float, float] | None) -> Shape:
@@ -219,6 +350,16 @@ class PlaceTool(QObject):
         sc.provisional.set_shapes([p.shape for p in self.pending])
         if self.cls is None or self._cursor is None or sc.model is None:
             sc.ghost.set_shapes([])
+            return
+        if self.whole:
+            role = SERIES if self.terminals > 1 else SHUNT if self.terminals else ATTACHED
+            self.kind = None if self.what.lower() == "line" else kind_for_new(self.what, role, self._phases())
+            if not self.terminals:
+                sc.ghost.set_shapes([self._beside()])
+                return
+            terminals, spot = self._carried()
+            sc.ghost.set_shapes([self._whole_shape(terminals, spot)] +
+                                [Shape(ring=(t.x, t.y)) for t in terminals if not self._is_new(t)])
             return
         if self.terminals < 2:
             if self.pressed is not None:
@@ -256,7 +397,9 @@ class PlaceTool(QObject):
 
     # ------------------------------------------------------------- creating
     def _create(self, terminals: list[Terminal], spot: tuple[float, float] | None) -> None:
-        w, cls = self.w, self.cls
+        w, cls, what = self.w, self.cls, self.what
+        more = self.extra if self.whole else ()
+        shape = replace(self._whole_shape(terminals, spot), frame=False, note="") if self.whole else self._shape(terminals, spot)
         name, letters, wanted = w.take_place_options()
         s = w.ctl.session
         owned = [t for t in terminals if t.new is not None and not t.new.sent]       # the buses this edit creates
@@ -279,12 +422,13 @@ class PlaceTool(QObject):
                     layout[bus] = (float(t.x), float(-t.y))
                 names.append(bus)
             phases, specs, extra = connection.for_new(ops.s.schema.cls(cls), letters, names)
-            c, created = ops.create_element(cls, specs, name=name, phases=phases, extra=extra)
+            c, created = ops.create_element(cls, specs, name=name or ops.unique_name(cls, word=what), phases=phases,
+                                            extra=extra + more)
             if spot is not None:
                 layout[f"{cls}.{created}"] = (float(spot[0]), float(-spot[1]))
             return [c], layout, (cls, created)
 
-        entry = _Pending(self._shape(terminals, spot), owned)
+        entry = _Pending(shape, owned)
         self.pending.append(entry)
 
         def end():
@@ -292,5 +436,5 @@ class PlaceTool(QObject):
                 self.pending.remove(entry)
                 self.model_changed()
 
-        if w.ctl.edit(f"New {cls}", build, on_done=lambda info: self.created.emit(*info), on_end=end) is None:
+        if w.ctl.edit(f"New {what}", build, on_done=lambda info: self.created.emit(*info), on_end=end) is None:
             end()

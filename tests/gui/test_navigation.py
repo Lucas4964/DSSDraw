@@ -94,7 +94,7 @@ def test_drawing_stays_still(qtbot, window, tmp_path):
     src = _bus_px(win, "sourcebus")
     for k, off in enumerate((QPoint(200, 0), QPoint(200, 120), QPoint(200, -120))):
         before = _all_px(win)
-        win.start_place("Line")
+        win.start_drawing("Line")
         mouse.click(win.canvas, src)
         with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
             mouse.click(win.canvas, src + off)

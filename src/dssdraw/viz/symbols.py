@@ -59,6 +59,14 @@ class Symbol:
         self.outline = np.concatenate([self.seg_array[:, :4].reshape(-1, 2), *(ring * r + (x, y) for x, y, r, _s in self.circles),
                                        *(np.array(p, float) for p in self.fills), np.zeros((1, 2))])
         self.upright_outline = np.concatenate([self.up_array[:, 2:6].reshape(-1, 2), np.zeros((1, 2))])
+        self.round = self.free or len(self.circles) > 0 and self.circles[0][:3] == (0, 0, 16)
+        self.boxed = len(self.upright) > 0 and not self.circles
+
+    def angle(self, angle: float, hangs: bool) -> float:
+        """The angle it is drawn at, for the direction of its axis: along or across the page, except what
+        looks well at any (``hangs``: beside a bus)."""
+        by_quarters = self.boxed or hangs and not self.round
+        return round(angle / (math.pi / 2)) * (math.pi / 2) if by_quarters else angle
 
 
 def _path(pts, side=0):
@@ -244,6 +252,15 @@ def kind_for_class(cls: str, role: int, terminals: int = 2, buses: int = 1) -> i
     return _named("box:" + c, lambda: _box("box:" + c, cls[:9], 26, 13, min(13, 78 / max(len(cls[:9]), 6))))
 
 
+def kind_for_new(cls: str, role: int, phases: int) -> int:
+    """Symbol of an element that is being placed, with the connections it has by default."""
+    if cls.lower() == "switch":
+        return INDEX["switch"]
+    if cls.lower() == "transformer" and phases > 1:
+        return _signed("xfmr2", "gg")
+    return kind_for_class(cls, role)
+
+
 def symbol_kinds(m: CircuitModel) -> np.ndarray:
     """Symbol index of every element (-1: drawn without a symbol)."""
     out = np.full(len(m.elem_names), -1, np.int32)
@@ -274,7 +291,7 @@ def symbol_kinds(m: CircuitModel) -> np.ndarray:
 
 
 def draw(painter: QPainter, kind: int, x: float, y: float, radius: float, angle: float = 0.0,
-         color: QColor = QColor("#2b2d42"), width: float = 1.4) -> None:
+         color: QColor = QColor("#2b2d42"), width: float = 1.4, signs: bool = False) -> None:
     """Draw one symbol with plain painter calls (icons and previews)."""
     s = SYMBOLS[kind]
     k = radius / R
@@ -291,6 +308,9 @@ def draw(painter: QPainter, kind: int, x: float, y: float, radius: float, angle:
                       + [QLineF(x + k * a, y + k * b, x + k * d, y + k * e) for a, b, d, e, _s in s.upright])
     for u, v, r, _s in s.circles:
         painter.drawEllipse(at(u, v), k * r, k * r)
+    if signs and s.signs:
+        painter.drawLines([QLineF(at(u, v) + QPointF(k * a, k * b), at(u, v) + QPointF(k * d, k * e))
+                           for u, v, a, b, d, e, _s in s.signs])
     painter.setBrush(color)
     for poly in s.fills:
         painter.drawPolygon(QPolygonF([at(u, v) for u, v in poly]))

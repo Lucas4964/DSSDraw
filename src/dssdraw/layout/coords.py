@@ -118,10 +118,10 @@ def same_topology(a: CircuitModel, b: CircuitModel) -> bool:
 def displayed(m: CircuitModel, layout: dict[str, tuple[float, float]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Bus positions as drawn: the stored ones over the computed ones."""
     x, y, kind = display_positions(m)
-    for key, (px, py) in layout.items():
+    for key, pos in layout.items():
         j = m.bus_index.get(key)
         if j is not None:
-            x[j], y[j], kind[j] = px, py, STORED
+            x[j], y[j], kind[j] = pos[0], pos[1], STORED
     return x, y, kind
 
 

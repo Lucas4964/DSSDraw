@@ -9,7 +9,8 @@
 * Lines have no position.  A switch line shows its symbol at its midpoint
   (``fixed``: it follows the line and cannot be moved on its own).
 
-``overrides`` (sidecar positions, by ``class.name``) replace computed positions.
+``overrides`` (sidecar positions, by ``class.name``) replace computed positions; a third number
+is the direction of a transformer that was turned, which no longer depends on its buses.
 Distances and sizes are in steps of the grid (:func:`grid_step`), so every circuit has the
 same proportions; where two buses are near each other the symbols get smaller.
 Everything is vectorized except ``ATTACHED`` and parallel elements, which are few.
@@ -40,6 +41,7 @@ class Placement:
     angle: np.ndarray        # direction of the symbol's axis: first bus -> second / bus -> shunt
     fixed: np.ndarray        # follows a line: not movable on its own
     stored: np.ndarray       # position comes from the overrides
+    turned: np.ndarray       # ... and so does the angle
 
 
 def typical_unit(m: CircuitModel, x: np.ndarray, y: np.ndarray) -> float:
@@ -73,10 +75,10 @@ def shunt_size(dist, unit: float):
 
 
 def place(m: CircuitModel, bx: np.ndarray, by: np.ndarray, unit: float,
-          overrides: dict[str, tuple[float, float]] | None = None) -> Placement:
+          overrides: dict[str, tuple[float, ...]] | None = None) -> Placement:
     n = len(m.elem_names)
     p = Placement(np.full(n, np.nan), np.full(n, np.nan), np.zeros(n), np.zeros(n), np.zeros(n, bool),
-                  np.zeros(n, bool))
+                  np.zeros(n, bool), np.zeros(n, bool))
     if not n:
         return p
     moved = {}
@@ -99,9 +101,19 @@ def place(m: CircuitModel, bx: np.ndarray, by: np.ndarray, unit: float,
     return p
 
 
-def _override(p: Placement, values: dict[int, tuple[float, float]]) -> None:
-    for i, (x, y) in values.items():
+def _override(p: Placement, values: dict[int, tuple[float, ...]]) -> None:
+    for i, (x, y, *degrees) in values.items():
         p.x[i], p.y[i], p.stored[i] = x, y, True
+        if degrees:
+            p.angle[i], p.turned[i] = math.radians(degrees[0]), True
+
+
+def series_axis(m: CircuitModel, s: np.ndarray, bx: np.ndarray, by: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Direction and length from the first bus of each element ``s`` to the second one (or to
+    the middle of the other two)."""
+    a, b, c = m.elem_ends[s].T
+    dx, dy = (bx[b] + bx[c]) / 2 - bx[a], (by[b] + by[c]) / 2 - by[a]
+    return np.arctan2(dy, dx), np.hypot(dx, dy)
 
 
 def _place_series(m: CircuitModel, p: Placement, bx, by, unit) -> None:
@@ -110,12 +122,8 @@ def _place_series(m: CircuitModel, p: Placement, bx, by, unit) -> None:
         return
     p.fixed[s] = m.elem_role[s] == LINE
     a, b, c = m.elem_ends[s].T
-    three = m.elem_nbus[s] > 2
-    ex, ey = np.where(three, (bx[b] + bx[c]) / 2, bx[b]), np.where(three, (by[b] + by[c]) / 2, by[b])
-    dx, dy = ex - bx[a], ey - by[a]
-    length = np.hypot(dx, dy)
-    p.angle[s] = np.arctan2(dy, dx)
-    p.x[s], p.y[s] = (bx[a] + ex) / 2, (by[a] + ey) / 2
+    p.angle[s], length = series_axis(m, s, bx, by)
+    p.x[s], p.y[s] = (bx[a] + (bx[b] + bx[c]) / 2) / 2, (by[a] + (by[b] + by[c]) / 2) / 2
     p.size[s] = series_size(length, unit)
 
     # parallel elements (same pair of buses): side by side; a line between them keeps the middle
@@ -216,7 +224,7 @@ def _hang(reach, unit: float):
 
 
 def place_attached(m: CircuitModel, p: Placement, bx, by, unit,
-                   moved: dict[int, tuple[float, float]], only: set[int] | None = None) -> None:
+                   moved: dict[int, tuple[float, ...]], only: set[int] | None = None) -> None:
     """Controls and meters, beside their target (``only``: just those of these targets)."""
     full = SYMBOL * grid_step(unit)
     on_line: dict[int, list[int]] = {}
@@ -259,15 +267,16 @@ def place_attached(m: CircuitModel, p: Placement, bx, by, unit,
                 nx, ny = -nx, -ny
             p.x[i], p.y[i] = ox + side * d * nx, oy + side * d * ny
         if i in moved:
-            p.x[i], p.y[i], p.stored[i] = *moved[i], True
+            p.x[i], p.y[i], p.stored[i] = *moved[i][:2], True
             if inline:
                 p.angle[i] = 0.0
 
 
 def free_spot(m: CircuitModel, p: Placement, bx, by, unit: float, bus: int | None, at: tuple[float, float],
-              taken: list[tuple[float, float]] = ()) -> tuple[float, float]:
+              taken: list[tuple[float, float]] = (), way: tuple[float, float] | None = None) -> tuple[float, float]:
     """A place for one more symbol beside a bus (``None``: a new bus at ``at``): below it
-    if possible, away from its branches and from the symbols already there."""
+    if possible, away from its branches and from the symbols already there; or in the
+    direction ``way``, whatever is there."""
     x0, y0 = at
     dirs, reach = np.empty(0), math.inf
     if bus is not None:
@@ -283,6 +292,8 @@ def free_spot(m: CircuitModel, p: Placement, bx, by, unit: float, bus: int | Non
         near = near[near > 0]
         reach = float(near.min()) if len(near) else math.inf
     dist = float(_hang(reach, unit))
+    if way is not None:
+        return float(x0 + dist * way[0]), float(y0 + dist * way[1])
     ok = ~np.isnan(p.x) & (np.hypot(p.x - x0, p.y - y0) < 6 * dist)
     sx, sy = np.r_[p.x[ok], [t[0] for t in taken]], np.r_[p.y[ok], [t[1] for t in taken]]
     for ring in (1.0, 1.8, 2.6):

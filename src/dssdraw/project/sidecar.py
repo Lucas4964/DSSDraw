@@ -5,7 +5,8 @@ and element positions), and view preferences.  The .dss files stay the
 canonical, runnable model: moving a symbol never changes them.
 
 One dictionary holds all positions: a key is a bus name or an element's full
-name "class.name" (a bus name never has a dot).  ``unit`` is the length scale of
+name "class.name" (a bus name never has a dot).  A transformer that was turned has a
+third number: the direction of its axis, in degrees.  ``unit`` is the length scale of
 computed element positions and symbol sizes; it is stored with the layout so
 that they do not change when the circuit grows.
 
@@ -28,7 +29,7 @@ def sidecar_path(master: Path) -> Path:
 
 @dataclass
 class Sidecar:
-    positions: dict[str, tuple[float, float]] = field(default_factory=dict)   # key (lower) -> (x, y)
+    positions: dict[str, tuple[float, ...]] = field(default_factory=dict)   # key (lower) -> (x, y) or (x, y, degrees)
     unit: float | None = None
     extra: dict = field(default_factory=dict)                               # unknown keys, preserved
 
@@ -41,13 +42,13 @@ class Sidecar:
         pos = {**view.get("buses", {}), **view.get("elements", {})}
         unit = view.get("unit")
         extra = {k: v for k, v in data.items() if k not in ("format", "views")}
-        return cls({k.lower(): (float(v[0]), float(v[1])) for k, v in pos.items()},
+        return cls({k.lower(): tuple(float(n) for n in v[:3]) for k, v in pos.items()},
                    float(unit) if unit else None, extra)
 
     def to_json(self) -> str:
         view: dict = {"buses": {}, "elements": {}}
-        for k, (x, y) in sorted(self.positions.items()):
-            view["elements" if "." in k else "buses"][k] = [round(x, 6), round(y, 6)]
+        for k, v in sorted(self.positions.items()):
+            view["elements" if "." in k else "buses"][k] = [round(n, 6) for n in v]
         if self.positions and self.unit:
             view["unit"] = self.unit
         data = {"format": FORMAT, "views": {"schematic": view}}

@@ -57,7 +57,8 @@ def for_new(ci, letters: str, buses: list[str]) -> tuple[int | None, list[str], 
     A, B and C are what OpenDSS does by itself."""
     if letters == "ABC":
         return None, buses, ()
-    kind = kind_of(ci.name, ci.resolve("conn") is not None, "", buses if len(buses) > 1 else buses * 2)
+    alone = len(bus_props(ci)) < 2                         # no second terminal to return through: a node for each conductor
+    kind = kind_of(ci.name, ci.resolve("conn") is not None, "", buses if len(buses) > 1 or alone else buses * 2)
     spec = ".".join(NODES[c] for c in letters)
     if kind != TWO_ENDS:
         return phases_for(letters, kind), [f"{b}.{spec}" for b in buses], ()
@@ -169,10 +170,10 @@ class Connection:
 
 
 def has_buses(ci) -> bool:
-    return bool(_bus_props(ci)) and ci.is_circuit_element and ci.category not in ("Control", "Meter")
+    return bool(bus_props(ci)) and ci.is_circuit_element and ci.category not in ("Control", "Meter")
 
 
-def _bus_props(ci) -> list[str]:
+def bus_props(ci) -> list[str]:
     return [p.name for p in ci.properties if p.name.lower().startswith("bus")]
 
 
@@ -196,7 +197,7 @@ def read(session: ProjectSession, cls: str, name: str) -> Connection:
         w = r["windings"]
         ends = [end(str(k), "bus", k, *v) for k, v in enumerate(zip(w["bus"], w["conn"], w["kv"]), 1)]
     else:
-        props = [p for p in _bus_props(ci) if got.get(p.lower())]
+        props = [p for p in bus_props(ci) if got.get(p.lower())]
         written = written_props(session.doc, session.prov, session.schema, ci.name, name)
         ends = [end(p[3:], p, None, got[p.lower()], got.get("conn") if k == 0 else None, got.get("kv") if k == 0 else None,
                     k == 0 or p.lower() in written)

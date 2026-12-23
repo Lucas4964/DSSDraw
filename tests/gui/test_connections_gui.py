@@ -61,7 +61,7 @@ def test_draw_the_one_and_two_phase_part_of_ieee13(qtbot, window, case_copy):  #
 
     def line(letters, a, b, by):
         _phases(win, letters)
-        win.start_place("Line")
+        win.start_drawing("Line")
         win.place_name.setText(a + b)
         win.place_bus.setText(b)
         start = _bus_px(win, a)
@@ -73,7 +73,7 @@ def test_draw_the_one_and_two_phase_part_of_ieee13(qtbot, window, case_copy):  #
 
     def shunt(cls, letters, name, bus):
         _phases(win, letters)
-        win.start_place(cls)
+        win.start_drawing(cls)
         win.place_name.setText(name)
         mouse.click(view, _bus_px(win, bus))
         _settle(qtbot, win)

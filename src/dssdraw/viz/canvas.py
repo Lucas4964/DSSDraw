@@ -1,18 +1,23 @@
 """The central canvas: navigation, selection and editing gestures.
 
 Modes
-  select : click selects (again at the same point: the next thing under it);
-           double click opens the properties, right click a menu;
+  select : click selects (again at the same point: the next thing under it), with Shift it
+           adds to the selection or takes from it; double click opens the properties, right
+           click a menu: the one of the element, or on an empty place the one to choose a
+           component; Shift + right click turns the element;
            drag a symbol or a bus, or the whole selection, to move it - wires and
            lines follow, Shift carries a bus's loads and sources along; drag on
            empty space or on a line draws a selection rectangle.  The terminals of the
            selected element have handles: drag one to another bus to reconnect it.
+  inside : (double click on an empty place) each click is a corner of a polygon; a right click,
+           a double click or Enter closes it and selects what is inside.
   place  : clicks, drags and moves go to the drawing tool (see ui/place_tool.py).
   attach : click an element (controls/meters attach to an element).
   pan    : drag with the left button to pan (the "Pan" tool).
 Navigation in every mode: the wheel zooms at the cursor (or scrolls, see View > Options);
 dragging with the right or the middle button, or with Space held, pans; so do the arrow keys
-and the scroll bars.  Esc cancels the current mode.
+and the scroll bars.  Esc cancels what is being done, or the current mode.  In a locked
+drawing nothing moves, but everything can still be selected and opened.
 
 The grid has about eight steps in a typical line (``layout.elements.grid_step``).  At a zoom of
 100 % a step takes ten pixels.  With snap on, what is moved goes to the grid: the item under the
@@ -34,7 +39,7 @@ from .handles import Handle
 from .network import FULL_PX
 from .scene import CircuitScene
 
-SELECT, PLACE, ATTACH, PAN = "select", "place", "attach", "pan"
+SELECT, INSIDE, PLACE, ATTACH, PAN = "select", "inside", "place", "attach", "pan"
 MAGNET_PX = 14.0           # a bus this near attracts the pointer
 CLICK_PX = 4               # a press that moves less than this is a click
 DRAW_PX = 10               # ... and while drawing (a fast click may slip a little)
@@ -48,17 +53,19 @@ _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0
 class CanvasView(QGraphicsView):
     picked = pyqtSignal(str, int)                   # ("element"|"bus"|"", index)
     activated = pyqtSignal(str, int)                # double click: ("element"|"bus", index)
-    menu_requested = pyqtSignal(str, int, QPoint)   # right click on something, global position
+    menu_requested = pyqtSignal(str, int, QPoint)   # right click on something (("", -1): an empty place), global position
+    turn_requested = pyqtSignal(str, int)           # right click with Shift, on the same
+    tool_menu_requested = pyqtSignal(QPoint)        # right click with a tool, global position
     hovered = pyqtSignal(str, int, QPoint)          # what the pointer is over; ("", -1) when it leaves it
     view_changed = pyqtSignal()                     # another zoom, or another part of the drawing
     place_pressed = pyqtSignal(float, float)        # drawing: scene x, y
     place_moved = pyqtSignal(float, float, bool)    # ... and whether the button is dragging
     place_released = pyqtSignal(float, float, bool)
     place_left = pyqtSignal()                       # the pointer left the canvas
-    finish_requested = pyqtSignal()                 # Enter, or a right click with a tool
+    finish_requested = pyqtSignal()                 # Enter
     attach_clicked = pyqtSignal(str, int)           # hit kind, hit index
     items_moved = pyqtSignal(object, object)        # {bus: (x, y)}, {element: (x, y)} in scene coordinates
-    rubber_selected = pyqtSignal(object, object)    # bus indices, element indices
+    group_selected = pyqtSignal(object, object)     # by a rectangle, a polygon or Shift: bus and element indices
     reconnected = pyqtSignal(int, int, int)         # element, the bus it was at, the bus its terminal was dropped on
     message = pyqtSignal(str)
     mode_changed = pyqtSignal(str)
@@ -77,6 +84,8 @@ class CanvasView(QGraphicsView):
         self.setMouseTracking(True)
         self.setBackgroundBrush(Qt.GlobalColor.white)
         self.mode = SELECT
+        self.locked = False
+        self.shift = False                          # held in the last click
         self.grid = False                           # its dots are shown
         self.snap = True
         self.wheel_zooms = True                     # or it scrolls, and zooms with Ctrl
@@ -91,7 +100,9 @@ class CanvasView(QGraphicsView):
         self._space = False                         # Space held: the left button pans
         self._drag: dict | None = None
         self._wire: Handle | None = None            # the terminal being dragged to another bus
-        self._over: tuple | None = None             # what the pointer is over: ("handle", 0) or a hit
+        self._corners: list[tuple[float, float]] = []       # of the polygon being drawn
+        self._pressed_in = SELECT                   # the mode of the last press
+        self.over: tuple | None = None              # what the pointer is over: ("handle", 0) or a hit
         self._band: QRubberBand | None = None
 
     @property
@@ -171,6 +182,9 @@ class CanvasView(QGraphicsView):
 
     def set_mode(self, mode: str) -> None:
         changed, self.mode = mode != self.mode, mode
+        if changed and self._corners:
+            self._corners = []
+            self.circuit_scene.ghost.set_shapes([])
         self._hover(None)
         self._update_cursor()
         if changed:
@@ -182,17 +196,17 @@ class CanvasView(QGraphicsView):
             shape = c.ClosedHandCursor
         elif self._space or self.mode == PAN:
             shape = c.OpenHandCursor
-        elif self.mode != SELECT or self._over is not None and self._over[0] == "handle":
+        elif self.mode != SELECT or self.over is not None and self.over[0] == "handle":
             shape = c.CrossCursor
         else:
-            shape = c.ArrowCursor if self._over is None else c.PointingHandCursor
+            shape = c.ArrowCursor if self.over is None else c.PointingHandCursor
         if self.viewport().cursor().shape() != shape:
             self.viewport().setCursor(shape)
 
     def _hover(self, over: tuple | None, pos: QPoint | None = None) -> None:
         """The pointer is over something else now (``pos``: on the screen)."""
-        if over != self._over:
-            self._over = over
+        if over != self.over:
+            self.over = over
             self._update_cursor()
             self.hovered.emit(*(over or ("", -1)), pos or QPoint())
 
@@ -290,6 +304,51 @@ class CanvasView(QGraphicsView):
         self.selected_buses, self.selected_elems = list(buses), list(elems)
         self.circuit_scene.select(self.selected_buses, self.selected_elems)
 
+    def select_group(self, buses, elems, add: bool = False) -> None:
+        """Select these, alone or with what is selected already."""
+        if add:
+            buses, elems = (list(dict.fromkeys([*old, *new])) for old, new in
+                            ((self.selected_buses, buses), (self.selected_elems, elems)))
+        self._cycle = None
+        self.set_selection(buses, elems)
+        self.group_selected.emit(self.selected_buses, self.selected_elems)
+
+    def _toggle(self, hit) -> None:
+        """A click with Shift: into the selection, or out of it."""
+        items = {"bus": list(self.selected_buses), "element": list(self.selected_elems)}
+        kind, i = hit
+        items[kind].remove(i) if i in items[kind] else items[kind].append(i)
+        self.select_group(items["bus"], items["element"])
+
+    # ------------------------------------------------------------ polygon
+    def start_polygon(self, corner: QPoint | None = None) -> None:
+        """Select inside a polygon: every click is a corner."""
+        self.set_mode(INSIDE)
+        if corner is not None:
+            self._add_corner(corner)
+        self.message.emit(self.tr("Click the corners of the polygon; a right click closes it (Esc gives up)"))
+
+    def _add_corner(self, pos: QPoint) -> None:
+        p = self.mapToScene(pos)
+        if not self._corners or (self.mapFromScene(QPointF(*self._corners[-1])) - pos).manhattanLength() >= CLICK_PX:
+            self._corners.append((p.x(), p.y()))
+        self._show_polygon(pos)
+
+    def _show_polygon(self, pos: QPoint) -> None:
+        if self._corners:
+            p = self.mapToScene(pos)
+            points = [*self._corners, (p.x(), p.y())]
+            self.circuit_scene.ghost.set_shapes([Shape([(*a, *b) for a, b in zip(points, points[1:] + points[:1])])])
+
+    def _close_polygon(self) -> None:
+        corners, add = self._corners, self.shift
+        self.set_mode(SELECT)
+        if len(corners) < 3:
+            self.message.emit(self.tr("A polygon has three corners or more"))
+        else:
+            self.select_group(*self.circuit_scene.items_inside(corners), add)
+
+    # ----------------------------------------------------------- dragging
     def _start_drag(self, pos: QPoint, hit, carry: bool) -> None:
         """Prepare to move ``hit`` (or the selection it belongs to)."""
         sc = self.circuit_scene
@@ -317,7 +376,8 @@ class CanvasView(QGraphicsView):
 
     def _handle_at(self, pos: QPoint) -> Handle | None:
         p = self.mapToScene(pos)
-        return self.circuit_scene.handles.at(p.x(), p.y(), self.view_rect(), self.pixel()) if self.mode == SELECT else None
+        return self.circuit_scene.handles.at(p.x(), p.y(), self.view_rect(), self.pixel()) \
+            if self.mode == SELECT and not self.locked else None
 
     def _pull_wire(self, pos: QPoint) -> int | None:
         """The terminal follows the pointer; the bus that attracts it."""
@@ -332,9 +392,25 @@ class CanvasView(QGraphicsView):
         self._wire = self._press = self._cycle = None
         self.circuit_scene.ghost.set_shapes([])
 
+    def _cancel_gesture(self) -> bool:
+        """Esc while something is dragged: everything back where it was.  False if there was nothing."""
+        if self._wire is not None:
+            self._drop_wire()
+        elif self._drag is not None:
+            moved, self._drag = self._drag["moved"], None
+            if moved:
+                self.circuit_scene.show({})
+        elif self._band is not None:
+            self._band.hide()
+            self._band = None
+        else:
+            return False
+        self._press = self._cycle = None
+        return True
+
     def _grabs(self, hit) -> bool:
         """Whether pressing on ``hit`` drags it (a line has no position of its own)."""
-        if hit is None:
+        if hit is None or self.locked:
             return False
         if hit[0] == "bus" or self.circuit_scene.movable(hit[1]):
             return True
@@ -386,12 +462,11 @@ class CanvasView(QGraphicsView):
             self.pan_by(-60 * ux, -60 * uy)              # the view moves in the arrow's direction
             return
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.finish_requested.emit()
-            return
-        if key == Qt.Key.Key_Escape and self._wire is not None:
-            self._drop_wire()
+            self._close_polygon() if self.mode == INSIDE else self.finish_requested.emit()
             return
         if key == Qt.Key.Key_Escape:
+            if self._cancel_gesture():
+                return
             self.set_mode(SELECT)
             self.mode_cancelled.emit()
             return
@@ -415,6 +490,8 @@ class CanvasView(QGraphicsView):
         b = event.button()
         if self._pan_from is not None or self._press is not None:
             return                                       # another button during a gesture
+        self.shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self._pressed_in = self.mode
         if b in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton) or \
                 b == Qt.MouseButton.LeftButton and (self._space or self.mode == PAN):
             self._pan_from, self._pan_button, self._pan_start = pos, b, pos
@@ -432,7 +509,7 @@ class CanvasView(QGraphicsView):
             if (handle := self._handle_at(pos)) is not None:
                 self._wire = handle
             elif self._grabs(hit):
-                self._start_drag(pos, hit, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+                self._start_drag(pos, hit, self.shift)
             else:
                 self._band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
                 self._band.setGeometry(QRect(pos, QSize()))
@@ -440,11 +517,14 @@ class CanvasView(QGraphicsView):
 
     def mouseDoubleClickEvent(self, event) -> None:
         pos = event.position().toPoint()
+        if self.mode == INSIDE and not self._space and event.button() == Qt.MouseButton.LeftButton:
+            self._close_polygon()                        # (its first click was the last corner)
+            return
         if self.mode != SELECT or self._space or event.button() != Qt.MouseButton.LeftButton:
             self.mousePressEvent(event)                  # the second press of two quick clicks
             return
-        if self._pan_from is not None or self._press is not None:
-            return
+        if self._pan_from is not None or self._press is not None or self._pressed_in != SELECT:
+            return                                       # (its first click put a component in its place)
         if self._cycled(pos) and self._cycle[3] is not None:
             # the first of the two clicks went on to the next thing under the pointer:
             # open what was selected before it
@@ -454,6 +534,8 @@ class CanvasView(QGraphicsView):
         hit = self._hit_here(pos)
         if hit is not None:
             self.activated.emit(*hit)
+        elif self.circuit_scene.model is not None:
+            self.start_polygon(pos)
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint()
@@ -466,6 +548,9 @@ class CanvasView(QGraphicsView):
         if self.mode == PLACE:
             p = self.mapToScene(pos)
             self.place_moved.emit(p.x(), p.y(), self._drawing(pos))
+            return
+        if self.mode == INSIDE:
+            self._show_polygon(pos)
             return
         if self._wire is not None:
             if (pos - self._press).manhattanLength() >= CLICK_PX:
@@ -489,6 +574,9 @@ class CanvasView(QGraphicsView):
         if not event.buttons() and self.mode != PAN:
             self._hover(("handle", 0) if self._handle_at(pos) is not None else self._pick_at(pos),
                         event.globalPosition().toPoint())
+            if self.mode == ATTACH:
+                p = self.mapToScene(pos)
+                self.place_moved.emit(p.x(), p.y(), False)
         super().mouseMoveEvent(event)
 
     def _drawing(self, pos: QPoint) -> bool:
@@ -507,10 +595,7 @@ class CanvasView(QGraphicsView):
                 self._update_cursor()
                 if self._pan_button == Qt.MouseButton.RightButton and not self._panned and \
                         (pos - self._pan_start).manhattanLength() < CLICK_PX:
-                    if self.mode != SELECT:
-                        self.finish_requested.emit()
-                    elif (hit := self._hit_here(pos)) is not None:
-                        self.menu_requested.emit(*hit, event.globalPosition().toPoint())
+                    self._right_click(pos, event.globalPosition().toPoint())
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)
@@ -519,6 +604,11 @@ class CanvasView(QGraphicsView):
             if pressed:
                 p = self.mapToScene(pos)
                 self.place_released.emit(p.x(), p.y(), drawing)
+            return
+        if self.mode == INSIDE:
+            if self._press is not None:
+                self._add_corner(pos)
+            self._press = None
             return
         if self._wire is not None:
             h, moved = self._wire, (pos - self._press).manhattanLength() >= CLICK_PX
@@ -544,15 +634,30 @@ class CanvasView(QGraphicsView):
             band, self._band = self._band, None
             band.hide()
             if not click:
-                a, b = self.mapToScene(self._press), self.mapToScene(pos)
-                self.set_selection(*self.circuit_scene.items_in(a.x(), a.y(), b.x(), b.y()))
-                self._press = self._cycle = None
-                self.rubber_selected.emit(self.selected_buses, self.selected_elems)
+                a, b, self._press = self.mapToScene(self._press), self.mapToScene(pos), None
+                self.select_group(*self.circuit_scene.items_in(a.x(), a.y(), b.x(), b.y()), add=self.shift)
                 return
-        if click:
+        if click and self.shift and self.mode == SELECT:
+            if (hit := self._pick_at(pos)) is not None:
+                self._toggle(hit)
+        elif click:
             hit = self._pick_next(pos) if self.mode == SELECT else self._pick_at(pos)
             if self.mode == ATTACH:
                 self.attach_clicked.emit(*(hit if hit else ("", -1)))
             else:
                 self.picked.emit(*(hit if hit else ("", -1)))
         self._press = None
+
+    def _right_click(self, pos: QPoint, at: QPoint) -> None:
+        if self.mode == INSIDE:
+            self._close_polygon()
+            return
+        if self.mode != SELECT:
+            self.turn_requested.emit("", -1) if self.shift else self.tool_menu_requested.emit(at)
+            return
+        hit = self._hit_here(pos)
+        if self.shift:
+            if hit is not None:
+                self.turn_requested.emit(*hit)
+        else:
+            self.menu_requested.emit(*(hit or ("", -1)), at)

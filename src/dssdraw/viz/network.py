@@ -86,7 +86,13 @@ def line_array(xy: np.ndarray):
     return arr
 
 
-def _pen(color: int, width: float, dashed: bool = False, cap=Qt.PenCapStyle.FlatCap) -> QPen:
+def on_pixel(v, scale: float, move: float, dpr: float = 1.0):
+    """Where a coordinate of the scene is on the screen: the centre of a pixel, counted from the
+    origin of the scene, so that it does not change after a pan."""
+    return (np.floor(v * (scale * dpr)) + 0.5) / dpr + move
+
+
+def make_pen(color: int, width: float, dashed: bool = False, cap=Qt.PenCapStyle.FlatCap) -> QPen:
     pen = QPen(QColor.fromRgba(int(color)), width, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine, cap)
     pen.setCosmetic(True)
     return pen
@@ -209,8 +215,7 @@ class NetworkItem(QGraphicsItem):
         self.inline = np.array([cls[i] in ("fuse", "relay", "recloser") for i in self.attached.tolist()], bool)
         n = len(SYMBOLS)
         self._lettered = np.array([len(s.texts) > 0 for s in SYMBOLS])
-        self._round = np.array([s.free or len(s.circles) > 0 and s.circles[0][:3] == (0, 0, 16) for s in SYMBOLS])
-        self._boxed = np.array([len(s.upright) > 0 and not s.circles for s in SYMBOLS])
+        self._round, self._boxed = np.array([s.round for s in SYMBOLS]), np.array([s.boxed for s in SYMBOLS])
         self._ports = np.array([s.port_array for s in SYMBOLS]).reshape(n, 3, 2) / R
         self._gap = np.array([s.gap for s in SYMBOLS], float).reshape(n, 2) / R
         self.reach = np.array([s.reach for s in SYMBOLS])
@@ -372,12 +377,11 @@ class NetworkItem(QGraphicsItem):
 
     def on_pixels(self, t: QTransform, near: bool, dpr: float = 1.0) -> Places:
         """The places on the screen, for a painter with the transformation ``t``.  From near, on
-        the centre of a pixel, counted from the origin of the scene: the same after a pan and
-        whatever part is repainted."""
+        the centre of a pixel: the same after a pan and whatever part is repainted."""
         key = (t.m11(), t.m22(), t.dx(), t.dy(), near, dpr)
         if self._on_screen is None or self._on_screen[0] != key:
             def at(v, scale, move):
-                return (np.floor(v * (scale * dpr)) + 0.5) / dpr + move if near else v * scale + move
+                return on_pixel(v, scale, move, dpr) if near else v * scale + move
 
             self._on_screen = key, Places(at(self.bus_x, t.m11(), t.dx()), at(self.bus_y, t.m22(), t.dy()),
                                           at(self.sym_x, t.m11(), t.dx()), at(self.sym_y, t.m22(), t.dy()),
@@ -530,7 +534,7 @@ class NetworkItem(QGraphicsItem):
             width += 1.0                              # (its symbol is too small to be seen)
         if dashed is None:
             dashed = g.style in (S_DISABLED, S_OPEN)
-        return _pen(OPEN_RGBA if dashed and g.style == S_OPEN else g.color, width, dashed)
+        return make_pen(OPEN_RGBA if dashed and g.style == S_OPEN else g.color, width, dashed)
 
     def _paint_segments(self, painter: QPainter, vis: np.ndarray, at: Places, d: Detail, px: float) -> None:
         beside = STROKES if self.step >= CLOSE_PX * px else CLOSER
@@ -554,8 +558,8 @@ class NetworkItem(QGraphicsItem):
                     ends = [self._on_symbol(e, np.stack([self._gap[self.kind[e], k], np.zeros(len(e))], axis=1), at) for k in (0, 1)]
                     xy = np.concatenate([np.column_stack([xy[:, 0], xy[:, 1], *ends[0]]), np.column_stack([*ends[1], xy[:, 2], xy[:, 3]])])
                 if thin and not dash:
-                    xy = _strokes(xy, beside[g.phases])
-                    painter.setPen(_pen(g.color, THIN_PX))
+                    xy = strokes(xy, beside[g.phases])
+                    painter.setPen(make_pen(g.color, THIN_PX))
                 else:
                     painter.setPen(self._line_pen(g, d, dash))
                 painter.drawLines(line_array(xy))
@@ -614,14 +618,14 @@ class NetworkItem(QGraphicsItem):
             on = np.isin(self.attached, idx)
             a, t = self.attached[on], self.attached_to[on]
             if len(a):
-                painter.setPen(_pen(LINK_RGBA, THIN_PX))
+                painter.setPen(make_pen(LINK_RGBA, THIN_PX))
                 painter.drawLines(line_array(self._links(a, t, self.inline[on], at)))
         sh = idx[m.elem_role[idx] == SHUNT]
         if len(sh):
             xy, wires, colors = self.shunt_wires(sh, at), self.wires[sh], self.sym_rgba[sh, 0]
             for n in np.unique(wires).tolist():
                 for c in np.unique(colors[wires == n]).tolist():
-                    painter.setPen(_pen(c, SMALL_PX if small else float(WIRE_PX[n - 1])))
+                    painter.setPen(make_pen(c, SMALL_PX if small else float(WIRE_PX[n - 1])))
                     painter.drawLines(line_array(xy[(wires == n) & (colors == c)]))
 
         batches, colors, signs, sign_colors, fills, texts = [], [], [], [], [], []
@@ -672,7 +676,7 @@ class NetworkItem(QGraphicsItem):
                 continue
             xy, col = np.concatenate(xy), np.concatenate(col)
             for c in np.unique(col).tolist():
-                painter.setPen(_pen(c, width, cap=square))
+                painter.setPen(make_pen(c, width, cap=square))
                 painter.drawLines(line_array(xy[col == c]))
         for pts, col in fills:
             for c in np.unique(col).tolist():
@@ -752,7 +756,7 @@ class NetworkItem(QGraphicsItem):
         return h[0] if h else None
 
 
-def _strokes(xy: np.ndarray, beside) -> np.ndarray:
+def strokes(xy: np.ndarray, beside) -> np.ndarray:
     """Each line drawn at the distances ``beside`` from its middle (towards the same side
     whichever end comes first)."""
     dx, dy = xy[:, 2] - xy[:, 0], xy[:, 3] - xy[:, 1]
@@ -840,7 +844,7 @@ class FrameItem(QGraphicsItem):
             if len(on):
                 half[on] = at.radius[along[on]] * 1.15 + away
             xy = np.stack([at.bus_x[a], at.bus_y[a], at.bus_x[b], at.bus_y[b]], axis=1)
-            one, two = _strokes(xy, (-half[:, None],)), _strokes(xy, (half[:, None],))
+            one, two = strokes(xy, (-half[:, None],)), strokes(xy, (half[:, None],))
             out += [one, two, np.column_stack([one[:, :2], two[:, :2]]), np.column_stack([one[:, 2:], two[:, 2:]])]
         return np.concatenate(out)
 
@@ -861,6 +865,6 @@ class FrameItem(QGraphicsItem):
             xy = n.segment_ends(np.flatnonzero(np.isin(n.seg_elem, e)), at, d.shown)
         painter.save()
         painter.resetTransform()
-        painter.setPen(_pen(FRAME_COLOR.rgba(), 1.5 if few else 3.0, cap=Qt.PenCapStyle.SquareCap))
+        painter.setPen(make_pen(FRAME_COLOR.rgba(), 1.5 if few else 3.0, cap=Qt.PenCapStyle.SquareCap))
         painter.drawLines(line_array(xy))
         painter.restore()

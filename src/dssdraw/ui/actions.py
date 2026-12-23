@@ -11,6 +11,7 @@ from PyQt6.QtCore import QObject, QSize, Qt
 from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import QComboBox, QLabel, QMenu, QToolBar, QToolButton
 
+from ..layout.turn import FLIP, LEFT, RIGHT
 from . import icons
 
 # classes drawn with a letter: click after click, until Esc
@@ -24,6 +25,7 @@ class Actions(QObject):
         self.win = win
         self.circuit: list[QAction] = []          # enabled while a circuit is open
         self.selection: list[QAction] = []        # enabled while something is selected
+        self.moving: list[QAction] = []           # not while the drawing is locked
         w, tr = win, self.tr
         drawing, tree, typed = (w.canvas,), (w.canvas, w.explorer), (w.canvas, w.explorer, w.props)
 
@@ -38,22 +40,26 @@ class Actions(QObject):
         # Edit
         add("undo", tr("&Undo"), w.undo, "undo", "Ctrl+Z", typed)
         add("redo", tr("&Redo"), w.ctl.redo, "redo", "Ctrl+Y", typed)
-        add("cut", tr("Cu&t"), None, "cut", "Ctrl+X", tree, selected=True)
-        add("copy", tr("&Copy"), w.copy_selected, "copy", "Ctrl+C", tree, selected=True)
-        add("paste", tr("&Paste"), w.paste, "paste", "Ctrl+V", tree)
-        add("duplicate", tr("D&uplicate"), None, "duplicate", "Ctrl+D", tree, selected=True)
-        add("delete", tr("&Delete"), w.delete_selected, "delete", "Del", tree, selected=True)
-        add("select_all", tr("&All"), None, "select_all", "Ctrl+A", drawing, tip=tr("Select all"))
-        add("select_none", tr("&None"), None)
-        add("select_inside", tr("&Inside a polygon"), None, "polygon")
-        add("rotate_r", tr("&Rotate R"), None, "rotate_r", "Ctrl+R", drawing, tip=tr("Rotate right"), selected=True)
-        add("rotate_l", tr("Rotate &L"), None, "rotate_l", "Ctrl+L", drawing, tip=tr("Rotate left"), selected=True)
-        add("flip", tr("&Flip"), None, "flip", "Ctrl+F", drawing, tip=tr("Flip left to right"), selected=True)
-        add("align_h", tr("In a &row"), lambda: w.align("h"), "align_h", tip=tr("Align in a row"))
-        add("align_v", tr("In a &column"), lambda: w.align("v"), "align_v", tip=tr("Align in a column"))
+        e = w.editing
+        add("cut", tr("Cu&t"), e.cut, "cut", "Ctrl+X", tree, selected=True, moves=True)
+        add("copy", tr("&Copy"), e.copy, "copy", "Ctrl+C", tree, selected=True)
+        add("paste", tr("&Paste"), e.paste, "paste", "Ctrl+V", tree, moves=True)
+        add("duplicate", tr("D&uplicate"), e.duplicate, "duplicate", "Ctrl+D", tree, selected=True, moves=True)
+        add("delete", tr("&Delete"), e.delete, "delete", "Del", tree, selected=True, moves=True)
+        add("select_all", tr("&All"), e.select_all, "select_all", "Ctrl+A", drawing, tip=tr("Select all"))
+        add("select_none", tr("&None"), e.select_none)
+        add("select_inside", tr("&Inside a polygon"), e.select_inside, "polygon")
+        add("rotate_r", tr("&Rotate R"), lambda: e.turn(RIGHT), "rotate_r", "Ctrl+R", drawing, tip=tr("Rotate right"),
+            selected=True, moves=True)
+        add("rotate_l", tr("Rotate &L"), lambda: e.turn(LEFT), "rotate_l", "Ctrl+L", drawing, tip=tr("Rotate left"),
+            selected=True, moves=True)
+        add("flip", tr("&Flip"), lambda: e.turn(FLIP), "flip", "Ctrl+F", drawing, tip=tr("Flip left to right"),
+            selected=True, moves=True)
+        add("align_h", tr("In a &row"), lambda: e.align("h"), "align_h", tip=tr("Align in a row"), moves=True)
+        add("align_v", tr("In a &column"), lambda: e.align("v"), "align_v", tip=tr("Align in a column"), moves=True)
         add("connection", tr("Connectio&n..."), w.connection_dialog, "connection", selected=True,
             tip=tr("Buses, phases and wye or delta of the selected element"))
-        add("split", tr("Split l&ine"), w.split_selected, "split", selected=True,
+        add("split", tr("Split l&ine"), e.split, "split", selected=True, moves=True,
             tip=tr("A new bus in the middle of the selected line"))
         # View
         w.act_side_bar = w.side_dock.toggleViewAction()
@@ -64,11 +70,11 @@ class Actions(QObject):
         w.act_zoom_in.setShortcuts([QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")])
         add("zoom_out", tr("Zoom &out"), lambda: w.canvas.zoom_by(1 / 1.25), "zoom_out", "Ctrl+-", drawing)
         add("fit", tr("&Fit"), lambda: w.canvas.fit(), "fit", "F", drawing, tip=tr("The whole circuit in the window"))
-        add("lock", tr("&Lock"), None, "unlock", check=True, tip=tr("Lock the drawing: nothing moves or is deleted by accident"))
+        add("lock", tr("&Lock"), e.lock, "unlock", check=True, tip=tr("Lock the drawing: nothing moves or is deleted by accident"))
         w.act_lock.setIcon(icons.two_state("unlock", "lock"))
         add("grid", tr("&Grid"), lambda on: w.set_view(grid=on), "", check=True, always=True)
         add("snap", tr("S&nap to the grid"), lambda on: w.set_view(snap=on), "", check=True, always=True)
-        add("select", tr("&Select"), lambda: w._use_mode("select"), "select", "S", drawing, check=True,
+        add("select", tr("&Select"), lambda: w.use_mode("select"), "select", "S", drawing, check=True,
             tip=tr("Select and move"))
         add("pan", tr("&Pan"), w._on_pan_tool, "pan", "H", drawing, check=True,
             tip=tr("Drag to move the view; also with the right or the middle button, or Space + drag"))
@@ -104,9 +110,10 @@ class Actions(QObject):
 
     # ----------------------------------------------------------- building
     def _add(self, name: str, text: str, slot, icon: str = "", key: str = "", on=None, tip: str = "",
-             check: bool = False, always: bool = False, selected: bool = False) -> QAction:
+             check: bool = False, always: bool = False, selected: bool = False, moves: bool = False) -> QAction:
         """``on``: the widgets where the key works (None: the whole program).  ``always``: also
-        without a circuit.  ``selected``: only while something is selected."""
+        without a circuit.  ``selected``: only while something is selected.  ``moves``: not while
+        the drawing is locked."""
         a = QAction(text, self.win, checkable=check)
         if icon:
             a.setIcon(icons.icon(icon))
@@ -118,15 +125,15 @@ class Actions(QObject):
                 for w in on:
                     w.addAction(a)
         setattr(self.win, f"act_{name}", a)
-        a.setEnabled(always and slot is not None)
-        if slot is None:
-            return a
+        a.setEnabled(always)
         if check:
             a.triggered.connect(slot)
         else:
             a.triggered.connect(lambda _on: slot())
         if not always:
             (self.selection if selected else self.circuit).append(a)
+        if moves:
+            self.moving.append(a)
         return a
 
     @staticmethod
@@ -144,6 +151,7 @@ class Actions(QObject):
         a.triggered.connect(lambda _on: w._draw_action(cls))
         w.canvas.addAction(a)
         self.circuit.append(a)
+        self.moving.append(a)
         return a
 
     def _menus(self) -> None:
@@ -213,12 +221,14 @@ class Actions(QObject):
             tb.addWidget(b)
 
     # -------------------------------------------------------------- state
-    def sync(self, circuit: bool, selected: bool) -> None:
+    def sync(self, circuit: bool, selected: bool, locked: bool) -> None:
         for a in self.circuit:
             a.setEnabled(circuit)
         for a in self.selection:
             a.setEnabled(circuit and selected)
-        self.align.menuAction().setEnabled(circuit)
+        for a in self.moving:
+            a.setEnabled(a.isEnabled() and not locked)
+        self.align.menuAction().setEnabled(circuit and not locked)
 
 
 def mirror(menu: QMenu, box: QComboBox) -> QMenu:

@@ -41,6 +41,19 @@ def insert_before() -> dict[str, tuple[set[str], set[str]]]:
             for e in load("properties").get("insert_before", [])}
 
 
+@lru_cache(maxsize=None)
+def names() -> dict[tuple[str, str], tuple[str, ...] | None]:
+    """(class, property) in lower case -> the classes of the elements it names (() if they are
+    written in full), or None for a property that names a bus."""
+    return {(e["class"].lower(), p.lower()): None if e.get("bus") else tuple(e["classes"])
+            for e in load("properties").get("names", []) for p in e["props"]}
+
+
+def attach() -> dict[str, dict]:
+    """class (lower) -> what placing it on an element writes (see properties.toml)."""
+    return {e["class"].lower(): e for e in load("properties").get("attach", [])}
+
+
 def tables() -> dict[str, dict]:
     """class (lower) -> how its lists or matrices are edited as a table (see properties.toml)."""
     return {e["class"].lower(): e for e in load("properties").get("table", [])}

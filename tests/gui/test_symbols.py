@@ -109,12 +109,12 @@ def test_move_bus_group_and_cycle(qtbot, window, case_copy):  # noqa: F811
     _change(qtbot, win, lambda: mouse.drag(view, cap, cap + shift))
     assert _near(_bus_px(win, "675"), c + shift) and _near(_sym_px(win, "Capacitor.Cap1"), cap + shift)
     view.set_selection([], [_elem(win, "Load.675a"), _elem(win, "Load.675b")])
-    _change(qtbot, win, lambda: win.align("h"))
+    _change(qtbot, win, lambda: win.editing.align("h"))
     assert abs(_sym_px(win, "Load.675a").y() - _sym_px(win, "Load.675b").y()) <= 1
 
     # overlapping things: clicking again at the same point takes the next one
     p = _sym_px(win, "Load.675a")
-    _change(qtbot, win, lambda: win._on_items_moved({}, {_elem(win, "Load.675b"): win.scene.symbol_pos(
+    _change(qtbot, win, lambda: win.move_items({}, {_elem(win, "Load.675b"): win.scene.symbol_pos(
         _elem(win, "Load.675a"))}))
     got = []
     for _ in range(2):
@@ -139,7 +139,7 @@ def test_delete_and_new_element_positions(qtbot, window, case_copy):  # noqa: F8
     # deleting removes the stored position; undo brings both back
     win._select_object("Load", "692")
     qtbot.waitUntil(lambda: win.props.current == ("Load", "692"), timeout=T)
-    _change(qtbot, win, win.delete_selected)
+    _change(qtbot, win, win.act_delete.trigger)
     assert "load.692" not in win.project.layout and "load.692" not in win.project.model.elem_index
     _change(qtbot, win, win.ctl.undo)
     assert "load.692" in win.project.layout and _near(_sym_px(win, "Load.692"), p + QPoint(20, 30))

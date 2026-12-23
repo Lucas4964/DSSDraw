@@ -42,7 +42,7 @@ class RecoveryCopy:
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
             return Unsaved({p: base64.b64decode(v) for p, v in d["files"].items()},
-                           {k: (float(x), float(y)) for k, (x, y) in d["positions"].items()}, d["unit"]), d["time"]
+                           {k: tuple(float(n) for n in v) for k, v in d["positions"].items()}, d["unit"]), d["time"]
         except (OSError, ValueError, KeyError, TypeError):
             return None
 

@@ -54,7 +54,7 @@ class Transaction:
     label: str
     applied: list[AppliedEdit]
     intents: tuple = ()
-    layout_before: dict = field(default_factory=dict)     # bus -> (x, y) | None (absent)
+    layout_before: dict = field(default_factory=dict)     # bus or element -> its position | None (absent)
     layout_after: dict = field(default_factory=dict)
     incremental: tuple | None = None   # (Class, name, prop, old value, new value) when applied as an Edit
 
@@ -81,7 +81,7 @@ class ChangedOutside(RuntimeError):
 class Unsaved:
     """What the files on disk do not have: enough to go on after the program stopped."""
     files: dict[str, bytes]
-    positions: dict[str, tuple[float, float]]
+    positions: dict[str, tuple[float, ...]]
     unit: float | None = None
 
 
@@ -264,7 +264,7 @@ class ProjectSession:
         return bool(self.dirty_files()) or self.layout_dirty
 
     @property
-    def layout(self) -> dict[str, tuple[float, float]]:
+    def layout(self) -> dict[str, tuple[float, ...]]:
         return self.sidecar.positions
 
     def set_unit(self, unit: float) -> None:
@@ -279,7 +279,7 @@ class ProjectSession:
             if pos is None:
                 self.sidecar.positions.pop(bus, None)
             else:
-                self.sidecar.positions[bus] = (float(pos[0]), float(pos[1]))
+                self.sidecar.positions[bus] = tuple(float(v) for v in pos)
 
     # ------------------------------------------------------------- building
     def open(self) -> _Built:
@@ -324,7 +324,7 @@ class ProjectSession:
               layout: dict | None = None, merge: bool = False) -> TxResult:
         """Apply intents (and optional layout positions) as one undoable transaction.
 
-        ``layout`` maps bus names to (x, y) (None removes a position); a
+        ``layout`` maps buses and elements to positions as in the sidecar (None removes one); a
         layout-only transaction does not touch the engine.  ``merge`` folds the
         transaction into the previous undo entry (e.g. copy + repair).
         """

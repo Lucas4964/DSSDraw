@@ -37,6 +37,7 @@ from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
 from ..project.document import Document
 from ..project import circuit, connection
+from ..project.operations import Operations
 from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
 from ..project.provenance import ProvenanceIndex
 from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
@@ -266,8 +267,9 @@ class ProjectController(QObject):
             after = self._model(s)
             pins: dict = pinned_positions(before, after, s.layout, layout_before, s.sidecar.unit)
             if any(isinstance(i, Delete) for i in (intents if isinstance(intents, (list, tuple)) else [intents])):
-                pins.update({k: None for k in s.layout                 # deleted elements lose their position
-                             if k in before.elem_index and k not in after.elem_index})
+                pins.update({k: None for k in s.layout                 # what is gone loses its position
+                             if k in before.elem_index and k not in after.elem_index
+                             or k in before.bus_index and k not in after.bus_index})
             if pins:
                 s.apply([], r.label, layout=pins, merge=True)
         return r
@@ -421,8 +423,6 @@ class ProjectController(QObject):
         again = []
 
         def job():
-            from ..project.operations import Operations
-
             ops = Operations(s)
             intents, layout, info = build(ops)
             if force:
@@ -451,22 +451,23 @@ class ProjectController(QObject):
 
         return self._run_edit(label, job, ok, lambda: on_end() if on_end and not again else None, on_error=failed)
 
-    def delete_object(self, cls: str, name: str, confirm_cascade) -> Future | None:
-        """Delete; if other objects reference it, ``confirm_cascade(list)`` decides."""
+    def read(self, label: str, job) -> Future | None:
+        """``job(ops)`` on the session thread, after the edits sent before it.  It changes nothing."""
+        s = self.session
+        return None if s is None else self._run(self.session_exec, label, lambda: job(Operations(s)), lambda _v: None, quiet=True)
+
+    def delete_objects(self, objects: list[tuple[str, str]], label: str, confirm) -> Future | None:
+        """Delete all of these (class, name).  ``confirm(gone, others, stay)`` decides: the ones that can go, the
+        others that go with them because they name them, and the ones that stay (see ``Operations.deletion``)."""
         s = self.session
         if s is None:
             return None
 
-        def closure():
-            return sorted(s.planner().dependency_closure(cls, name))
+        def ok(found: tuple[list[str], list[str], list[str]]) -> None:
+            if confirm(*found):
+                self.edit(label, lambda ops: (ops.delete(found[0] + found[1]), None, None))
 
-        def ok(objs: list[str]) -> None:
-            others = [o for o in objs if o != f"{cls}.{name}".lower()]
-            if others and not confirm_cascade(others):
-                return
-            self.apply([Delete(cls, name, cascade=bool(others))], f"Delete {cls}.{name}")
-
-        return self._run_edit(self.tr("Checking dependencies"), closure, ok, quiet=True)
+        return self._run_edit(self.tr("Checking dependencies"), lambda: Operations(s).deletion(objects), ok, quiet=True)
 
     def export_native(self, out_dir: str | Path) -> Future | None:
         s = self.session

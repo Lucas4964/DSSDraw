@@ -14,9 +14,10 @@ from dataclasses import dataclass, field
 from ..dsl.params import edit_params, map_params
 from ..engine.protocol import Action
 from ..schema import curated
-from ..schema.model import K_REF, K_REFS, Schema
+from ..schema.model import Schema
 from .document import Document
 from .provenance import ASSIGN, BATCH, DEFINE, EDIT, MORE, STATE, ProvenanceIndex
+from .references import classes_named
 
 TOKEN, BATCHED, COMMAND, LIKE = "token", "batch", "command", "like"
 UNKNOWN_WINDING = -1
@@ -60,6 +61,7 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
     winding: dict[str, int] = {}
     name_cache: dict[str, list[str]] = {}
     exact_cache: dict[str, dict[str, int]] = {}
+    naming: dict[str, list[bool]] = {}           # whether each property of a class names elements
     for i, st in enumerate(doc.statements):
         if st.action != Action.EXEC:
             continue
@@ -93,6 +95,7 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
         if names is None:
             names = name_cache[ci.name] = [p.name.lower() for p in ci.properties]
             exact_cache[ci.name] = {}
+            naming[ci.name] = [classes_named(ci, p) is not None for p in ci.properties]
             for j, n in enumerate(names):        # first match wins, like the engine
                 exact_cache[ci.name].setdefault(n, j + 1)
         exact = exact_cache[ci.name]
@@ -119,7 +122,7 @@ def build_writers(doc: Document, prov: ProvenanceIndex, schema: Schema,
                     elif pn in pw["names"]:
                         w = winding.get(obj, 1)
                 out.add(obj, pn, w, Writer(i, k, kind))
-                if p.kind in (K_REF, K_REFS) and res.role != BATCH:
+                if naming[ci.name][idx - 1] and res.role != BATCH:
                     out.refs.append((i, k, obj, pn, tok.value))
     out.windings = winding
     return out

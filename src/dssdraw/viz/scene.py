@@ -9,7 +9,8 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QGraphicsScene
 
 from ..layout.coords import STORED, display_positions
-from ..layout.elements import Placement, grid_step, place, place_attached, series_size, shunt_size, typical_unit
+from ..layout.elements import Placement, grid_step, place, place_attached, series_axis, series_size, shunt_size, typical_unit
+from ..layout.turn import Turn, turn
 from ..model.circuit import ATTACHED, LINE, SERIES, SHUNT, CircuitModel
 from ..results import mapping
 from .ghost import GhostItem
@@ -45,8 +46,8 @@ class CircuitScene(QGraphicsScene):
         self.model: CircuitModel | None = None
         self.net = NetworkItem()
         self.sel = FrameItem(self.net, z=2)
-        self.ghost = GhostItem(z=5, alpha=235)                     # what a click would create
-        self.provisional = GhostItem(z=4, alpha=170)               # sent to the engine, not confirmed yet
+        self.ghost = GhostItem(self.net, z=5, alpha=235)           # what a click would create
+        self.provisional = GhostItem(self.net, z=4, alpha=170)     # sent to the engine, not confirmed yet
         self.handles = HandleItem(self.net)
         for it in (self.net, self.sel, self.ghost, self.provisional, self.handles):
             self.addItem(it)
@@ -62,7 +63,7 @@ class CircuitScene(QGraphicsScene):
     # ------------------------------------------------------------- positions
     def load(self, model: CircuitModel, overrides: dict[str, tuple[float, float]] | None = None,
              keep_view: bool = False, unit: float | None = None) -> None:
-        """``overrides``: sidecar positions (key -> (x, y), y up) placed over the computed ones.
+        """``overrides``: sidecar positions (key -> (x, y[, degrees]), y up) placed over the computed ones.
         ``keep_view``: a new revision of the same circuit; the free area only grows, so
         nothing moves on the screen.  ``unit``: typical length of a line, which gives the grid
         and the size of the symbols."""
@@ -78,10 +79,10 @@ class CircuitScene(QGraphicsScene):
         self.grid_step = self.net.step = grid_step(unit)
         x, y, kind = (a.copy() for a in self._computed)
         self.overrides = overrides or {}
-        for key, (ox, oy) in self.overrides.items():
+        for key, pos in self.overrides.items():
             j = model.bus_index.get(key)
             if j is not None:
-                x[j], y[j], kind[j] = ox, oy, STORED
+                x[j], y[j], kind[j] = pos[0], pos[1], STORED
         self.px, self.py, self.pos_kind = x, -y, kind
         self.sym = place(model, x, y, unit, self.overrides)
         self._show()
@@ -122,9 +123,8 @@ class CircuitScene(QGraphicsScene):
         touched[list(elems)] = True
         t = np.flatnonzero(touched)
         series = t[(m.elem_role[t] == SERIES) | (m.elem_role[t] == LINE)]
-        a, b, c = ends[series].T
-        dx, dy = (self.px[b] + self.px[c]) / 2 - self.px[a], (by[b] + by[c]) / 2 - by[a]
-        s.angle[series], s.size[series] = np.arctan2(dy, dx), series_size(np.hypot(dx, dy), self.unit)
+        axis, length = series_axis(m, series, self.px, by)
+        s.angle[series], s.size[series] = np.where(s.turned[series], s.angle[series], axis), series_size(length, self.unit)
         sh = t[(m.elem_role[t] == SHUNT)]
         dx, dy = s.x[sh] - self.px[ends[sh, 0]], s.y[sh] - by[ends[sh, 0]]
         s.angle[sh], s.size[sh] = np.arctan2(dy, dx), shunt_size(np.hypot(dx, dy), self.unit)
@@ -143,8 +143,29 @@ class CircuitScene(QGraphicsScene):
         rest = moved[m.elem_ends].any(axis=1) & np.isin(m.elem_role, (SERIES, SHUNT)) & ~s.stored & ~np.isnan(s.x)
         for e in set(np.flatnonzero(rest).tolist()) | set(elems):
             x, y = elems.get(e, (s.x[e], -s.y[e]))
-            out[m.elem_names[e].lower()] = (float(x), float(-y))
+            out[m.elem_names[e].lower()] = (float(x), float(-y), *self._turned(e))
         return out
+
+    def _turned(self, e: int) -> tuple[float, ...]:
+        """The third number of a position: only of a symbol that was turned."""
+        return (round(float(np.degrees(self.sym.angle[e])) % 360.0, 6),) if self.sym.turned[e] else ()
+
+    def placed(self, e: int) -> tuple[float, ...]:
+        """Where a symbol is, as in the layout."""
+        return (float(self.sym.x[e]), float(self.sym.y[e]), *self._turned(e))
+
+    def turn(self, how: str, buses: list[int], elems: list[int], pivot=None) -> tuple[dict, Turn]:
+        """Layout entries of the selection after a quarter turn or a flip (see ``layout.turn``)."""
+        m, t = self.model, turn(self.model, self.px, self.py, self.sym, how, buses, elems, self.grid_step, pivot)
+        out = {m.bus_names[j].lower(): (x, -y) for j, (x, y) in t.buses.items()}
+        for e, (x, y) in t.elems.items():
+            angle = t.angles[e] if e in t.angles else next(iter(self._turned(e)), None)
+            out[m.elem_names[e].lower()] = (x, -y) if angle is None else (x, -y, angle)
+        return out, t
+
+    def show(self, layout: dict) -> None:
+        """Show these layout entries at once, before the edit that stores them is done."""
+        self.load(self.model, {**self.overrides, **layout}, keep_view=True, unit=self.unit)
 
     def bus_near(self, x: float, y: float, reach: float) -> int | None:
         """The bus nearest to a point, if it is within ``reach``."""
@@ -195,13 +216,26 @@ class CircuitScene(QGraphicsScene):
     def items_in(self, x0: float, y0: float, x1: float, y1: float) -> tuple[list[int], list[int]]:
         """Buses, and elements whose symbol (or both ends of a line) are inside."""
         lo_x, hi_x, lo_y, hi_y = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+        return self._items(lambda x, y: (x >= lo_x) & (x <= hi_x) & (y >= lo_y) & (y <= hi_y))
+
+    def items_inside(self, corners: list[tuple[float, float]]) -> tuple[list[int], list[int]]:
+        """The same, inside a polygon."""
+        def inside(x, y):
+            odd = np.zeros(len(x), bool)                    # crossed by a ray to the right an odd number of times
+            for (xa, ya), (xb, yb) in zip(corners, corners[1:] + corners[:1]):
+                across = (ya > y) != (yb > y)
+                odd ^= across & (x < xa + (y - ya) * (xb - xa) / ((yb - ya) or 1.0))
+            return odd
+
+        return self._items(inside)
+
+    def all_items(self) -> tuple[list[int], list[int]]:
+        return self._items(lambda x, _y: ~np.isnan(x))
+
+    def _items(self, inside) -> tuple[list[int], list[int]]:
         m = self.model
         if m is None:
             return [], []
-
-        def inside(x, y):
-            return (x >= lo_x) & (x <= hi_x) & (y >= lo_y) & (y <= hi_y)
-
         bus = inside(self.px, self.py)
         sym = inside(self.sym.x, -self.sym.y) & np.isin(m.elem_role, (SERIES, SHUNT, ATTACHED))
         line = np.zeros(len(sym), bool)

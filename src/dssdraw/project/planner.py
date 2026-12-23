@@ -10,9 +10,10 @@ Policy (plan section 4):
 * **Overrides.** If the last writer is a BatchEdit/Enable/Disable command or an
   opaque statement, an ``Edit Class.name prop=value`` line is inserted right
   after it.
-* **New objects** go after the last statement of the same class.
+* **New objects** go after the last statement of the same class, and after what
+  they name (a control after its transformer).
 * **Delete** removes the object's own statements, and refuses when other
-  objects reference it.
+  objects, that do not go with it, reference it.
 * Files outside the project folder are read-only; ``@var`` and RPN values are
   only replaced with ``force=True``.
 
@@ -35,6 +36,7 @@ from ..dsl.writer import engine_value, format_value, reads_back
 from ..engine.textfile import PhysicalLine
 from ..schema import curated
 from ..schema.model import K_ARRAY_NUM, K_FLOAT, K_INT, K_MATRIX, Schema
+from . import references
 from .document import Document
 from .edits import TextEdit, norm
 from .provenance import ASSIGN, CIRCUIT, DEFINE, EDIT, MORE, ProvenanceIndex
@@ -65,6 +67,7 @@ class Delete:
     cls: str
     name: str
     cascade: bool = False          # also delete every object that references it (recursively)
+    also: frozenset[str] = frozenset()    # "class.name" of what other intents of the same edit delete
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,8 @@ class EditPlanner:
         self.root = norm(str(root))
         self.pw = curated.per_winding()
         self.before = curated.insert_before()
+        self.made: dict[str, int] = {}                 # what this edit creates -> the statement it goes after
+        self._named: dict[str, set[str]] | None = None
 
     # --------------------------------------------------------------- utils
     def _loc(self, i: int) -> tuple[SourceFile, PhysicalLine]:
@@ -340,12 +345,14 @@ class EditPlanner:
             raise PlanError(f"invalid object name {it.name!r}")
         if it.name.lower() in self.objects.get(ci.name.lower(), set()):
             raise PlanError(f"{ci.name}.{it.name} already exists")
-        parts = [f"New {ci.name}.{it.name}"]
+        parts, needed = [f"New {ci.name}.{it.name}"], -1
         for prop, value in it.props:
             p = ci.resolve(prop)
             if p is None:
                 raise PlanError(f"{ci.name} has no property {prop!r}")
             parts.append(f"{p.name}={format_value(value)}")
+            for full in (f for one in references.elements(ci, p, value) for f in one):
+                needed = max(needed, self._defined_at(full))
         line = " ".join(parts)
         same = [i for i, r in enumerate(self.prov.resolutions)
                 if r.role in (DEFINE, EDIT, MORE, ASSIGN) and r.target.split(".", 1)[0].lower() == ci.name.lower()]
@@ -358,8 +365,14 @@ class EditPlanner:
                 same = [c]
         if not same:
             raise PlanError("no place to insert a new object (no circuit defined)")
-        edit = self._insert_line_after(same[-1], line)
+        anchor = self.made[f"{ci.name}.{it.name}".lower()] = max(same[-1], needed)
+        edit = self._insert_line_after(anchor, line)
         return Plan([edit], [f"inserted after {self._where()}"])
+
+    def _defined_at(self, full: str) -> int:
+        """The statement that defines an object ("class.name"), or after which this edit puts it; -1: none."""
+        own = [i for i in self.prov.by_object.get(full, ()) if self.prov.resolutions[i].role in (DEFINE, CIRCUIT)]
+        return self.made.get(full, min(own, default=-1))
 
     def _delete(self, it: Delete) -> Plan:
         ci = self._class(it.cls)
@@ -374,7 +387,7 @@ class EditPlanner:
                 sub = self._delete_one(self._class(cls), name, allowed=closure)
                 edits += sub.edits
             return Plan(edits, [f"removed {len(closure)} object(s): " + ", ".join(sorted(closure))])
-        return self._delete_one(ci, it.name, allowed={obj})
+        return self._delete_one(ci, it.name, allowed={obj} | it.also)
 
     def dependency_closure(self, cls: str, name: str) -> set[str]:
         """The object plus everything that (recursively) references it."""
@@ -410,22 +423,18 @@ class EditPlanner:
         return Plan(edits, [f"removed {len(edits)} statement(s)"])
 
     def dependents(self, cls: str, name: str) -> set[str]:
-        target, full = name.lower(), f"{cls}.{name}".lower()
-        out = set()
-        for _stmt, _tok, obj, prop, value in self.writers.refs:
-            items = [v for v in re.split(r"[\s,]+", value.lower().strip("[](){}\"'")) if v]
-            if obj != full and any(v == full or (v == target and self._ref_may_target(obj, prop, cls))
-                                   for v in items):
-                out.add(f"{obj} ({prop})")
-        for obj, likes in self.writers.likes.items():
-            if obj.split(".", 1)[0] == cls.lower() and any(src == target for _s, _t, src in likes):
-                out.add(f"{obj} (like)")
-        return out
-
-    def _ref_may_target(self, obj: str, prop: str, cls: str) -> bool:
-        ci = self.schema.cls(obj.split(".", 1)[0])
-        p = ci.resolve(prop) if ci else None
-        return p is None or not p.ref_classes or cls.lower() in (c.lower() for c in p.ref_classes)
+        """What names an object: "class.name (property)"."""
+        if self._named is None:                        # (once: a group may have hundreds of objects)
+            self._named = {}
+            for _stmt, _tok, obj, prop, value in self.writers.refs:
+                ci = self.schema.cls(obj.split(".", 1)[0])
+                for full in (f for one in references.elements(ci, ci.resolve(prop), value) for f in one):
+                    if full != obj:
+                        self._named.setdefault(full, set()).add(f"{obj} ({prop})")
+            for obj, likes in self.writers.likes.items():
+                for _stmt, _tok, src in likes:
+                    self._named.setdefault(f"{obj.split('.', 1)[0]}.{src}", set()).add(f"{obj} (like)")
+        return self._named.get(f"{cls}.{name}".lower(), set())
 
     def _set_option(self, it: SetOption) -> Plan:
         names = [o.name.lower() for o in self.schema.options]

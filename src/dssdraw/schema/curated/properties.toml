@@ -87,6 +87,128 @@ class = "LineCode"
 props = ["r1", "x1", "r0", "x0", "C1", "C0", "B1", "B0", "rmatrix", "xmatrix", "cmatrix"]
 before = ["units"]
 
+# Properties that name a bus (bus.1.2.3) or other elements, where the schema does not say it, or does
+# not say which class a name written without one belongs to (their help does).  No classes: the full
+# name is needed.
+[[names]]
+class = "RegControl"
+props = ["bus"]
+bus = true
+
+[[names]]
+class = "CapControl"
+props = ["VBus"]
+bus = true
+
+[[names]]
+class = "InvControl"
+props = ["monBus"]
+bus = true
+
+[[names]]
+class = "RegControl"
+props = ["transformer"]
+classes = ["Transformer", "AutoTrans"]
+
+[[names]]
+class = "InvControl"
+props = ["DERList", "PVSystemList"]
+classes = ["PVSystem", "Storage"]
+
+[[names]]
+class = "ExpControl"
+props = ["PVSystemList", "DERList"]
+classes = ["PVSystem"]
+
+[[names]]
+class = "StorageController"
+props = ["ElementList"]
+classes = ["Storage"]
+
+[[names]]
+class = "GenDispatcher"
+props = ["GenList"]
+classes = ["Generator"]
+
+[[names]]
+class = "UPFCControl"
+props = ["UPFCList"]
+classes = ["UPFC"]
+
+[[names]]
+class = "EnergyMeter"
+props = ["Zonelist"]
+classes = []
+
+[[names]]
+class = "FMonitor"
+props = ["element"]
+classes = []
+
+[[names]]
+class = "UPFC"
+props = ["Element"]
+classes = []
+
+# What a click on an element writes when a control is placed on it: {name} is its name, {full} its class
+# and name, whichever OpenDSS takes there.  "on": the classes it acts on; clicking another one
+# writes only the default, the full name in the first property that names an element of any class.
+# "only": there is no such default.  "same_name": the object has the name of the element.
+[[attach]]
+class = "RegControl"
+on = ["Transformer", "AutoTrans"]
+only = true
+props = [["transformer", "{name}"]]
+
+[[attach]]
+class = "CapControl"
+on = ["Capacitor"]
+only = true
+props = [["capacitor", "{name}"], ["element", "{full}"]]
+
+[[attach]]
+class = "InvControl"
+on = ["PVSystem", "Storage"]
+only = true
+props = [["DERList", "[{full}]"]]
+
+[[attach]]
+class = "ExpControl"
+on = ["PVSystem"]
+only = true
+props = [["DERList", "[{full}]"]]
+
+[[attach]]
+class = "StorageController"
+on = ["Storage"]
+props = [["Element", "{full}"], ["ElementList", "[{name}]"]]
+
+[[attach]]
+class = "GenDispatcher"
+on = ["Generator"]
+props = [["Element", "{full}"], ["GenList", "[{name}]"]]
+
+# (with a list of names OpenDSS 11.0.0.1 never answers; without one it acts on every UPFC)
+[[attach]]
+class = "UPFCControl"
+on = ["UPFC"]
+only = true
+props = []
+
+# (OpenDSS measures the energy that goes through what delivers it: error 525 on any other)
+[[attach]]
+class = "EnergyMeter"
+on = ["Line", "Transformer", "AutoTrans", "Capacitor", "Reactor", "Fault", "GICTransformer"]
+only = true
+props = [["element", "{full}"]]
+
+[[attach]]
+class = "GICsource"
+on = ["Line"]
+only = true
+same_name = true
+props = []
+
 # Data edited as a table ("Edit values..." in the properties).
 # Curves: one row per point.  "count" holds the number of rows and must come before
 # the lists; "hours" is the list with the hour of each row, used when interval = 0

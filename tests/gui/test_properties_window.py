@@ -54,6 +54,9 @@ def _line_px(win, bus1, bus2):
     return _bus_px(win, bus1) * 0.35 + _bus_px(win, bus2) * 0.65
 
 
+LOAD_MENU = ["Open", "Connection...", "Enabled", "Cut", "Copy", "Delete", "Duplicate", "Rotate R", "Rotate L", "Flip"]
+
+
 def _menu(win) -> list[str]:
     return [a.text().replace("&", "") for a in win.menu.actions() if not a.isSeparator()]
 
@@ -89,11 +92,11 @@ def test_double_click_opens_one_window(qtbot, window, case_copy):  # noqa: F811
         assert win.props.title.text().lower() == "bus 671" and "kV base" in win.props.where.text()
 
     # nothing there: nothing selected, nothing to delete
-    _double_click(view, QPoint(15, 15))
+    mouse.click(view, QPoint(15, 15))
     assert win.selected is None and win.selected_bus is None and win.props.current is None
-    lines = win.project.objects["Line"]
-    win.delete_selected()
-    assert win.project.objects["Line"] == lines
+    assert not win.act_delete.isEnabled() and not win.act_cut.isEnabled()
+    win.editing.delete()
+    assert win.ctl.edits_running == 0 and "bus goes away" in win.statusBar().currentMessage()
 
     # neither a double click on its title bar nor dropping it at a side docks it
     _title_bar(dock, QEvent.Type.NonClientAreaMouseButtonDblClick)
@@ -117,17 +120,17 @@ def test_right_click_menu(qtbot, window, case_copy):  # noqa: F811
     win, view, dock = window, window.canvas, window.props_dock
     _open(qtbot, win, case_copy("ieee13"))
     mouse.click(view, _sym_px(win, "Load.671"), mouse.RIGHT)
-    assert _menu(win) == ["Open", "Connection...", "Copy", "Delete"] and win.selected == ("Load", "671")
+    assert _menu(win) == LOAD_MENU and win.selected == ("Load", "671")
     assert not dock.isVisible()
     win.menu.actions()[0].trigger()
     win.menu.close()
     assert dock.isVisible()
     _shows(qtbot, win, "Load", "671")
     mouse.click(view, _line_px(win, "632", "645"), mouse.RIGHT)
-    assert _menu(win) == ["Open", "Connection...", "Copy", "Delete", "Split line"]
+    assert _menu(win) == LOAD_MENU + ["Split line"]
     win.menu.close()
     mouse.click(view, _bus_px(win, "645"), mouse.RIGHT)
-    assert _menu(win) == ["Open"] and win.selected_bus == "645"
+    assert _menu(win) == ["Open", "Rotate R", "Rotate L", "Flip"] and win.selected_bus == "645"
     win.menu.close()
     win.menu = None
 
@@ -141,8 +144,6 @@ def test_right_click_menu(qtbot, window, case_copy):  # noqa: F811
         mouse.move(view, q, mouse.RIGHT)
     mouse.release(view, p, mouse.RIGHT)
     assert win.menu is None
-    mouse.click(view, QPoint(15, 15), mouse.RIGHT)                 # empty space
-    assert win.menu is None
 
     # while drawing it still ends the sequence, and quick clicks still draw
     dock.close()
@@ -151,7 +152,7 @@ def test_right_click_menu(qtbot, window, case_copy):  # noqa: F811
     assert win.tool.first is not None and not dock.isVisible()
     mouse.click(view, _bus_px(win, "680"), mouse.RIGHT)
     assert win.tool.first is None and win.menu is None
-    win._use_mode("select")
+    win.use_mode("select")
 
     # a new element does not open the window
     win.draw_actions["Load"].trigger()
@@ -171,7 +172,7 @@ def test_explorer_opens_definitions(qtbot, window, case_copy):  # noqa: F811
     assert win.props_dock.isVisible()
     _shows(qtbot, win, "LineCode", "mtx601")
     tree.customContextMenuRequested.emit(rect.center())
-    assert _menu(win) == ["Open", "Copy", "Delete"]
+    assert _menu(win) == ["Open", "Edit values...", "Cut", "Copy", "Delete", "Duplicate"]
     win.menu.close()
 
 

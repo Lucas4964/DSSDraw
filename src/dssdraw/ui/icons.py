@@ -34,6 +34,8 @@ _SHAPES = {
             f'<path d="M4.5 9.5h7v5h-7z" fill="{_PAPER}"/>',
     "export": f'<path d="M8.5 14.5h-6v-13h6l3 3v3" fill="{_PAPER}"/><path d="M8.5 1.5v3h3"/>'
               f'<path d="M6 11h8M11.5 8.5L14 11l-2.5 2.5" stroke="{GREEN}" stroke-width="1.4"/>',
+    "import": f'<path d="M7.5 14.5h6v-10l-3-3h-6v3" fill="{_PAPER}"/><path d="M10.5 1.5v3h3"/>'
+              f'<path d="M1.5 9.5h8M7 7l2.5 2.5L7 12" stroke="{GREEN}" stroke-width="1.4"/>',
     "undo": '<path d="M2.5 6h7a3.5 3.5 0 0 1 0 7h-3.5M5.5 2.8L2.3 6l3.2 3.2" stroke-width="1.4"/>',
     "redo": '<path d="M13.5 6h-7a3.5 3.5 0 0 0 0 7h3.5M10.5 2.8L13.7 6l-3.2 3.2" stroke-width="1.4"/>',
     "cut": '<path d="M5.2 10.4L11 1.5M10.8 10.4L5 1.5" stroke-width="1.2"/><circle cx="4" cy="12.2" r="2.1"/>'

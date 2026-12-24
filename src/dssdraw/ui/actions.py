@@ -35,6 +35,8 @@ class Actions(QObject):
         add("new", tr("&New..."), w.new_dialog, "new", "Ctrl+N", always=True)
         add("open", tr("&Open..."), w.open_dialog, "open", "Ctrl+O", always=True)
         add("save", tr("&Save"), w.save, "save", "Ctrl+S")
+        add("import_cables", tr("&Import cables..."), w.import_cables, "import",
+            tip=tr("Import cables: WireData from a CSV file, for any circuit"))
         add("export", tr("&Export (Save Circuit)..."), w.export_dialog, "export",
             tip=tr("Export: the circuit as OpenDSS writes it, with Save Circuit, to another folder"))
         add("exit", tr("E&xit") + "\tAlt+F4", w.close, always=True)       # (Windows has the key; in a small window it closes that)
@@ -180,7 +182,7 @@ class Actions(QObject):
         color, texts = mirror(QMenu(tr("&Color"), w), w.color_mode), mirror(QMenu(tr("La&bels"), w), w.label_mode)
         docked = QMenu(tr("&Docked"), w)
         w.library_menu = QMenu(tr("&Library"), w)
-        for m in (menu(tr("&File"), "new open save | export | exit"),
+        for m in (menu(tr("&File"), "new open save | import_cables export | exit"),
                   menu(tr("&Edit"), "undo redo | cut copy paste duplicate delete | * | rotate_r rotate_l flip * | "
                                     "connection split", select, self.align),
                   menu(tr("&View"), "side_bar status_bar | zoom_in zoom_out fit lock | * * | grid snap | select pan | options",

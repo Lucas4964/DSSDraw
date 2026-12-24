@@ -60,6 +60,7 @@ class Create:
     cls: str
     name: str
     props: tuple[tuple[str, str], ...] = ()
+    instead: bool = False          # if there is one with this name, it is defined again, where it was
 
 
 @dataclass(frozen=True)
@@ -359,7 +360,8 @@ class EditPlanner:
         ci = self._class(it.cls)
         if not valid_name(it.name):
             raise PlanError(f"invalid object name {it.name!r}")
-        if it.name.lower() in self.objects.get(ci.name.lower(), set()):
+        exists = it.name.lower() in self.objects.get(ci.name.lower(), set())
+        if exists and not it.instead:
             raise PlanError(f"{ci.name}.{it.name} already exists")
         parts, needed = [f"New {ci.name}.{it.name}"], -1
         for prop, value in it.props:
@@ -370,6 +372,8 @@ class EditPlanner:
             for full in (f for one in references.elements(ci, p, value) for f in one):
                 needed = max(needed, self._defined_at(full))
         line = " ".join(parts)
+        if exists:
+            return self._define_again(ci, it.name, line)
         same = [i for i, r in enumerate(self.prov.resolutions)
                 if r.role in (DEFINE, EDIT, MORE, ASSIGN) and r.target.split(".", 1)[0].lower() == ci.name.lower()]
         if not same:
@@ -384,6 +388,20 @@ class EditPlanner:
         anchor = self.made[f"{ci.name}.{it.name}".lower()] = max(same[-1], needed)
         edit = self._insert_line_after(anchor, line)
         return Plan([edit], [f"inserted after {self._where()}"])
+
+    def _define_again(self, ci, name: str, line: str) -> Plan:
+        """``line`` in the place of the statement that defines the object.  Its other statements go away."""
+        stmts = self._own_statements(ci, name)
+        first = self.prov.definition.get(f"{ci.name}.{name}".lower())
+        if first is None:
+            raise PlanError(f"{ci.name}.{name} has no New statement of its own")
+        sf, pl = self._loc(first)
+        self._writable(sf)
+        toks = sf.tokens(self.doc.statements[first].line)
+        edits = [TextEdit(str(sf.path), pl.start + toks[0].value_span[0], pl.start + toks[-1].value_span[1],
+                          line.encode(self._enc(sf)))]                 # (a comment after it stays)
+        return Plan(edits + self._without([i for i in stmts if i != first]),
+                    [f"defined again in {self.doc.location(self.doc.statements[first])}"])
 
     def _defined_at(self, full: str) -> int:
         """The statement that defines an object ("class.name"), or after which this edit puts it; -1: none."""
@@ -418,25 +436,32 @@ class EditPlanner:
                 todo.append(dep.split(" (", 1)[0])
         return seen
 
-    def _delete_one(self, ci, name: str, allowed: set[str]) -> Plan:
-        obj = f"{ci.name}.{name}".lower()
-        it = Delete(ci.name, name)
-        stmts = self.prov.by_object.get(obj, [])
+    def _own_statements(self, ci, name: str) -> list[int]:
+        """The statements of an object, if all of them can be taken out of the script."""
+        stmts = self.prov.by_object.get(f"{ci.name}.{name}".lower(), [])
         if any(self.prov.resolutions[i].role == CIRCUIT for i in stmts):
-            raise PlanError(f"{ci.name}.{it.name} is created by New Circuit and cannot be deleted")
+            raise PlanError(f"{ci.name}.{name} is created by New Circuit and cannot be deleted")
         if not stmts:
-            raise PlanError(f"{ci.name}.{it.name} has no statements of its own (engine default object)")
+            raise PlanError(f"{ci.name}.{name} has no statements of its own (engine default object)")
         if any(self.prov.resolutions[i].opaque for i in stmts):
-            raise PlanError(f"{ci.name}.{it.name} is edited by statements the engine resolves differently")
-        deps = {d for d in self.dependents(ci.name, it.name) if d.split(" (", 1)[0] not in allowed}
-        if deps:
-            raise PlanError(f"{ci.name}.{it.name} is referenced by: " + ", ".join(sorted(deps)[:20]))
+            raise PlanError(f"{ci.name}.{name} is edited by statements the engine resolves differently")
+        return sorted(set(stmts))
+
+    def _without(self, stmts: list[int]) -> list[TextEdit]:
+        """Take the lines of these statements out."""
         edits = []
-        for i in sorted(set(stmts)):
+        for i in stmts:
             sf, pl = self._loc(i)
             self._writable(sf)
             edits.append(TextEdit(str(sf.path), pl.start, pl.start + len(pl.content) + len(pl.eol), b""))
-        return Plan(edits, [f"removed {len(edits)} statement(s)"])
+        return edits
+
+    def _delete_one(self, ci, name: str, allowed: set[str]) -> Plan:
+        stmts = self._own_statements(ci, name)
+        deps = {d for d in self.dependents(ci.name, name) if d.split(" (", 1)[0] not in allowed}
+        if deps:
+            raise PlanError(f"{ci.name}.{name} is referenced by: " + ", ".join(sorted(deps)[:20]))
+        return Plan(self._without(stmts), [f"removed {len(stmts)} statement(s)"])
 
     def dependents(self, cls: str, name: str) -> set[str]:
         """What names an object: "class.name (property)"."""

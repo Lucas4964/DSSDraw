@@ -74,6 +74,26 @@ It is laid out like the one of ATPDraw. The data is on the left; the terminals, 
 
 **Edit values...** (curves and matrices) opens a table that works like a spreadsheet: Ctrl+C and Ctrl+V to and from Excel, **Import CSV...**, and the graph at the side. A decimal comma is fine.
 
+## The same cables in any circuit
+Keep your cables in a CSV file, and take them to each circuit with **File > Import cables...**. `examples\cables.csv` is one to start from: its cables are North American, from the IEEE 8500-node case.
+
+```
+name;type;Rac;Runits;GMRac;GMRunits;diam;radunits;normamps
+CabA;CAA;0,20;km;0,60;cm;1,60;cm;400
+CabB;CA;0,60;km;;;1,00;cm;200
+```
+
+1. The first line names the columns, in any order: `name`, and the properties of **WireData**. A column that OpenDSS does not have, such as `type`, is only shown.
+2. Each cable needs `name`, `Rac` with `Runits`, and `diam` with `radunits`. Without `GMRac`, OpenDSS takes the one of a solid wire, which is only near for a stranded one. Without `emergamps`, it takes 1.5 times `normamps`.
+3. The columns are separated by `;`, `,` or tabs, and a decimal comma is fine. The spaces of a name become `_`.
+4. The window shows the cables of the file. Tick the ones you want and press **Import**: it is one step of Undo. The next time, it opens with the same file.
+5. A cable with a problem is in red, with the reason, and is left out. OpenDSS itself would say nothing: it reads `0,2` as 0, and a unit that it does not know as none.
+6. A cable that is already in the circuit stays as it is, unless you tick it. Then the one of the file takes its place, and the lines that use it change.
+
+The circuit has a copy of its own: it opens in another computer without the CSV file, and changing the file does not change it.
+
+For a line to use them, open it and fill in, in **All properties**, `spacing` (a **LineSpacing**, with the place of each conductor) and `wires` (a cable for each conductor, such as `[CabA CabA CabA CabB]`).
+
 ## The results of an element
 **F5** opens the window of the results. Its **Elements** tab has the values of any element or bus, and the circuit does not need a Monitor for that.
 
@@ -211,6 +231,8 @@ If a value in the script is a variable (`@kw`) or an expression, dssdraw asks be
   - **Instants** (`engine/recorder.py`, `ui/recording.py`): the commands that made the calculation are repeated on an engine of its own, with a Monitor on every element. Its results have to be the same bit by bit, or they are not used. On IEEE 8500, the 24 hours take 2 s, and another hour of all the elements 0.1 s.
   - **Panel** (`ui/element_values.py`, `ui/chart.py`): with curves, the angles have a chart of their own, with the same instants.
 
+- **Import cables** (`project/cables.py`, `ui/cables_dialog.py`): each row is checked before OpenDSS sees it. A cable that is replaced is defined again in the line of the script where it was, so what comes after it still finds it; its other statements go away.
+
 ## Known gaps and next steps
 - **Left for later by choice:** joining another file to the open circuit, several circuits in one window, Save As, recent files, printing and pictures, free texts on the drawing. In the results of an element: the terminal when **(all)** is chosen, the currents inside the windings, sequence powers, zoom in the chart and CSV files.
 - **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.
@@ -232,6 +254,7 @@ python tools/capi_hints.py             # regenerate the DSS C-API type hints
 - **Bad numeric arrays:** a non-numeric element in a numeric array or matrix is undefined behaviour. The native run sometimes aborts silently and sometimes hangs. dssdraw never sends such a value to the engine.
 - **How lines are read:** only LF ends a line, and a lone CR does not. Ctrl+Z at the start of a line ends the file. A UTF-8 BOM is not stripped.
 - **Engine crashes:** `New ESPVLControl.x` always crashes the engine. `NodeOrder` of a disabled element is an access violation.
+- **WireData:** a unit that does not exist counts as none, and `Rac=0,2` as 0, without an error. A `Rac` without `Runits` is in ohms per metre. A line whose wire has no resistance or no size stops `Solve` with an access violation (error 482). `GMRunits` and `radunits` take the value of each other when one is missing. An `Edit` of a wire does not change the impedance of the lines already defined with it.
 - **One-phase capacitor on two phases:** `bus1=b.1.2 phases=1` connects phase 1 to the ground and ignores node 2, unless `conn=delta` is there. A load on the same nodes does go between the two.
 - **Monitors:** a new one makes the engine build the system matrix again in the next solution, with the loads as they are then. A circuit that its script had already solved ends with other last digits, unless the engine is told that the matrix is still good (`SystemYChanged`). A monitor of mode 11 on a load changes what the energy meters add. The mode Time leaves the records in the memory of the monitors until they are saved (`MonitorsI`, 11).
 - **Registry:** the engine writes `HKCU\Software\OpenDSS\MainSect` during `Compile` and at unload. Workers restore it after every call and exit without DLL finalization.

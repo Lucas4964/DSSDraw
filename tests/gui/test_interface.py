@@ -19,7 +19,7 @@ from test_gestures import _key
 from test_navigation import T, _open, window  # noqa: F401
 
 MENUS = {
-    "File": "New... | Open... | Save | Export (Save Circuit)... | Exit",
+    "File": "New... | Open... | Save | Import cables... | Export (Save Circuit)... | Exit",
     "Edit": "Undo | Redo | Cut | Copy | Paste | Duplicate | Delete | Select | Rotate R | Rotate L | Flip | Align | "
             "Connection... | Split line",
     "View": "Side bar | Status bar | Zoom in | Zoom out | Fit | Lock | Color | Labels | Grid | Snap to the grid | Select | "

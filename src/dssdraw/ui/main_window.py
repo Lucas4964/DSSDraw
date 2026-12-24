@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLab
                              QPushButton, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from ..model.circuit import SHUNT
-from ..project import circuit, connection
+from ..project import cables, circuit, connection
 from ..project.operations import VARIANTS, attaches, terminal_count
 from ..project.planner import RawText, SetProperty
 from ..project.renaming import Rename, RenameBus
@@ -25,6 +25,7 @@ from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from . import errors, help, icons, settings, theme
 from .actions import Actions
+from .cables_dialog import CablesDialog
 from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
@@ -573,6 +574,29 @@ class MainWindow(QMainWindow):
         d = QFileDialog.getExistingDirectory(self, self.tr("Export folder (OpenDSS Save Circuit)"))
         if d:
             self.ctl.export_native(d)
+
+    def import_cables(self) -> None:
+        """WireData from a CSV file; OK makes them one undoable edit."""
+        self.commit_typed()
+        d = CablesDialog(self.ctl.schema.cls(cables.CLASS), {n.lower() for n in self.project.objects.get(cables.CLASS, ())}, self)
+        if not d.start():
+            d.deleteLater()
+            return
+
+        def submit() -> None:
+            intents = d.intents()
+            d.setEnabled(False)
+            self._apply_edits(self.tr("Import %d cable(s)") % len(intents), intents,
+                              lambda taken, error: answer(taken, error, len(intents)))
+
+        def answer(taken: bool, error: str, n: int) -> None:
+            d.setEnabled(True)
+            d.finish(taken, error or self.tr("OpenDSS did not take these cables"))
+            if taken:
+                self.statusBar().showMessage(self.tr("%d cable(s) imported: tab Project, WireData") % n, 8000)
+
+        d.submitted.connect(submit)
+        d.open()
 
     def new_dialog(self) -> None:
         if not self._confirm_discard():

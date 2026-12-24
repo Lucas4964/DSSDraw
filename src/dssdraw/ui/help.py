@@ -51,6 +51,20 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("The voltage bases are the nominal voltages between lines, one for each level of the circuit. OpenDSS needs "
                "them to give voltages in pu. Suggest adds those of the source and of the transformers."),
         ]),
+        "cables": (tr("Import cables"), [
+            tr("The cables of a CSV file, which any circuit can use. Excel saves one with Save As, CSV. The program "
+               "remembers the file."),
+            tr("The first line names the columns: name, and the properties of WireData, such as Rac, Runits, GMRac, "
+               "GMRunits, diam, radunits and normamps. A column that OpenDSS does not have, such as type, is only shown."),
+            tr("A cable needs a name, Rac with Runits, and diam with radunits. Without GMRac, OpenDSS takes the one of a "
+               "solid wire. A decimal comma is fine. The spaces of a name become _."),
+            tr("The ticked cables go to the circuit, in one step of Undo. The circuit has a copy of its own: to change the "
+               "file later does not change it."),
+            tr("A cable that is already in the circuit stays as it is, unless you tick it: then the one of the file takes "
+               "its place, and the lines that use it change."),
+            tr("For a line to use them: in All properties, spacing (a LineSpacing, with the place of each conductor) and "
+               "wires, with a cable for each conductor."),
+        ]),
         "results": (tr("Results"), [
             tr("What OpenDSS calculated in the last solution. A click on the title of a column sorts the table."),
             tr("Elements: choose a class, an element and a quantity. A click on the drawing chooses the element, or the "

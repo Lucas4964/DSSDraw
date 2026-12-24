@@ -398,7 +398,7 @@ class PlaceTool(QObject):
     # ------------------------------------------------------------- creating
     def _create(self, terminals: list[Terminal], spot: tuple[float, float] | None) -> None:
         w, cls, what = self.w, self.cls, self.what
-        more = self.extra if self.whole else ()
+        more = (self.extra if self.whole else ()) + (w.side.selection.line_props() if what.lower() == "line" else ())
         shape = replace(self._whole_shape(terminals, spot), frame=False, note="") if self.whole else self._shape(terminals, spot)
         name, letters, wanted = w.take_place_options()
         s = w.ctl.session

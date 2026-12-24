@@ -5,11 +5,13 @@ from __future__ import annotations
 from PyQt6.QtCore import QRegularExpression, Qt
 from PyQt6.QtGui import QRegularExpressionValidator
 from PyQt6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget,
-                             QVBoxLayout, QWidget)
+                             QToolButton, QVBoxLayout, QWidget)
 
+from ..project.arrangement import Codes
 from ..sim.studies import StudySpec, defaults, mode_word
 from . import settings
 from .panels import ExplorerPanel
+from .search_box import SearchBox
 from .selection import SelectionTree
 
 WIDTH = 200
@@ -34,7 +36,10 @@ def _numbers(pattern: str) -> QLineEdit:
 
 
 class SelectionPage(QWidget):
-    """What to place next: the class, its name and the buses it creates."""
+    """What to place next: the class, its name, the buses it creates, and the LineCode of the lines.
+
+    The name and the buses are for one element.  The LineCode stays for the next lines, one for each number of
+    conductors, so that a line never gets one of another number: OpenDSS would change the phases of the line."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -43,13 +48,72 @@ class SelectionPage(QWidget):
         self.name.setToolTip(self.tr("Name of the next element"))
         self.bus = QLineEdit(placeholderText=self.tr("automatic"))
         self.bus.setToolTip(self.tr("Name of the next new bus. Two names, with a comma, for the two ends of a line"))
+        self.code = SearchBox()
+        self.code.lineEdit().setPlaceholderText(self.tr("none"))
+        self.code.setToolTip(self.tr("LineCode of the next lines. The list has those with as many conductors as the letters "
+                                     "that are on, among A, B, C and N"))
+        self.code.chosen.connect(lambda _name: self._code_typed())
+        self.code.lineEdit().editingFinished.connect(self._code_typed)
+        self.more = QToolButton(text="...", enabled=False)
+        self.more.setToolTip(self.tr("Line code from cables: make one, or change this one"))
+        self._codes: Codes = {}
+        self._conductors = 3
+        self._chosen: dict[int, str] = {}                  # for so many conductors, in small letters
         lay = QGridLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
-        lay.addWidget(self.tree, 0, 0, 1, 2)
-        for r, (text, w) in enumerate(((self.tr("Name"), self.name), (self.tr("New bus"), self.bus)), 1):
+        lay.setColumnStretch(1, 1)
+        lay.addWidget(self.tree, 0, 0, 1, 3)
+        for r, (text, w) in enumerate(((self.tr("Name"), self.name), (self.tr("New bus"), self.bus),
+                                       (self.tr("Line code"), self.code)), 1):
             lay.addWidget(QLabel(text), r, 0)
-            lay.addWidget(w, r, 1)
+            lay.addWidget(w, r, 1, 1, 1 if w is self.code else 2)
+        lay.addWidget(self.more, 3, 2)
+
+    def set_codes(self, codes: Codes, named=None) -> None:
+        """The LineCodes of the circuit.  ``named``: how something of before is called now; None: it is another circuit."""
+        self._codes = codes
+        kept = {} if named is None else {n: named(("LineCode", low))[1].lower() for n, low in self._chosen.items()}
+        self._chosen = {n: low for n, low in kept.items() if codes.get(low, ("", 0))[1] == n}
+        self._list_codes()
+
+    def set_conductors(self, n: int) -> None:
+        """Of the next elements."""
+        self._conductors = n
+        self._list_codes()
+
+    def choose_code(self, name: str) -> None:
+        """For the next lines with as many conductors as it has."""
+        if name.lower() in self._codes:
+            self._chosen[self._codes[name.lower()][1]] = name.lower()
+            self._list_codes()
+
+    @property
+    def line_code(self) -> str:
+        """The one of the next line, "" if none."""
+        low = self._chosen.get(self._conductors)
+        return self._codes[low][0] if low else ""
+
+    def line_props(self) -> tuple[tuple[str, str], ...]:
+        """What the next line gets from it: with its unit, because the length would be in the one of the LineCode."""
+        if not self.line_code:
+            return ()
+        name, _n, unit = self._codes[self.line_code.lower()]
+        return (("linecode", name),) + ((("units", unit),) if unit not in ("", "none") else ())
+
+    def _list_codes(self) -> None:
+        self.code.clear()
+        self.code.addItems(["", *(name for name, n, _unit in self._codes.values() if n == self._conductors)])
+        self.code.set_text(self.line_code)
+
+    def _code_typed(self) -> None:
+        """One of the list, or nothing; otherwise it goes back to the one that it was."""
+        low = self.code.currentText().strip().lower()
+        if not low:
+            self._chosen.pop(self._conductors, None)
+        elif self._codes.get(low, ("", 0))[1] == self._conductors:
+            self._chosen[self._conductors] = low
+        self.code.set_text(self.line_code)
 
 
 class SimulationPage(QWidget):

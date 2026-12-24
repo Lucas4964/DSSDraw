@@ -63,8 +63,32 @@ def _topic(name: str) -> tuple[str, list[str]]:
                "file later does not change it."),
             tr("A cable that is already in the circuit stays as it is, unless you tick it: then the one of the file takes "
                "its place, and the lines that use it change."),
-            tr("For a line to use them: in All properties, spacing (a LineSpacing, with the place of each conductor) and "
-               "wires, with a cable for each conductor."),
+            tr("For a line to use them, Tools > Line code from cables makes a LineCode from the cables and the place of "
+               "each one."),
+        ]),
+        "line_codes": (tr("Line code from cables"), [
+            tr("A LineCode has the R, X and C of a kind of line. This window makes one from the cables of the line and "
+               "the place of each one. The matrices follow what you type."),
+            tr("Each row is a cable. Type some pieces of its name, or click the arrow: 336 nex finds 336_CA_NEXANS. The list "
+               "has the cables of the circuit and those of the file. With several rows selected, the cable goes to all "
+               "of them."),
+            tr("Phase is A, B or C, once each, or N for a neutral, a messenger or a shield wire. The order of the rows does "
+               "not matter."),
+            tr("X is the distance to the middle of the pole, or to any other vertical line, and Y is the height above the "
+               "ground: the mean one, if the cable sags. Both in metres."),
+            tr("Reduce the neutral: it counts in the calculation, and the LineCode has only the phases. Without it, the "
+               "neutral is the last conductor, for the lines with A, B, C and N."),
+            tr("Earth model: Carson is the short formula of the books, for 50 and 60 Hz. FullCarson has the whole series, "
+               "and Deri comes near it. In a line with a geometry, OpenDSS uses Deri unless the script says another one."),
+            tr("OK puts in the circuit, in one step of Undo, the cables that it does not have, and a LineGeometry and a "
+               "LineCode with this name. If the circuit has them already, it replaces them, and the lines that have them "
+               "change. The next lines take the new LineCode: it is in the side bar, tab Selection."),
+            tr("Name also lists the ones of the circuit: choose one to see its cables or to change them. A line with the "
+               "phases A and C comes back as A and B, because OpenDSS keeps only the order."),
+            tr("Export saves the cables and their places in a CSV file, for any other circuit, and Import fills in the window "
+               "with them. Excel opens the file. Its columns are name, cable, phase, x and y."),
+            tr("A LineCode is exact at the frequency of the circuit. For harmonics, give the lines the LineGeometry: in "
+               "All properties, geometry."),
         ]),
         "results": (tr("Results"), [
             tr("What OpenDSS calculated in the last solution. A click on the title of a column sorts the table."),

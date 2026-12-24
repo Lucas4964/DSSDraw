@@ -14,7 +14,7 @@ from ..schema.model import ClassInfo
 from . import settings, theme
 from .dialog import Dialog
 
-_FILE = "cables/file"                                # the last one, for any circuit
+FILE = "cables/file"                                 # the last one, for any circuit
 
 
 class CablesDialog(Dialog):
@@ -64,7 +64,7 @@ class CablesDialog(Dialog):
     # --------------------------------------------------------------- file
     def start(self) -> bool:
         """The file of the last time, or the one the user chooses now; False: none."""
-        last = settings.store().value(_FILE, "")
+        last = settings.store().value(FILE, "")
         if last and Path(last).is_file():
             self.load(last)
             return True
@@ -73,7 +73,7 @@ class CablesDialog(Dialog):
     def choose(self) -> bool:
         store = settings.store()
         path, _ = QFileDialog.getOpenFileName(self.parentWidget() if self.isHidden() else self, self.tr("Import cables"),
-                                              store.value(_FILE, "") or store.value("last_dir", ""),
+                                              store.value(FILE, "") or store.value("last_dir", ""),
                                               self.tr("Cables (*.csv *.txt);;All files (*)"))
         if path:
             self.load(path)
@@ -94,7 +94,7 @@ class CablesDialog(Dialog):
             self.say(self.tr("The first line has to name the columns, and one of them has to be name. For example: "
                              "name;type;Rac;Runits;GMRac;GMRunits;diam;radunits;normamps"))
             return
-        settings.store().setValue(_FILE, str(Path(path)))
+        settings.store().setValue(FILE, str(Path(path)))
         self._show(f.cables, f.columns, f.name_column)
         if not f.cables:
             self.say(self.tr("The file has no cables"))

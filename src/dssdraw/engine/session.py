@@ -23,7 +23,7 @@ RPC_METHODS = frozenset({
     "info", "command", "commands", "replay", "compile_native", "state_dump",
     "tokenize", "executive_catalog", "ping", "getcwd", "debug_block", "active_info", "probe_class",
     "topology", "bus_names", "object_properties", "solution_results", "class_names", "study_results",
-    "voltage_levels", "bus_kv", "powers", "record",
+    "voltage_levels", "bus_kv", "powers", "record", "class_values", "line_geometry",
 })
 RECORDING = frozenset({"start", "again", "read", "element", "nodes", "instant"})         # what "record" can be asked
 
@@ -142,6 +142,16 @@ class EngineSession:
         from .queries import class_names
 
         return class_names(self.dll)
+
+    def class_values(self, cls: str, props: tuple[str, ...]) -> dict[str, list[str]]:
+        from .queries import class_values
+
+        return class_values(self.dll, cls, props)
+
+    def line_geometry(self, name: str) -> dict | None:
+        from .queries import line_geometry
+
+        return line_geometry(self.dll, name)
 
     def voltage_levels(self) -> list[tuple[str, float]]:
         from .queries import voltage_levels

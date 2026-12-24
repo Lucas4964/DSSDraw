@@ -36,7 +36,7 @@ from ..layout.coords import displayed, pinned_positions, same_topology
 from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
 from ..project.document import Document
-from ..project import circuit, connection
+from ..project import arrangement, circuit, connection
 from ..project.operations import Operations
 from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
 from ..project.provenance import ProvenanceIndex
@@ -49,6 +49,7 @@ from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PC, PD, SOURCE, Schema
 from ..schema.registry import load_schema
+from .line_engine import LineEngine
 from .recording import NEW, RUNNING, Recording
 from .recovery import RecoveryCopy
 
@@ -72,6 +73,7 @@ class LoadedProject:
     model_revision: int = 0            # unchanged by layout-only edits: results stay valid
     unit: float = 1.0                  # length scale of symbols and computed element positions
     renamed: dict[str, str] = field(default_factory=dict)     # by this change: bus or "class.name" -> new (small letters)
+    codes: arrangement.Codes = field(default_factory=dict)    # the LineCodes that a line can have
 
     def named(self, what: tuple | None) -> tuple | None:
         """How something of the previous revision is called now: (class, name), (class, names) or ("", bus)."""
@@ -106,7 +108,7 @@ class FutureBridge(QObject):
         self._done.connect(lambda cb, fut: cb(fut))
 
     def watch(self, fut: Future, cb) -> None:
-        fut.add_done_callback(lambda f: self._done.emit(cb, f))
+        fut.add_done_callback(lambda f: sip.isdeleted(self) or self._done.emit(cb, f))      # (the window may be gone)
 
 
 # A thread waiting for the GIL asks the holder to drop it after the switch
@@ -147,6 +149,7 @@ class ProjectController(QObject):
         self.session_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-session")
         self.study_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-study")
         self.record_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-record")
+        self.line_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dssdraw-lines")
         self.engines: EnginePool | None = None
         self.schema: Schema | None = None
         self.project: LoadedProject | None = None
@@ -156,6 +159,7 @@ class ProjectController(QObject):
         self._told: list[tuple[str, int]] = []        # ...and these commands, with their errors, changed it since
         self.results: dict | None = None
         self.recording: Recording | None = None       # of the last calculation
+        self.line_engine: LineEngine | None = None    # of the window that makes LineCodes
         self.study_running = False           # also during a plain Solve, or while the instants are recorded
         self._cancelled = False
         self._catalog: CommandCatalog | None = None
@@ -165,6 +169,7 @@ class ProjectController(QObject):
         # read from; used on the session thread only (``project`` lags behind while
         # transactions are queued)
         self._session_model: tuple[tuple, CircuitModel] | None = None
+        self._session_codes: tuple[tuple, arrangement.Codes] | None = None
         self.recovery: RecoveryCopy | None = None
         self._recovery_timer = QTimer(self, singleShot=True, interval=1500)
         self._recovery_timer.timeout.connect(self._write_recovery)
@@ -276,8 +281,11 @@ class ProjectController(QObject):
 
     def _snapshot(self, s: ProjectSession, renamed: dict[str, str] | None = None) -> LoadedProject:
         """Runs on the session thread: everything the UI needs after a change."""
+        key = (s, s.model_revision)
+        if self._session_codes is None or self._session_codes[0] != key:
+            self._session_codes = key, arrangement.line_codes(s)
         return LoadedProject(s.master, s.doc, self._model(s), s.objects, s, s.revision, dict(s.layout),
-                             s.model_revision, s.sidecar.unit, renamed or {})
+                             s.model_revision, s.sidecar.unit, renamed or {}, self._session_codes[1])
 
     def _transact(self, s: ProjectSession, intents, label: str, **kw) -> TxResult:
         """``session.apply`` that also keeps the drawing still: when the topology
@@ -704,6 +712,18 @@ class ProjectController(QObject):
         return None if s is None else self._run(self.session_exec, self.tr("Reading the connection"),
                                                 lambda: connection.read(s, cls, name), on_result)
 
+    def request_lines(self, on_result) -> Future | None:
+        """The cables, the LineCodes and the arrangements of the circuit (``arrangement.Known``)."""
+        s = self.session
+        return None if s is None else self._run(self.session_exec, self.tr("Reading the cables"),
+                                                lambda: arrangement.read_circuit(s), on_result)
+
+    def request_arrangement(self, name: str, on_result) -> Future | None:
+        """One of the arrangements of the circuit, with its LineCode (``arrangement.Opened``)."""
+        s = self.session
+        return None if s is None else self._run(self.session_exec, self.tr("Reading the cables"),
+                                                lambda: arrangement.open_one(s, name), on_result)
+
     @staticmethod
     def _missing_bases(study: EngineProcess) -> list[tuple[str, float]]:
         """Voltage levels of the circuit that are not among its voltage bases."""
@@ -914,6 +934,7 @@ class ProjectController(QObject):
         self.session_exec.shutdown(wait=False, cancel_futures=True)
         self.study_exec.shutdown(wait=False, cancel_futures=True)
         self.record_exec.shutdown(wait=False, cancel_futures=True)
+        self.line_exec.shutdown(wait=False, cancel_futures=True)
         self._recovery_timer.stop()
         s = self.session
         if s is not None and s.built is not None:
@@ -922,6 +943,8 @@ class ProjectController(QObject):
         if self.study is not None:
             self.study.kill()
         self._drop_study()
+        if self.line_engine is not None:
+            self.line_engine.close()
         if s is not None:
             try:
                 s.close()

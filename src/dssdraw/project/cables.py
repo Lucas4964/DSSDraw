@@ -43,8 +43,18 @@ class CableFile:
     cables: list[Cable]
 
 
-def read(text: str, ci: ClassInfo) -> CableFile:
-    """The cables of a file.  ValueError: it has no column for the name."""
+def capitals(name: str) -> str:
+    """A name as this program shows and writes it: for OpenDSS it is the same one."""
+    return name.translate(_CAPITALS)
+
+
+def typed(name: str) -> str:
+    """The name that somebody wrote in a file or in a field: OpenDSS ends one at a space."""
+    return capitals("_".join(name.split()))
+
+
+def rows_of(text: str) -> list[tuple[int, list[str]]]:
+    """The cells of a CSV file and the line where each row is, without the blank ones."""
     lines = text.splitlines()
     head = next((ln for ln in lines if ln.strip()), "")
     sep = next((s for s in ";\t" if s in head), ",")
@@ -53,6 +63,12 @@ def read(text: str, ci: ClassInfo) -> CableFile:
         cells = [c.strip() for c in row]
         if any(cells):
             rows.append((reader.line_num, cells))
+    return rows
+
+
+def read(text: str, ci: ClassInfo) -> CableFile:
+    """The cables of a file.  ValueError: it has no column for the name."""
+    rows = rows_of(text)
     heads = rows[0][1] if rows else []
     at = next((k for k, h in enumerate(heads) if h.lower() in _NAMES), None)
     if at is None:
@@ -64,8 +80,7 @@ def read(text: str, ci: ClassInfo) -> CableFile:
     for line, cells in rows[1:]:
         extra = any(cells[len(heads):])
         cells = (cells + [""] * len(heads))[:len(heads)]
-        name = "_".join(cells[at].split()).translate(_CAPITALS)        # OpenDSS ends a name at a space
-        c = Cable(line, name, cells)
+        c = Cable(line, typed(cells[at]), cells)
         c.problem = ("cells", "") if extra else check(c, columns, ci, seen)
         seen.setdefault(c.name.lower(), line)
         out.cables.append(c)

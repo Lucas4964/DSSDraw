@@ -92,6 +92,8 @@ class Actions(QObject):
         # Tools, Window, Help
         add("values", tr("Edit &values..."), w.edit_values, "values", selected=True,
             tip=tr("The lists or matrices of the selected object, in a table"))
+        add("line_codes", tr("&Line code from cables..."), w.line_codes, "wires",
+            tip=tr("Line code from cables: choose the cables of a line and where each one is"))
         add("console", tr("&Console"), lambda: w.console_dock.open(w.console.inp), "console", always=True)
         add("messages", tr("&Messages"), lambda: w.messages_dock.open(), "messages", always=True)
         add("map", tr("&Map"), w.show_map, "map", "Ctrl+M", always=True, tip=tr("The whole circuit in small, to move over it"))
@@ -189,7 +191,7 @@ class Actions(QObject):
                        color, texts),
                   menu(tr("&OpenDSS"), "circuit | solve | results plot | script"),
                   w.library_menu,
-                  menu(tr("&Tools"), "values | console messages"),
+                  menu(tr("&Tools"), "line_codes values | console messages"),
                   menu(tr("&Window"), "map | component script results messages console | *", docked),
                   menu(tr("&Help"), "keys about")):
             w.menuBar().addMenu(m)

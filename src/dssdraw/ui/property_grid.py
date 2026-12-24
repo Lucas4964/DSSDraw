@@ -2,7 +2,7 @@
 a value, and the gold one is where the keyboard is.
 
 The editor of a cell depends on the kind of its property: a line of text, the words OpenDSS knows
-for it, or the names of the objects it may refer to.
+for it, or the names of the objects it may refer to, which are searched as one types.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ from PyQt6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QComboBox
 
 from ..schema import model as sm
 from . import theme
+from .search_box import SearchBox
 
 HINT = Qt.ItemDataRole.UserRole                              # a text for an empty cell, in grey: not a value
+_ENTER = QAbstractItemDelegate.EndEditHint.SubmitModelCache
 
 
 @dataclass(frozen=True)
@@ -56,8 +58,8 @@ class _Delegate(QStyledItemDelegate):
             w.setEditable(True)
             w.addItems(info.enum)
         elif info.kind == sm.K_REF:
-            w = QComboBox(parent)
-            w.setEditable(True)
+            w = SearchBox(parent)
+            w.chosen.connect(lambda _name: (self.commitData.emit(w), self.closeEditor.emit(w, _ENTER)))
             w.addItem("")
             for cls in info.ref_classes:
                 names = next((v for k, v in self.grid.objects.items() if k.lower() == cls.lower()), [])
@@ -71,6 +73,10 @@ class _Delegate(QStyledItemDelegate):
         text = (index.data() or "").strip()
         if not isinstance(editor, QComboBox):
             editor.setText(text)
+            return
+        if isinstance(editor, SearchBox):
+            editor.set_text(text)
+            editor.lineEdit().selectAll()                    # what is typed goes in its place
             return
         i = editor.findText(text, Qt.MatchFlag.MatchFixedString)
         if i >= 0 or not editor.isEditable():

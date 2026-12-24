@@ -74,7 +74,7 @@ class Copying(QObject):
 
 
 class Grid(QAbstractTableModel):
-    """Columns of texts.  ``grows``: a blank row at the end takes new values.
+    """Columns of numbers, as texts.  ``grows``: a blank row at the end takes new values.
     ``square``: a symmetric matrix, where a cell also sets its mirror image.
     ``step`` > 0: the first column is not data, it shows the hour (row x step)."""
 
@@ -98,10 +98,18 @@ class Grid(QAbstractTableModel):
         return 0 if parent.isValid() else self.rows + (self.grows and not self.read_only)
 
     def columnCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self.columns)
+        return 0 if parent.isValid() else len(self.titles)
 
     def computed(self, c: int) -> bool:
         return c == 0 and self.step > 0
+
+    def take(self, c: int, text: str) -> str | None:
+        """What a cell of this column keeps of a text; None: it does not take it."""
+        return tables.number(text) if text else ""
+
+    def new_row(self) -> list[str]:
+        """What a row begins with."""
+        return [""] * len(self.columns)
 
     def text(self, r: int, c: int) -> str:
         if r >= self.rows:
@@ -135,24 +143,28 @@ class Grid(QAbstractTableModel):
         self._redo.clear()
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole) -> bool:
-        text = str(value).strip()
-        new = tables.number(text) if text else ""
         r, c = index.row(), index.column()
+        new = self.take(c, str(value).strip())
         if role != Qt.ItemDataRole.EditRole or new is None or new == self.text(r, c):
             return False
-        self._remember()
-        if r >= self.rows:                                   # typed in the blank row: there is another one below
-            self.beginInsertRows(QModelIndex(), r + 1, r + 1)
-            for col in self.columns:
-                col.append("")
-            self.endInsertRows()
-        self.columns[c][r] = new
-        if self.square:
-            self.columns[r][c] = new
-        self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, self.columnCount() - 1))
-        self.headerDataChanged.emit(Qt.Orientation.Vertical, r, r)
-        self.edited.emit()
+        self.fill([r], c, new)
         return True
+
+    def fill(self, rows: list[int], c: int, new: str) -> None:
+        """The same value in these rows of a column, as one step to undo."""
+        self._remember()
+        for r in rows:
+            if r >= self.rows:                               # typed in the blank row: there is another one below
+                self.beginInsertRows(QModelIndex(), r + 1, r + 1)
+                for col, v in zip(self.columns, self.new_row()):
+                    col.append(v)
+                self.endInsertRows()
+            self.columns[c][r] = new
+            if self.square:
+                self.columns[r][c] = new
+            self.headerDataChanged.emit(Qt.Orientation.Vertical, r, r)
+        self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, self.columnCount() - 1))
+        self.edited.emit()
 
     def replace(self, columns: list[list[str]], step: float | None = None) -> None:
         """All the values at once, as one step to undo."""
@@ -304,7 +316,7 @@ class GridView(QTableView):
     def insert_row(self) -> None:
         g, (r, c) = self.grid, self._current()
         at = min(r + 1, g.rows)
-        g.replace([col[:at] + [""] + col[at:] for col in g.columns])
+        g.replace([col[:at] + [v] + col[at:] for col, v in zip(g.columns, g.new_row())])
         self.go(at, c)
         self.setFocus()
 
@@ -379,13 +391,13 @@ class Plot(QWidget):
 
         line = QColor(grey)
         line.setAlpha(60)
-        for v in _ticks(y0, y1, max(2, int(area.height() // 45)), self.kind == "loglog"):
+        for v in ticks(y0, y1, max(2, int(area.height() // 45)), self.kind == "loglog"):
             _, py = at(x0, v)
             p.setPen(QPen(line, 1))
             p.drawLine(QPointF(area.left(), py), QPointF(area.right(), py))
             p.setPen(grey)
             p.drawText(QRectF(0, py - 9, 50, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._name(v))
-        marks = _ticks(x0, x1, max(2, int(area.width() // 70)), self.kind == "loglog")
+        marks = ticks(x0, x1, max(2, int(area.width() // 70)), self.kind == "loglog")
         for u in x[good[0]].tolist() if bars and len(x) <= area.width() // 30 else marks:
             px, _ = at(u, y0)
             p.setPen(grey)
@@ -434,15 +446,16 @@ class Plot(QWidget):
         return f"{10 ** v:.4g}" if self.kind == "loglog" else f"{0.0 if abs(v) < 1e-12 else v:.6g}"
 
 
-def _ticks(a: float, b: float, n: int, log: bool) -> list[float]:
+def ticks(a: float, b: float, n: int, log: bool = False) -> list[float]:
+    """About ``n`` round values between two; ``log``: of the logarithms."""
     if log:
         decades = range(int(np.floor(a)), int(np.floor(b)) + 1)
         for parts in ((1,), (1, 3), (1, 2, 5)):                  # as many as fit
-            ticks = [v for k in decades for m in parts if a <= (v := k + float(np.log10(m))) <= b]
-            if len(ticks) >= 3:
+            out = [v for k in decades for m in parts if a <= (v := k + float(np.log10(m))) <= b]
+            if len(out) >= 3:
                 break
-        if len(ticks) >= 2:
-            return ticks
+        if len(out) >= 2:
+            return out
     raw = (b - a) / n
     mag = 10.0 ** np.floor(np.log10(raw))
     step = float(next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw * 0.999))
@@ -661,7 +674,7 @@ class TableDialog(QDialog):
         g = self.view.grid
         if self.table.matrices:
             c = self.table.matrices[self.tabs.currentIndex()].column
-            text = " | ".join(" ".join(row[:i + 1]) for i, row in enumerate(g.columns))
+            text = tables.triangle(g.columns)
         else:
             c = next(c for c in self.table.columns if not c.hours)
             values = g.columns[self.table.columns.index(c)]

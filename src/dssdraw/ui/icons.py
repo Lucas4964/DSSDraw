@@ -82,6 +82,8 @@ _SHAPES = {
     "warning": f'<path d="M8 1.8L14.8 14H1.2z" fill="#f6d55c" stroke="{GOLD}"/><path d="M8 6v4M8 12v.2" stroke-width="1.4"/>',
     "messages": f'{_WINDOW}<path d="M4 8h8M4 10.5h6"/>',
     "console": f'<path d="M1.5 2.5h13v11h-13z" fill="{_PAPER}"/><path d="M4 5.5L6.8 8 4 10.5M8 10.5h4" stroke-width="1.3"/>',
+    "wires": f'<path d="M8 6.5v8M2 6.5h12" stroke-width="1.4"/><g stroke="none"><circle cx="2.9" cy="3.8" r="1.9" fill="{RED}"/>'
+             f'<circle cx="8" cy="3.8" r="1.9" fill="{GREEN}"/><circle cx="13.1" cy="3.8" r="1.9" fill="{BLUE}"/></g>',
     "values": f'<path d="M1.5 2.5h11v11h-11z" fill="{_PAPER}"/><path d="M1.5 6h11M1.5 9.5h11M7 2.5v11"/>'
               f'<path d="M9 11.5l5-5.5 1.3 1.2-5 5.4-1.8.6z" fill="#f2da74" stroke="{GOLD}"/>',
     "dock": f'{_WINDOW}<path d="M9.5 5.5h5v8h-5z" fill="{_TONE}"/>',

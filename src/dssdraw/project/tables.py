@@ -48,7 +48,7 @@ def _numbers(text: str) -> list[str] | None:
     return items if all(_NUMBER.fullmatch(x) for x in items) else None
 
 
-def _matrix(text: str) -> list[list[str]] | None:
+def matrix(text: str) -> list[list[str]] | None:
     """The whole symmetric matrix, read like the engine does (element i,j also sets j,i)."""
     rows = [_numbers(r) for r in text.strip().strip("[](){}\"'").split("|")]
     n = len(rows)
@@ -59,6 +59,11 @@ def _matrix(text: str) -> list[list[str]] | None:
         for j, v in enumerate(row[:n]):
             out[i][j] = out[j][i] = v
     return out
+
+
+def triangle(m: list[list[str]]) -> str:
+    """A symmetric matrix as OpenDSS takes it, without the brackets."""
+    return " | ".join(" ".join(row[:i + 1]) for i, row in enumerate(m))
 
 
 def _close(a: list[str], b: list[str]) -> bool:
@@ -295,12 +300,12 @@ def _read_matrices(src: _Source, spec: dict, cls: str, name: str) -> Table:
     written = _integer(token.value) if token is not None else n
     for prop in spec["matrices"]:
         c = Column(prop, [])
-        engine = _matrix(src.engine[prop.lower()]) or [["0"] * n for _ in range(n)]
+        engine = matrix(src.engine[prop.lower()]) or [["0"] * n for _ in range(n)]
         tok, at = src.token(prop), src.at(prop)
         values = None
         if at > order_at and tok is not None:
             c.bare = tok.quoted
-            values = _matrix(tok.value)
+            values = matrix(tok.value)
             if values is None:
                 c.force = True
                 t.note("expression", prop)
@@ -355,8 +360,7 @@ def matrix_edits(t: Table, matrices: list[list[list[str]]]) -> list[SetProperty]
     for m, new in zip(t.matrices, matrices):
         if m.locked or new == m.values:
             continue
-        text = " | ".join(" ".join(row[:i + 1]) for i, row in enumerate(new))
-        out.append(SetProperty(t.cls, t.name, m.column.prop, _list(m.column, text, m.column.anew),
+        out.append(SetProperty(t.cls, t.name, m.column.prop, _list(m.column, triangle(new), m.column.anew),
                                anew=m.column.anew, force=m.column.force))
     return out
 

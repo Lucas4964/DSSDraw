@@ -280,6 +280,38 @@ def class_names(dll: DirectDLL) -> dict[str, list[str]]:
 
 
 # ------------------------------------------------------------------ M7 studies
+def class_values(dll: DirectDLL, cls: str, props: tuple[str, ...]) -> dict[str, list[str]]:
+    """These properties of every object of a class: {name: [value, ...]}."""
+    d, at, out = dll, [], {}
+    d.S("Circuit", 5, cls)                             # SetActiveClass
+    for name in d.V("ActiveClass", 0):
+        d.S("ActiveClass", 1, name)
+        if d.S("DSSElement", 0).lower() != f"{cls}.{name}".lower():
+            continue                                   # a class without objects says "NONE"
+        if not at:
+            names = [p.lower() for p in d.V("DSSElement", 0)]
+            at = [str(names.index(p.lower()) + 1) for p in props]
+        out[name] = [d.prop(2, k) for k in at]
+    return out
+
+
+def line_geometry(dll: DirectDLL, name: str) -> dict | None:
+    """The phases of a LineGeometry, ``reduce``, and the wire, x, h and units of each conductor, moving the
+    ``cond`` selector over them and back (Model engine only)."""
+    d = dll
+    d.S("Circuit", 5, "LineGeometry")
+    d.S("ActiveClass", 1, name)
+    if d.S("DSSElement", 0).lower() != f"linegeometry.{name}".lower():
+        return None
+    at = {p.lower(): str(k) for k, p in enumerate(d.V("DSSElement", 0), 1)}
+    was, rows = d.prop(2, at["cond"]), []
+    for k in range(1, int(float(d.prop(2, at["nconds"]))) + 1):
+        d.command(f'Edit "LineGeometry.{name}" cond={k}')
+        rows.append([d.prop(2, at[p]) for p in ("wire", "x", "h", "units")])
+    d.command(f'Edit "LineGeometry.{name}" cond={was}')
+    return {"nphases": d.prop(2, at["nphases"]), "reduce": d.prop(2, at["reduce"]), "conductors": rows}
+
+
 def element_results(dll: DirectDLL, prefixes: tuple[str, ...]) -> dict:
     """Per PD element: terminal-1 P/Q (kW, kvar), losses (kW, kvar), max |I| (A),
     NormAmps, sequence currents |I0|,|I1|,|I2| at terminal 1 (engine values)."""

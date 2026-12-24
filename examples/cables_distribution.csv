@@ -1,0 +1,156 @@
+name;type;Rac;Runits;GMRac;GMRunits;diam;radunits;normamps;source
+6_CA_NEXANS;CA Peachbell;2,644;km;1,69;mm;4,65;mm;110;Nexans ID540012132
+4_CA_NEXANS;CA Rose;1,662;km;2,13;mm;5,88;mm;140;Nexans 64445
+3_CA_NEXANS;CA Lily;1,317;km;2,4;mm;6,6;mm;170;Nexans ID540012134
+2_CA_NEXANS;CA Iris;1,044;km;2,69;mm;7,41;mm;190;Nexans 64446
+1_CA_NEXANS;CA Pansy;0,829;km;3,02;mm;8,34;mm;220;Nexans ID540012136
+1/0_CA_NEXANS;CA Poppy;0,657;km;3,39;mm;9,36;mm;250;Nexans 64332
+2/0_CA_NEXANS;CA Aster;0,521;km;3,81;mm;10,5;mm;290;Nexans 64447
+3/0_CA_NEXANS;CA Phlox;0,413;km;4,28;mm;11,79;mm;330;Nexans 64448
+4/0_CA_NEXANS;CA Oxlip;0,328;km;4,81;mm;13,26;mm;380;Nexans 64449
+266_CA_NEXANS;CA Daisy;0,26;km;5,4;mm;14,88;mm;440;Nexans 67446
+336_CA_NEXANS;CA Tulip;0,206;km;6,4;mm;16,9;mm;510;Nexans 64299
+397_CA_NEXANS;CA Canna;0,175;km;6,96;mm;18,4;mm;570;Nexans 64306
+477_CA_NEXANS;CA Cosmos;0,146;km;7,62;mm;20,1;mm;640;Nexans 64597
+6_CAA_NEXANS;CAA Turkey 6/1;2,677;km;1,93;mm;5,04;mm;110;Nexans 68518
+4_CAA_NEXANS;CAA Swan 6/1;1,712;km;2,44;mm;6,36;mm;140;Nexans 60620
+3_CAA_NEXANS;CAA Swallow 6/1;1,356;km;2,74;mm;7,14;mm;150;Nexans ID540012677
+2_CAA_NEXANS;CAA Sparrow 6/1;1,102;km;3,08;mm;8,01;mm;190;Nexans 64350
+1_CAA_NEXANS;CAA Robin 6/1;0,887;km;3,46;mm;9,0;mm;210;Nexans 64539
+1/0_CAA_NEXANS;CAA Raven 6/1;0,709;km;3,88;mm;10,11;mm;240;Nexans 61961
+2/0_CAA_NEXANS;CAA Quail 6/1;0,577;km;4,36;mm;11,34;mm;280;Nexans 60640
+3/0_CAA_NEXANS;CAA Pigeon 6/1;0,474;km;4,89;mm;12,75;mm;320;Nexans 68070
+4/0_CAA_NEXANS;CAA Penguin 6/1;0,38;km;5,5;mm;14,31;mm;370;Nexans 61572
+266_CAA_NEXANS;CAA Partridge 26/7;0,255;km;6,61;mm;16,28;mm;460;Nexans 64699
+336_CAA_NEXANS;CAA Linnet 26/7;0,203;km;7,42;mm;18,31;mm;530;Nexans 64737
+397_CAA_NEXANS;CAA Ibis 26/7;0,172;km;8,07;mm;19,88;mm;590;Nexans 64786
+477_CAA_NEXANS;CAA Hawk 26/7;0,144;km;8,84;mm;21,8;mm;660;Nexans 64538
+77_CAL_NEXANS;CAL Ames;1,019;km;2,91;mm;8,01;mm;190;Nexans 64644
+105_CAL_NEXANS;CAL 105,6 MCM;0,746;km;3,39;mm;9,36;mm;220;Nexans 64851
+123_CAL_NEXANS;CAL Azusa;0,639;km;3,67;mm;10,11;mm;260;Nexans 67558
+155_CAL_NEXANS;CAL Anaheim;0,507;km;4,12;mm;11,34;mm;300;Nexans 64616
+195_CAL_NEXANS;CAL Amherst;0,403;km;4,62;mm;12,75;mm;340;Nexans 64635
+211_CAL_NEXANS;CAL 211,6 MCM;0,372;km;4,81;mm;13,26;mm;370;Nexans 68146
+246_CAL_NEXANS;CAL Alliance;0,319;km;5,19;mm;14,31;mm;400;Nexans 64617
+312_CAL_NEXANS;CAL Butte;0,252;km;6,18;mm;16,3;mm;460;Nexans 64634
+394_CAL_NEXANS;CAL Canton;0,2;km;6,93;mm;18,3;mm;530;Nexans 64600
+465_CAL_NEXANS;CAL Cairo;0,17;km;7,53;mm;19,9;mm;590;Nexans 64664
+6_ACSR_PRYSMIAN;ACSR Turkey 6/1;2,687;km;0,5182;mm;5,029;mm;105;Prysmian TransPowr ACSR
+4_ACSR_PRYSMIAN;ACSR Swan 6/1;1,719;km;0,7925;mm;6,35;mm;140;Prysmian TransPowr ACSR
+2_ACSR_PRYSMIAN;ACSR Sparrow 6/1;1,106;km;1,189;mm;8,026;mm;185;Prysmian TransPowr ACSR
+1_ACSR_PRYSMIAN;ACSR Robin 6/1;0,8891;km;1,463;mm;8,992;mm;210;Prysmian TransPowr ACSR
+1/0_ACSR_PRYSMIAN;ACSR Raven 6/1;0,7152;km;1,798;mm;10,11;mm;240;Prysmian TransPowr ACSR
+2/0_ACSR_PRYSMIAN;ACSR Quail 6/1;0,5807;km;2,195;mm;11,35;mm;275;Prysmian TransPowr ACSR
+3/0_ACSR_PRYSMIAN;ACSR Pigeon 6/1;0,4692;km;2,621;mm;12,75;mm;315;Prysmian TransPowr ACSR
+4/0_ACSR_PRYSMIAN;ACSR Penguin 6/1;0,3806;km;3,078;mm;14,3;mm;365;Prysmian TransPowr ACSR
+266_ACSR_PRYSMIAN;ACSR Partridge 26/7;0,2539;km;6,553;mm;16,31;mm;460;Prysmian TransPowr ACSR
+336_ACSR_PRYSMIAN;ACSR Linnet 26/7;0,2018;km;7,376;mm;18,29;mm;530;Prysmian TransPowr ACSR
+397_ACSR_PRYSMIAN;ACSR Ibis 26/7;0,1709;km;8,016;mm;19,89;mm;590;Prysmian TransPowr ACSR
+477_ACSR_PRYSMIAN;ACSR Hawk 26/7;0,1424;km;8,778;mm;21,79;mm;660;Prysmian TransPowr ACSR
+35_XLPE_NBR;Coberto 15 kV;1,113;km;;;6,97;mm;207;NBR 11873 (Corfio), diam Nexans
+50_XLPE_NBR;Coberto 15 kV;0,822;km;;;8,11;mm;248;NBR 11873 (Corfio), diam Nexans
+70_XLPE_NBR;Coberto 15 kV;0,568;km;;;9,65;mm;312;NBR 11873 (Corfio), diam Nexans
+95_XLPE_NBR;Coberto 15 kV;0,410;km;;;11,47;mm;382;NBR 11873 (Corfio), diam Nexans
+120_XLPE_NBR;Coberto 15 kV;0,324;km;;;12,9;mm;443;NBR 11873 (Corfio), diam Nexans
+150_XLPE_NBR;Coberto 15 kV;0,264;km;;;14,3;mm;504;NBR 11873 (Corfio), diam Nexans
+185_XLPE_NBR;Coberto 15 kV;0,210;km;;;16,15;mm;581;NBR 11873 (Corfio), diam Nexans
+240_XLPE_CEMIG;Coberto 15 kV;0,161;km;;;18,6;mm;687;CMR, Cemig ND-3.1, diam Nexans
+6_AA_KERSTING;AA class A;2,425;km;1,692;mm;4,674;mm;65;Kersting, Appendix A
+4_AA_KERSTING;AA class A;1,524;km;2,134;mm;5,893;mm;90;Kersting, Appendix A
+2_AA_KERSTING;AA class A;0,9575;km;2,691;mm;7,417;mm;156;Kersting, Appendix A
+1_AA_KERSTING;AA class A;0,7606;km;3,021;mm;8,331;mm;177;Kersting, Appendix A
+1/0_AA_KERSTING;AA class A;0,6027;km;3,383;mm;9,347;mm;202;Kersting, Appendix A
+2/0_AA_KERSTING;AA class A;0,4778;km;3,81;mm;10,52;mm;230;Kersting, Appendix A
+3/0_AA_KERSTING;AA class A;0,3797;km;4,267;mm;11,79;mm;263;Kersting, Appendix A
+4/0_AA_KERSTING;AA class A;0,3007;km;4,816;mm;13,26;mm;299;Kersting, Appendix A
+250_AA_KERSTING;AA concentric;0,2548;km;5,212;mm;14,4;mm;329;Kersting, Appendix A
+266_AA_KERSTING;AA class A;0,2386;km;5,395;mm;14,88;mm;320;Kersting, Appendix A
+300_AA_KERSTING;AA concentric;0,2125;km;6,035;mm;15,98;mm;350;Kersting, Appendix A
+336_AA_KERSTING;AA class A;0,1895;km;6,401;mm;16,92;mm;410;Kersting, Appendix A
+350_AA_KERSTING;AA concentric;0,1827;km;6,523;mm;17,25;mm;399;Kersting, Appendix A
+397_AA_KERSTING;AA class A;0,1603;km;6,949;mm;18,39;mm;440;Kersting, Appendix A
+450_AA_KERSTING;AA concentric;0,1423;km;7,407;mm;19,56;mm;450;Kersting, Appendix A
+477_AA_KERSTING;AA class A;0,1342;km;7,742;mm;20,19;mm;510;Kersting, Appendix A
+500_AA_KERSTING;AA concentric;0,128;km;7,925;mm;20,65;mm;483;Kersting, Appendix A
+556_AA_KERSTING;AA class A;0,1156;km;8,382;mm;21,79;mm;560;Kersting, Appendix A
+600_AA_KERSTING;AA concentric;0,1069;km;8,687;mm;22,63;mm;520;Kersting, Appendix A
+636_AA_KERSTING;AA class A;0,1013;km;8,961;mm;23,32;mm;620;Kersting, Appendix A
+700_AA_KERSTING;AA concentric;0,09196;km;9,388;mm;24,46;mm;580;Kersting, Appendix A
+715_AA_KERSTING;AA class A;0,0901;km;9,51;mm;24,74;mm;680;Kersting, Appendix A
+750_AA_KERSTING;AA concentric;0,08637;km;9,723;mm;25,32;mm;602;Kersting, Appendix A
+795_AA_KERSTING;AA class A;0,0814;km;9,997;mm;26,06;mm;720;Kersting, Appendix A
+6_ACSR_6/1_KERSTING;ACSR 6/1;2,473;km;1,201;mm;5,029;mm;100;Kersting, Appendix A
+5_ACSR_6/1_KERSTING;ACSR 6/1;1,976;km;1,268;mm;5,664;mm;120;Kersting, Appendix A
+4_ACSR_6/1_KERSTING;ACSR 6/1;1,597;km;1,332;mm;6,35;mm;140;Kersting, Appendix A
+4_ACSR_7/1_KERSTING;ACSR 7/1;1,584;km;1,378;mm;6,528;mm;140;Kersting, Appendix A
+3_ACSR_6/1_KERSTING;ACSR 6/1;1,286;km;1,311;mm;7,137;mm;160;Kersting, Appendix A
+2_ACSR_6/1_KERSTING;ACSR 6/1;1,05;km;1,274;mm;8,026;mm;180;Kersting, Appendix A
+2_ACSR_7/1_KERSTING;ACSR 7/1;1,025;km;1,536;mm;8,255;mm;180;Kersting, Appendix A
+1_ACSR_KERSTING;ACSR;0,8575;km;1,274;mm;9,017;mm;200;Kersting, Appendix A
+1/0_ACSR_KERSTING;ACSR;0,6959;km;1,359;mm;10,11;mm;230;Kersting, Appendix A
+2/0_ACSR_KERSTING;ACSR;0,5561;km;1,554;mm;11,35;mm;270;Kersting, Appendix A
+3/0_ACSR_6/1_KERSTING;ACSR 6/1;0,4493;km;1,829;mm;12,75;mm;300;Kersting, Appendix A
+4/0_ACSR_6/1_KERSTING;ACSR 6/1;0,3679;km;2,481;mm;14,3;mm;340;Kersting, Appendix A
+266_ACSR_26/7_KERSTING;ACSR 26/7;0,2392;km;6,614;mm;16,31;mm;460;Kersting, Appendix A
+300_ACSR_26/7_KERSTING;ACSR 26/7;0,2125;km;7,01;mm;17,27;mm;490;Kersting, Appendix A
+300_ACSR_30/7_KERSTING;ACSR 30/7;0,2125;km;7,346;mm;17,78;mm;500;Kersting, Appendix A
+336_ACSR_26/7_KERSTING;ACSR 26/7;0,1901;km;7,437;mm;18,31;mm;530;Kersting, Appendix A
+336_ACSR_30/7_KERSTING;ACSR 30/7;0,1901;km;7,772;mm;18,82;mm;530;Kersting, Appendix A
+397_ACSR_26/7_KERSTING;ACSR 26/7;0,1609;km;8,077;mm;19,89;mm;590;Kersting, Appendix A
+397_ACSR_30/7_KERSTING;ACSR 30/7;0,1609;km;8,473;mm;20,47;mm;600;Kersting, Appendix A
+477_ACSR_26/7_KERSTING;ACSR 26/7;0,1342;km;8,839;mm;21,79;mm;670;Kersting, Appendix A
+477_ACSR_30/7_KERSTING;ACSR 30/7;0,1342;km;9,266;mm;22,43;mm;670;Kersting, Appendix A
+556_ACSR_26/7_KERSTING;ACSR 26/7;0,1155;km;9,54;mm;23,55;mm;730;Kersting, Appendix A
+556_ACSR_30/7_KERSTING;ACSR 30/7;0,1155;km;9,997;mm;24,21;mm;730;Kersting, Appendix A
+605_ACSR_26/7_KERSTING;ACSR 26/7;0,1069;km;9,967;mm;24,54;mm;760;Kersting, Appendix A
+605_ACSR_54/7_KERSTING;ACSR 54/7;0,1103;km;9,784;mm;24,21;mm;750;Kersting, Appendix A
+636_ACSR_27/7_KERSTING;ACSR 27/7;0,1005;km;10,21;mm;25,15;mm;780;Kersting, Appendix A
+636_ACSR_30/19_KERSTING;ACSR 30/19;0,1005;km;10,7;mm;25,88;mm;780;Kersting, Appendix A
+636_ACSR_54/7_KERSTING;ACSR 54/7;0,1049;km;10,03;mm;24,82;mm;770;Kersting, Appendix A
+666_ACSR_54/7_KERSTING;ACSR 54/7;0,09948;km;10,27;mm;25,4;mm;800;Kersting, Appendix A
+715_ACSR_26/7_KERSTING;ACSR 26/7;0,0896;km;10,82;mm;26,7;mm;840;Kersting, Appendix A
+715_ACSR_30/19_KERSTING;ACSR 30/19;0,0896;km;11,34;mm;27,46;mm;840;Kersting, Appendix A
+715_ACSR_54/7_KERSTING;ACSR 54/7;0,09209;km;10,64;mm;26,31;mm;830;Kersting, Appendix A
+795_ACSR_26/7_KERSTING;ACSR 26/7;0,08003;km;11,43;mm;28,14;mm;900;Kersting, Appendix A
+795_ACSR_30/19_KERSTING;ACSR 30/19;0,08003;km;11,98;mm;28,96;mm;910;Kersting, Appendix A
+795_ACSR_54/7_KERSTING;ACSR 54/7;0,08562;km;11,22;mm;27,76;mm;900;Kersting, Appendix A
+24_CU_SOLID_KERSTING;Copper solid;94,21;km;0,1981;mm;0,5105;mm;1;Kersting, Appendix A
+22_CU_SOLID_KERSTING;Copper solid;59,33;km;0,2499;mm;0,6426;mm;2;Kersting, Appendix A
+20_CU_SOLID_KERSTING;Copper solid;37,09;km;0,3139;mm;0,8128;mm;3;Kersting, Appendix A
+19_CU_SOLID_KERSTING;Copper solid;29,52;km;0,3536;mm;0,9119;mm;4;Kersting, Appendix A
+18_CU_SOLID_KERSTING;Copper solid;23,41;km;0,3962;mm;1,024;mm;5;Kersting, Appendix A
+16_CU_SOLID_KERSTING;Copper solid;14,74;km;0,4999;mm;1,29;mm;10;Kersting, Appendix A
+14_CU_SOLID_KERSTING;Copper solid;9,241;km;0,634;mm;1,628;mm;20;Kersting, Appendix A
+12_CU_SOLID_KERSTING;Copper solid;5,825;km;0,7986;mm;2,052;mm;40;Kersting, Appendix A
+10_CU_SOLID_KERSTING;Copper solid;3,668;km;1,006;mm;2,588;mm;75;Kersting, Appendix A
+9_CU_SOLID_KERSTING;Copper solid;2,905;km;1,131;mm;2,906;mm;80;Kersting, Appendix A
+8_CU_SOLID_KERSTING;Copper solid;2,361;km;1,268;mm;3,264;mm;90;Kersting, Appendix A
+7_CU_SOLID_KERSTING;Copper solid;1,87;km;1,426;mm;3,665;mm;110;Kersting, Appendix A
+6_CU_SOLID_KERSTING;Copper solid;1,485;km;1,603;mm;4,115;mm;120;Kersting, Appendix A
+5_CU_SOLID_KERSTING;Copper solid;1,177;km;1,798;mm;4,62;mm;140;Kersting, Appendix A
+4_CU_SOLID_KERSTING;Copper solid;0,9339;km;2,021;mm;5,182;mm;170;Kersting, Appendix A
+3_CU_SOLID_KERSTING;Copper solid;0,7407;km;2,271;mm;5,817;mm;190;Kersting, Appendix A
+2_CU_7_KERSTING;Copper 7 strands;0,599;km;2,691;mm;7,417;mm;230;Kersting, Appendix A
+2_CU_SOLID_KERSTING;Copper solid;0,5872;km;2,548;mm;6,553;mm;220;Kersting, Appendix A
+1_CU_7_KERSTING;Copper 7 strands;0,4753;km;3,024;mm;8,331;mm;270;Kersting, Appendix A
+1/0_CU_7_KERSTING;Copper 7 strands;0,3772;km;3,392;mm;9,347;mm;310;Kersting, Appendix A
+2/0_CU_7_KERSTING;Copper 7 strands;0,2989;km;3,816;mm;10,52;mm;360;Kersting, Appendix A
+3/0_CU_12_KERSTING;Copper 12 strands;0,2374;km;4,752;mm;12,5;mm;420;Kersting, Appendix A
+3/0_CU_7_KERSTING;Copper 7 strands;0,2374;km;4,279;mm;11,79;mm;420;Kersting, Appendix A
+4/0_CU_12_KERSTING;Copper 12 strands;0,1883;km;5,334;mm;14,02;mm;490;Kersting, Appendix A
+4/0_CU_19_KERSTING;Copper 19 strands;0,1883;km;5,084;mm;13,41;mm;480;Kersting, Appendix A
+4/0_CU_7_KERSTING;Copper 7 strands;0,1883;km;4,813;mm;13,26;mm;480;Kersting, Appendix A
+250_CU_12_KERSTING;Copper 12 strands;0,1597;km;5,797;mm;15,24;mm;540;Kersting, Appendix A
+250_CU_19_KERSTING;Copper 19 strands;0,1597;km;5,526;mm;14,58;mm;540;Kersting, Appendix A
+300_CU_12_KERSTING;Copper 12 strands;0,1336;km;6,34;mm;16,69;mm;610;Kersting, Appendix A
+300_CU_19_KERSTING;Copper 19 strands;0,1336;km;6,056;mm;15,98;mm;610;Kersting, Appendix A
+350_CU_12_KERSTING;Copper 12 strands;0,1146;km;6,858;mm;18,03;mm;670;Kersting, Appendix A
+350_CU_19_KERSTING;Copper 19 strands;0,1146;km;6,523;mm;17,25;mm;670;Kersting, Appendix A
+400_CU_19_KERSTING;Copper 19 strands;0,1006;km;6,98;mm;18,44;mm;730;Kersting, Appendix A
+450_CU_19_KERSTING;Copper 19 strands;0,08966;km;7,407;mm;19,56;mm;780;Kersting, Appendix A
+500_CU_19_KERSTING;Copper 19 strands;0,08096;km;7,803;mm;20,6;mm;840;Kersting, Appendix A
+500_CU_37_KERSTING;Copper 37 strands;0,08096;km;7,925;mm;20,68;mm;840;Kersting, Appendix A
+600_CU_37_KERSTING;Copper 37 strands;0,06804;km;8,687;mm;22,63;mm;940;Kersting, Appendix A
+700_CU_37_KERSTING;Copper 37 strands;0,05884;km;9,388;mm;24,46;mm;1040;Kersting, Appendix A
+750_CU_37_KERSTING;Copper 37 strands;0,05518;km;9,723;mm;25,32;mm;1090;Kersting, Appendix A (AA in the book)
+3/8_STEEL_KERSTING;Steel 3/8 in;2,672;km;0,003048;mm;9,525;mm;150;Kersting, Appendix A

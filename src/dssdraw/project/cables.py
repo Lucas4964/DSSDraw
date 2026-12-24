@@ -11,6 +11,7 @@ no size stops the solution with an access violation.  So each row is checked her
 from __future__ import annotations
 
 import csv
+import string
 from dataclasses import dataclass
 
 from ..schema.model import ClassInfo
@@ -21,6 +22,8 @@ CLASS = "WireData"
 _NAMES = ("name", "nome")
 _UNITS = ("runits", "gmrunits", "radunits")
 _SIZES = ("diam", "radius", "gmrac")
+# Not the letters with an accent: for OpenDSS, those in capitals make another name.
+_CAPITALS = str.maketrans(string.ascii_lowercase, string.ascii_uppercase)
 
 
 @dataclass
@@ -61,7 +64,8 @@ def read(text: str, ci: ClassInfo) -> CableFile:
     for line, cells in rows[1:]:
         extra = any(cells[len(heads):])
         cells = (cells + [""] * len(heads))[:len(heads)]
-        c = Cable(line, "_".join(cells[at].split()), cells)            # OpenDSS ends a name at a space
+        name = "_".join(cells[at].split()).translate(_CAPITALS)        # OpenDSS ends a name at a space
+        c = Cable(line, name, cells)
         c.problem = ("cells", "") if extra else check(c, columns, ci, seen)
         seen.setdefault(c.name.lower(), line)
         out.cables.append(c)

@@ -75,7 +75,10 @@ It is laid out like the one of ATPDraw. The data is on the left; the terminals, 
 **Edit values...** (curves and matrices) opens a table that works like a spreadsheet: Ctrl+C and Ctrl+V to and from Excel, **Import CSV...**, and the graph at the side. A decimal comma is fine.
 
 ## The same cables in any circuit
-Keep your cables in a CSV file, and take them to each circuit with **File > Import cables...**. `examples\cables.csv` is one to start from: its cables are North American, from the IEEE 8500-node case.
+Keep your cables in a CSV file, and take them to each circuit with **File > Import cables...**. There are two to start from:
+
+- `examples\cables_distribution.csv`: 155 cables: the common ones of the Brazilian distribution, from the catalogues, and the table of Kersting's book. See [where its values come from](#where-the-values-of-cables_distributioncsv-come-from).
+- `examples\cables.csv`: North American cables, from the IEEE 8500-node case.
 
 ```
 name;type;Rac;Runits;GMRac;GMRunits;diam;radunits;normamps
@@ -85,14 +88,37 @@ CabB;CA;0,60;km;;;1,00;cm;200
 
 1. The first line names the columns, in any order: `name`, and the properties of **WireData**. A column that OpenDSS does not have, such as `type`, is only shown.
 2. Each cable needs `name`, `Rac` with `Runits`, and `diam` with `radunits`. Without `GMRac`, OpenDSS takes the one of a solid wire, which is only near for a stranded one. Without `emergamps`, it takes 1.5 times `normamps`.
-3. The columns are separated by `;`, `,` or tabs, and a decimal comma is fine. The spaces of a name become `_`.
+3. The columns are separated by `;`, `,` or tabs, and a decimal comma is fine. The names go to the circuit in capitals, with `_` in the place of the spaces: `Cab B` becomes `CAB_B`.
 4. The window shows the cables of the file. Tick the ones you want and press **Import**: it is one step of Undo. The next time, it opens with the same file.
 5. A cable with a problem is in red, with the reason, and is left out. OpenDSS itself would say nothing: it reads `0,2` as 0, and a unit that it does not know as none.
 6. A cable that is already in the circuit stays as it is, unless you tick it. Then the one of the file takes its place, and the lines that use it change.
 
 The circuit has a copy of its own: it opens in another computer without the CSV file, and changing the file does not change it.
 
-For a line to use them, open it and fill in, in **All properties**, `spacing` (a **LineSpacing**, with the place of each conductor) and `wires` (a cable for each conductor, such as `[CabA CabA CabA CabB]`).
+For a line to use them, open it and fill in, in **All properties**, `spacing` (a **LineSpacing**, with the place of each conductor) and `wires` (a cable for each conductor, such as `[CABA CABA CABA CABB]`).
+
+### Where the values of cables_distribution.csv come from
+The name has the gauge, the type and the source, such as `4/0_CAA_NEXANS`. The same gauge can be there twice, once for each source, and no cable of a manufacturer mixes the values of another. The column `source` says it in full.
+
+| Names | What they are | Resistance | Current (`normamps`) |
+|---|---|---|---|
+| `_CA_NEXANS`, `_CAA_NEXANS` | Bare aluminium, and aluminium with a steel core (26/7 from 266 MCM up) | 60 Hz, 75 °C | Conductor at 75 °C, air at 25 °C, wind of 1 m/s, sun |
+| `_CAL_NEXANS` | Bare alloy 6201 | 60 Hz, 75 °C | The page does not give the conditions |
+| `_ACSR_PRYSMIAN` | Aluminium with a steel core, from the United States | 60 Hz, 75 °C | Conductor at 75 °C, air at 25 °C, wind of 0.61 m/s, sun |
+| `_XLPE_NBR`, `_XLPE_CEMIG` | Covered, 15 kV, for compact networks (35 to 240 mm²) | 60 Hz, 90 °C | Conductor at 90 °C, air at 30 °C, wind of 0.61 m/s, sun |
+| `_KERSTING` | The 99 of Appendix A of *Distribution System Modeling and Analysis*: bare aluminium (`AA`), `ACSR`, copper (`CU`) and one of steel | The table does not say; it is near the one at 50 °C | The table does not say |
+
+- **The currents have different conditions.** Compare cables of the same row, and check them against the standard of your utility.
+- **Geometric mean radius of the cables with one layer of aluminium over steel** (6 to 4/0 AWG): Nexans gives the one of the geometry alone (5.5 mm for 4/0), and Prysmian counts the effect of the steel (3.1 mm). Kersting counts it too, with other values (2.5 mm). With the conductors 1 m apart, the reactance with the values of Nexans is 10% (4/0) to 17% (6 AWG) smaller.
+- **Kersting:** the table is in ohm/mile, feet and inches, and here it is in km and mm. A gauge has more than one cable there, so the name has the wires too: `4/0_CU_7_KERSTING` and `4/0_CU_19_KERSTING`, `336_ACSR_26/7_KERSTING` and `336_ACSR_30/7_KERSTING`. Three things to know:
+  - Its resistances are some 2 to 8% below those of Nexans and Prysmian for the same aluminium cable, which are at 75 °C.
+  - `750_CU_37_KERSTING` is printed as aluminium in the book, but its resistance and its current are those of copper.
+  - The geometric mean radius of `3/8_STEEL_KERSTING` (0.003 mm) is not a size: it is how the table gives the high reactance of steel.
+
+  With these cables, lines 601 and 602 of the IEEE 13-node case have the impedances that the case publishes.
+- **Covered cables:** Nexans gives only their dimensions. `diam` is the one of the conductor, from Nexans; the resistance and the current are those of NBR 11873, as [Corfio](https://www.corfio.com.br/pt/produto/cabo-coberto) publishes them. For 240 mm², the resistance is from [CMR](https://cmr.ind.br/pdf/especificacao-cabo-coberto.pdf), and the current from [Cemig ND-3.1](https://www.cemig.com.br/wp-content/uploads/2025/10/ND_3_1_2025.pdf): 625 A with the air at 40 °C, times the 1.10 that it gives for 30 °C. The covering changes the capacitance of the line, and WireData has no place for it.
+- **`Rdc` is not in the file on purpose.** The catalogues give it at 20 °C, and the default earth model of OpenDSS (Deri) makes the line with `Rdc`, not with `Rac`: a line of 4/0 CAA would have 0.268 ohm/km instead of 0.380. Without `Rdc`, OpenDSS takes `Rac`/1.02, and the line has 0.373. With `Set EarthModel=Carson` it has the 0.380 of the catalogue.
+- The other sources are the pages of each cable at [Nexans Brasil](https://www.nexans.com.br/pt/products/Transmission.and.Distribution.html), whose number is in `source`, and the [TransPowr ACSR](https://na.prysmian.com/sites/na.prysmian.com/files/media/documents/TransPowr%C2%AE%20ACSR%20Bare%20Overhead%20Conductor%20%28US%29.pdf) sheet of Prysmian. They were read in December 2026.
 
 ## The results of an element
 **F5** opens the window of the results. Its **Elements** tab has the values of any element or bus, and the circuit does not need a Monitor for that.

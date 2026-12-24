@@ -16,7 +16,7 @@ from dssdraw.schema.registry import load_schema
 
 pytestmark = pytest.mark.compat
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "cables.csv"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 HEAD = "name;type;Rac;Runits;GMRac;GMRunits;diam;radunits;normamps"
 GOOD = "CabA;CAA;0,20;km;0,60;cm;1,60;cm;400"
 LINE = ("New LineSpacing.pole nconds=4 nphases=3 units=m x=[-1 0 1 0] h=[10 10 10 8.5]",
@@ -96,7 +96,7 @@ def test_values_as_opendss_takes_them(ci):
     a, b = f.cables
     assert a.props == (("Rac", "0.20"), ("Runits", "km"), ("GMRac", "0.60"), ("GMRunits", "cm"), ("radunits", "cm"),
                        ("normamps", "400"), ("diam", "1.60"))
-    assert b.name == "Cab_B_2/0" and dict(b.props)["normamps"] == "1200.5" and "GMRac" not in dict(b.props)
+    assert (a.name, b.name) == ("CABA", "CAB_B_2/0") and dict(b.props)["normamps"] == "1200.5" and "GMRac" not in dict(b.props)
     assert (a.problem, b.problem) == (None, None) and f.others == ["type"]
     assert (a.line, b.line) == (2, 3)
 
@@ -109,12 +109,12 @@ def test_values_as_opendss_takes_them(ci):
 def test_other_kinds_of_csv(ci, head, row):
     f = cables.read(decode(f"\ufeff{head}\r\n\r\n{row}\r\n".encode()), ci)      # "CSV UTF-8" of Excel starts so
     assert [c.problem for c in f.cables] == [None]
-    assert (f.cables[0].name, dict(f.cables[0].props)) == ("x", {"Rac": "0.2", "Runits": "km", "diam": "1.6", "radunits": "cm"})
+    assert (f.cables[0].name, dict(f.cables[0].props)) == ("X", {"Rac": "0.2", "Runits": "km", "diam": "1.6", "radunits": "cm"})
 
 
 @pytest.mark.parametrize("row, problem", [
     (";CAA;0,2;km;0,6;cm;1,6;cm;400", ("no name", "")),
-    ("a.b;CAA;0,2;km;0,6;cm;1,6;cm;400", ("name", "a.b")),
+    ("a.b;CAA;0,2;km;0,6;cm;1,6;cm;400", ("name", "A.B")),
     ("caba;CAA;0,2;km;0,6;cm;1,6;cm;400", ("twice", "2")),
     ("x;CAA;0,2x;km;0,6;cm;1,6;cm;400", ("number", "Rac: 0,2x")),
     ("x;CAA;0;km;0,6;cm;1,6;cm;400", ("number", "Rac: 0")),
@@ -144,9 +144,11 @@ def test_what_is_wrong_with_the_columns(ci):
 
 
 # --------------------------------------------------------------- the circuit
-def test_every_cable_of_the_example(ci, open_script):
-    f = cables.read(decode(EXAMPLE.read_bytes()), ci)
-    assert len(f.cables) > 10 and not [c for c in f.cables if c.problem]
+@pytest.mark.parametrize("name, count", [("cables.csv", 36), ("cables_distribution.csv", 155)])
+def test_every_cable_of_the_examples(ci, open_script, name, count):
+    f = cables.read(decode((EXAMPLES / name).read_bytes()), ci)
+    assert len(f.cables) == count and not [c for c in f.cables if c.problem]
+    assert [c.name for c in f.cables] == [c.cells[f.name_column] for c in f.cables]       # in capitals in the file too
     s = open_script("Solve")
     _import(s, f.cables)
     assert _script(s)[-1] == "Solve" and len(s.built.objects["WireData"]) == len(f.cables)
@@ -187,12 +189,21 @@ def test_in_the_place_of_one_that_is_there(ci, open_script, pool, tmp_path):
     assert _line(pool, tmp_path, s)["rmatrix"][0] > 5
     _import(s, _read(ci, "CabA;CAA;0,20;km;;;1,60;cm;400").cables)
     assert _script(s)[2:] == ["New WireData.other Rac=1 Runits=km diam=1 radunits=cm",
-                              "  New WireData.CabA Rac=0.20 Runits=km radunits=cm normamps=400 diam=1.60 ! the old one",
+                              "  New WireData.CABA Rac=0.20 Runits=km radunits=cm normamps=400 diam=1.60 ! the old one",
                               *LINE, "New WireData.last like=other", "Solve"]
     assert float(s.property_value("WireData", "caba", "GMRac")) == pytest.approx(0.7788 * 0.8, rel=1e-4)
     assert s.property_value("WireData", "caba", "emergamps") == "600"
     now = _line(pool, tmp_path, s)
     assert 0.2 < now["rmatrix"][0] < 0.4 and now["normamps"] == [400]
+
+
+def test_a_name_with_an_accent(ci, open_script, pool, tmp_path):
+    """For OpenDSS, ALUMÍNIO and alumínio are two names: that letter stays, or the line would lose its cable."""
+    s = open_script("New WireData.alumínio Rac=9 Runits=km diam=1 radunits=cm", *(ln.replace("CabA", "Alumínio") for ln in LINE), "Solve")
+    found = _read(ci, "Alumínio;CA;0,20;km;;;1,60;cm;400").cables
+    assert [c.name for c in found] == ["ALUMíNIO"]
+    _import(s, found)
+    assert len(s.built.objects["WireData"]) == 1 and _line(pool, tmp_path, s)["normamps"] == [400]
 
 
 def test_what_is_there_is_not_replaced_by_accident(open_script):
@@ -217,7 +228,7 @@ def test_replace_and_create_at_once(ci, pool, tmp_path, end):
     try:
         _import(s, _read(ci, "CabB;CA;0,60;km;;;1,00;cm;200", GOOD, "CabC;CA;0,50;km;;;1,00;cm;200").cables)
         assert [ln.split()[1] for ln in _script(s) if ln.startswith("New ")] == \
-            ["Circuit.x", "WireData.CabA", "WireData.CabB", "WireData.CabC"]
+            ["Circuit.x", "WireData.CABA", "WireData.CABB", "WireData.CABC"]
         assert not [ln for ln in _script(s) if ln.startswith("~")]
         assert [s.property_value("WireData", n, "normamps") for n in ("caba", "cabb", "cabc")] == ["400", "200", "200"]
     finally:

@@ -78,7 +78,7 @@ def test_import(qtbot, circuit, csv, monkeypatch):
     d = _dialog(qtbot, win)
     t = d.table
     heads = [t.horizontalHeaderItem(c).text() for c in range(t.columnCount())]
-    assert heads[:3] == ["name", "type", "Rac"] and [t.item(1, c).text() for c in range(3)] == ["Cab_B", "CA", "0,60"]
+    assert heads[:3] == ["name", "type", "Rac"] and [t.item(1, c).text() for c in range(3)] == ["CAB_B", "CA", "0,60"]
     assert _states(d) == [on, on, None, off]                         # new, new, wrong, in the circuit
     assert "Line 4: Runits: banana is not a unit" in t.item(2, t.columnCount() - 1).text()
     assert t.columnWidth(t.columnCount() - 1) >= t.fontMetrics().horizontalAdvance(t.item(2, t.columnCount() - 1).text())
@@ -108,14 +108,14 @@ def test_replace_and_the_file_of_the_last_time(qtbot, circuit, csv, monkeypatch)
     d = _dialog(qtbot, win)
     qtbot.mouseClick(d.none, Qt.MouseButton.LeftButton)
     _click_tick(d, 3)
-    assert [c.name for c in d.chosen()] == ["old"]
+    assert [c.name for c in d.chosen()] == ["OLD"]
     _import(qtbot, win, d)
     assert _names(win) == ["old"] and _rac(win, "old") == "0.7"
 
     # the next time it opens at once, with what the file has now
     csv.write_text(f"{HEAD}\nnew;CA;0,5;km;;;1;cm;100\n")
     d = _dialog(qtbot, win)
-    assert len(asked) == 1 and [c.name for c in d.cables] == ["new"] and d.path.text() == str(csv)
+    assert len(asked) == 1 and [c.name for c in d.cables] == ["NEW"] and d.path.text() == str(csv)
     other = csv.with_name("other.csv")
     other.write_text(f"{HEAD}\n")
     _choose(monkeypatch, other)
@@ -148,7 +148,7 @@ def test_refused_by_opendss_or_by_the_script(qtbot, circuit, csv, monkeypatch):
     _click_tick(d, 3)
     qtbot.mouseClick(d.ok, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: d.error.isVisible(), timeout=T)
-    assert "WireData.old already exists" in d.error.text() and d.isEnabled() and d.isVisible()
+    assert "WireData.OLD already exists" in d.error.text() and d.isEnabled() and d.isVisible()
     assert _names(win) == ["old"] and not win.messages_dock.isVisible()
     d.reject()
 

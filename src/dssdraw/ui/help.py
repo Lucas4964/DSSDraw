@@ -57,7 +57,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("The first line names the columns: name, and the properties of WireData, such as Rac, Runits, GMRac, "
                "GMRunits, diam, radunits and normamps. A column that OpenDSS does not have, such as type, is only shown."),
             tr("A cable needs a name, Rac with Runits, and diam with radunits. Without GMRac, OpenDSS takes the one of a "
-               "solid wire. A decimal comma is fine. The spaces of a name become _."),
+               "solid wire. A decimal comma is fine. The names go in capitals, with _ in the place of "
+               "the spaces."),
             tr("The ticked cables go to the circuit, in one step of Undo. The circuit has a copy of its own: to change the "
                "file later does not change it."),
             tr("A cable that is already in the circuit stays as it is, unless you tick it: then the one of the file takes "

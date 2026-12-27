@@ -69,13 +69,26 @@ DISABLED_RGBA, OPEN_RGBA, NEUTRAL_RGBA = rgba("#b8b8b8"), rgba("#8a8a8a"), rgba(
 LINK_RGBA = rgba("#808080")                       # from a control to its element
 KV_LIMITS = (1.0, 35.0, 230.0)                    # kV between lines: low, medium, high and extra high voltage
 KV_COLORS = ("#4d908e", "#3d5a80", "#9c4f96", "#c1121f")
+SAME_KV = 0.01                                    # a base this near to another one is the same
 
 
-def kv_rgba(kv: np.ndarray, colors=KV_COLORS) -> np.ndarray:
-    """Colour by voltage level (kV base).  Without a base: the medium voltage one."""
+def level_color(kv: float, colors=KV_COLORS) -> str:
+    """The colour of the voltage level of a base (kV between lines)."""
+    return colors[int(np.searchsorted(KV_LIMITS, kv, side="right"))]
+
+
+def kv_rgba(kv: np.ndarray, colors=KV_COLORS, own: tuple[tuple[float, str], ...] = ()) -> np.ndarray:
+    """Colour by voltage level (kV base).  Without a base: the medium voltage one.  ``own``: the bases
+    with a colour of their own, as (kV, colour)."""
     lut = np.array([rgba(c) for c in colors], np.uint32)
-    level = np.searchsorted(KV_LIMITS, kv, side="right")
-    return lut[np.where(kv <= 0, 1, level)]
+    out = lut[np.where(kv <= 0, 1, np.searchsorted(KV_LIMITS, kv, side="right"))]
+    if own and len(kv):
+        bases = np.array([b for b, _c in own])
+        away = np.abs(kv[:, None] - bases) / bases
+        nearest = away.argmin(axis=1)
+        mine = np.array([rgba(c) for _b, c in own], np.uint32)[nearest]
+        out = np.where(away[np.arange(len(kv)), nearest] <= SAME_KV, mine, out)
+    return out
 
 
 def line_array(xy: np.ndarray):
@@ -155,6 +168,7 @@ class NetworkItem(QGraphicsItem):
         self.step = 1.0                          # of the grid (see layout.elements)
         self.by_level = False                    # colours by voltage level, or black
         self.kv_colors = KV_COLORS
+        self.base_colors: tuple[tuple[float, str], ...] = ()     # of the bases that have their own
         self.thick = False                       # lines with a single stroke, or one for each phase
         self.node_size = 1.0
         self.crowded = False                     # too many symbols in the last frame: none drawn
@@ -221,11 +235,14 @@ class NetworkItem(QGraphicsItem):
         self.reach = np.array([s.reach for s in SYMBOLS])
         self._colorize()
 
-    def set_style(self, by_level: bool, kv_colors=KV_COLORS, thick: bool = False, node_size: float = 1.0) -> None:
-        """How the drawing looks while no result is shown (see View > Options)."""
-        if (by_level, kv_colors, thick, node_size) == (self.by_level, self.kv_colors, self.thick, self.node_size):
+    def set_style(self, by_level: bool, kv_colors=KV_COLORS, thick: bool = False, node_size: float = 1.0,
+                  base_colors: tuple[tuple[float, str], ...] = ()) -> None:
+        """How the drawing looks while no result is shown (see View > Options and OpenDSS > Voltage bases)."""
+        if (by_level, kv_colors, thick, node_size, base_colors) == (self.by_level, self.kv_colors, self.thick, self.node_size,
+                                                                    self.base_colors):
             return
         self.by_level, self.kv_colors, self.thick, self.node_size = by_level, kv_colors, thick, node_size
+        self.base_colors = base_colors
         if self.model is not None:
             self._colorize()
             self._fill_groups()
@@ -333,7 +350,7 @@ class NetworkItem(QGraphicsItem):
         ends = np.maximum(m.elem_ends, 0)
         if self.overlay is None or self._by_bus:
             by_bus = self.bus_color if self.overlay is not None else \
-                kv_rgba(m.bus_kv, self.kv_colors) if self.by_level else \
+                kv_rgba(m.bus_kv, self.kv_colors, self.base_colors) if self.by_level else \
                 np.full(m.n_buses, INK_RGBA, np.uint32)
             seg = by_bus[self.seg_a if self.overlay is None else self.seg_volt] if m.n_buses else np.empty(0, np.uint32)
             sym = by_bus[ends] if m.n_buses else np.zeros((n, 3), np.uint32)

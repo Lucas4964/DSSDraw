@@ -24,7 +24,7 @@ MENUS = {
             "Connection... | Split line",
     "View": "Side bar | Status bar | Zoom in | Zoom out | Fit | Lock | Color | Labels | Grid | Snap to the grid | Select | "
             "Pan | Options...",
-    "OpenDSS": "Settings... | Solve | Results | Plot | Script",
+    "OpenDSS": "Settings... | Voltage bases... | Solve | Results | Plot | Script",
     "Tools": "Line code from cables... | Edit values... | Console | Messages",
     "Window": "Map | Component | Script | Results | Messages | Console | Docked",
     "Help": "Keys and mouse | About dssdraw",

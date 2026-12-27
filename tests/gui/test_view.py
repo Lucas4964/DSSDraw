@@ -72,7 +72,7 @@ def test_black_until_there_are_results(qtbot, window, case_copy):  # noqa: F811
     assert {g.color for g in net._groups} >= {rgba(KV_COLORS[0]), rgba(KV_COLORS[1])}
     assert colored() > 1500 and ViewOptions.load().by_level
     _solve(qtbot, win)
-    assert win.color_mode.currentIndex() == COLOR_VOLTAGE and ViewOptions.load().by_level
+    assert win.color_mode.currentIndex() == COLOR_LEVELS and ViewOptions.load().by_level      # they were asked for
     _open(qtbot, win, master)
     assert win.color_mode.currentIndex() == COLOR_LEVELS
     win.color_mode.setCurrentIndex(COLOR_BLACK)

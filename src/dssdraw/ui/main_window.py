@@ -25,6 +25,7 @@ from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
 from . import errors, help, icons, settings, theme
 from .actions import Actions
+from .bases_dialog import BasesDialog
 from .cables_dialog import CablesDialog
 from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
@@ -282,7 +283,7 @@ class MainWindow(QMainWindow):
             self.view = replace(self.view, **changes)
             self.view.save()
         v = self.view
-        self.scene.net.set_style(v.by_level, v.colors, v.thick, v.node_size)
+        self.scene.net.set_style(v.by_level, v.colors, v.thick, v.node_size, v.base_colors)
         self.canvas.set_grid(v.grid)
         self.canvas.set_snap(v.snap)
         self.canvas.wheel_zooms = v.wheel_zooms
@@ -689,6 +690,34 @@ class MainWindow(QMainWindow):
 
         self.ctl.request_circuit(show)
 
+    def bases_dialog(self) -> None:
+        """The voltage bases of the open circuit, in one undoable edit, and their colours, which are of the
+        user and not of the circuit."""
+        self.commit_typed()
+
+        def show(info) -> None:
+            d = BasesDialog(info, self.view, self)
+
+            def submit() -> None:
+                intents = circuit.changes(info, replace(info.settings, bases=d.bases()))
+                if intents:
+                    d.setEnabled(False)
+                    self._apply_edits(self.tr("Voltage bases"), intents, answer)
+                else:
+                    answer(True, "")
+
+            def answer(taken: bool, error: str) -> None:
+                d.setEnabled(True)
+                if taken and (chosen := d.colors()):
+                    self.set_view(base_colors=self.view.with_colors(chosen))
+                    self.color_mode.setCurrentIndex(COLOR_LEVELS)          # where they are seen
+                d.finish(taken, error or self.tr("OpenDSS did not take these voltage bases"))
+
+            d.submitted.connect(submit)
+            d.open()
+
+        self.ctl.request_circuit(show)
+
     def connection_dialog(self) -> None:
         """Buses, phases, wye or delta of the selected element; OK makes them one undoable edit."""
         if self.selected is None:
@@ -1003,7 +1032,7 @@ class MainWindow(QMainWindow):
         self._take_details()
         self.powers = None                              # of the loads and sources: read when they are shown
         self._apply_labels()
-        if self.color_mode.currentIndex() in (COLOR_BLACK, COLOR_LEVELS):
+        if self.color_mode.currentIndex() == COLOR_BLACK:       # (the colours of the voltage levels were asked for)
             self.color_mode.setCurrentIndex(COLOR_VOLTAGE)
         else:
             self._apply_coloring()
@@ -1038,7 +1067,7 @@ class MainWindow(QMainWindow):
                 f"{kv:g} kV ({who})" for who, kv in missing[:3])
         self.notice.setVisible(bool(text))
         if text:
-            self.notice.show_text(text, self.tr("Circuit settings..."), self.circuit_dialog)
+            self.notice.show_text(text, self.tr("Voltage bases..."), self.bases_dialog)
             self.messages.add("warning", text)
 
     def _on_color_mode(self, mode: int) -> None:

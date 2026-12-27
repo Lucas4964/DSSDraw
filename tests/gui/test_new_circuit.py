@@ -1,5 +1,5 @@
 """From nothing to a result without writing a script: the New circuit window, drawing, the
-warning about voltage bases and the Circuit settings window."""
+warning about voltage bases and the windows that solve it."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFileDialog
 
 from dssdraw.results import mapping
+from dssdraw.ui.bases_dialog import BasesDialog
 from dssdraw.ui.circuit_dialog import CircuitDialog
 from dssdraw.ui.main_window import COLOR_VOLTAGE, MainWindow
 
@@ -25,9 +26,9 @@ def win(qtbot):
     return w
 
 
-def _dialog(qtbot, win) -> CircuitDialog:
-    qtbot.waitUntil(lambda: any(d.isVisible() for d in win.findChildren(CircuitDialog)), timeout=T)
-    return next(d for d in win.findChildren(CircuitDialog) if d.isVisible())
+def _dialog(qtbot, win, kind=CircuitDialog):
+    qtbot.waitUntil(lambda: any(d.isVisible() for d in win.findChildren(kind)), timeout=T)
+    return next(d for d in win.findChildren(kind) if d.isVisible())
 
 
 def _file(monkeypatch, path):
@@ -102,18 +103,18 @@ def test_from_nothing_to_a_result(qtbot, win, tmp_path, monkeypatch):
     with qtbot.waitSignal(win.ctl.tx_done, timeout=T):
         win.props.flush()
 
-    # 0.38 kV is not among the bases: the notice says so and its button opens the settings
+    # 0.38 kV is not among the bases: the notice says so and its button opens their window
     with qtbot.waitSignal(win.ctl.solved, timeout=T):
         win.act_solve.trigger()
     assert win.notice.isVisible() and "0.38 kV (Transformer.transformer1)" in win.notice.text.text()
     qtbot.mouseClick(win.notice.button, Qt.MouseButton.LeftButton)
-    d = _dialog(qtbot, win)
+    d = _dialog(qtbot, win, BasesDialog)
     assert "Missing: 0.38 kV" in d.note.text()
-    qtbot.mouseClick(d.suggest, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(d.missing_button, Qt.MouseButton.LeftButton)
     with qtbot.waitSignal(win.ctl.tx_done, timeout=T) as tx:
         qtbot.mouseClick(d.ok, Qt.MouseButton.LeftButton)
     assert tx.args[0].ok and not win.notice.isVisible()
-    qtbot.waitUntil(lambda: not any(x.isVisible() for x in win.findChildren(CircuitDialog)), timeout=T)
+    qtbot.waitUntil(lambda: not any(x.isVisible() for x in win.findChildren(BasesDialog)), timeout=T)
     create("Load", ["lv"])
     with qtbot.waitSignal(win.ctl.solved, timeout=T):
         win.act_solve.trigger()

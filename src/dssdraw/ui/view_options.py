@@ -5,6 +5,7 @@ The choices are the user's, for every circuit; they stay in the settings of the 
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, fields, replace
 
 from PyQt6.QtCore import pyqtSignal
@@ -12,7 +13,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QGridLayout, QGroupBox,
                              QLabel, QPushButton, QRadioButton, QTabWidget, QVBoxLayout, QWidget)
 
-from ..viz.network import KV_COLORS, KV_LIMITS
+from ..viz.network import KV_COLORS, KV_LIMITS, SAME_KV, level_color
 from . import settings, theme
 
 
@@ -26,6 +27,17 @@ class ViewOptions:
     wheel_zooms: bool = True                     # or it scrolls
     node_size: float = 1.0
     colors: tuple[str, ...] = KV_COLORS
+    base_colors: tuple[tuple[float, str], ...] = ()      # of the voltage bases (kV) that have their own
+
+    def color_of(self, kv: float) -> str:
+        """The colour of a voltage base: its own, or the one of its level."""
+        own = min(self.base_colors, key=lambda b: abs(b[0] - kv), default=None)
+        return own[1] if own is not None and abs(own[0] - kv) <= SAME_KV * own[0] else level_color(kv, self.colors)
+
+    def with_colors(self, chosen: dict[float, str]) -> tuple[tuple[float, str], ...]:
+        """``base_colors`` after these choices.  The other bases, of other circuits, keep theirs."""
+        kept = [(b, c) for b, c in self.base_colors if not any(abs(b - kv) <= SAME_KV * b for kv in chosen)]
+        return tuple(sorted([*kept, *((float(kv), QColor(c).name()) for kv, c in chosen.items())]))
 
     @classmethod
     def load(cls) -> "ViewOptions":
@@ -38,6 +50,10 @@ class ViewOptions:
                 if f.name == "colors":
                     value = tuple(str(value).split())
                     ok = len(value) == len(KV_COLORS) and all(QColor(c).isValid() for c in value)
+                elif f.name == "base_colors":
+                    pairs = [p.partition("=") for p in str(value).split()]
+                    value = tuple(sorted((float(kv), c) for kv, _eq, c in pairs))
+                    ok = all(0 < kv < math.inf and QColor(c).isValid() for kv, c in value)
                 elif f.name == "node_size":
                     value = float(value)
                     ok = 0.1 <= value <= 5.0
@@ -52,11 +68,17 @@ class ViewOptions:
     def save(self) -> None:
         for f in fields(self):
             value = getattr(self, f.name)
-            settings.store().setValue(f"view/{f.name}", " ".join(value) if f.name == "colors" else value)
+            if f.name == "colors":
+                value = " ".join(value)
+            elif f.name == "base_colors":
+                value = " ".join(f"{kv:g}={c}" for kv, c in value)
+            settings.store().setValue(f"view/{f.name}", value)
 
 
 class ColorButton(QPushButton):
     """Shows a colour; a click changes it."""
+
+    chosen = pyqtSignal(str)                             # by the user
 
     def __init__(self, color: str, what: str, parent=None):
         super().__init__(parent)
@@ -68,12 +90,13 @@ class ColorButton(QPushButton):
 
     def set_color(self, color: str) -> None:
         self.color = QColor(color).name()
-        self.setStyleSheet(f"ColorButton {{ background: {self.color}; border: 1px solid #44617f; }}")
+        self.setStyleSheet(f"ColorButton {{ background: {self.color}; border: 1px solid #44617f; padding: 0; min-height: 0; }}")
 
     def _choose(self) -> None:
         c = QColorDialog.getColor(QColor(self.color), self, self.what)
         if c.isValid():
             self.set_color(c.name())
+            self.chosen.emit(self.color)
 
 
 class OptionsDialog(QDialog):
@@ -127,8 +150,10 @@ class OptionsDialog(QDialog):
         self.first_colors.setAutoDefault(False)
         self.first_colors.clicked.connect(lambda: [b.set_color(c) for b, c in zip(self.colors, KV_COLORS)])
         lay.addWidget(self.first_colors, len(names), 1)
+        lay.addWidget(QLabel(self.tr("A voltage base can have a color of its own: OpenDSS > Voltage bases."), wordWrap=True),
+                      len(names) + 1, 0, 1, 2)
         lay.setColumnStretch(0, 1)
-        lay.setRowStretch(len(names) + 1, 1)
+        lay.setRowStretch(len(names) + 2, 1)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(circuit, self.tr("Circuit"))

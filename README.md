@@ -27,7 +27,14 @@ Without a file, it opens empty. Each window of the program has one circuit; two 
 
 The letters **A B C N** at the end of the toolbar choose the phases of the next elements. A line gets one conductor for each letter. For the others, one phase goes to the ground, two are between the two phases, and **N** connects to the neutral conductor instead of the ground.
 
-If a bus has no voltage base, a line above the drawing says so: OpenDSS cannot give its voltage in pu. **OpenDSS > Settings** (F3) solves that: **Suggest** adds the missing voltages.
+### Voltage bases
+OpenDSS gives the voltage of a bus in pu of the nearest voltage base. If a transformer of 13.8/0.38 kV goes to a circuit that only has the base of 13.8, its low side shows 0.0275 pu instead of 1. If a bus has no base at all, its voltage in pu is unknown (grey). A line above the drawing says so, and its button opens **OpenDSS > Voltage bases...**:
+
+1. **Add missing** adds the voltages of the source and of the transformers that are not there. **Add** makes a row to type one (`0,38` is fine), and **Delete**, or the key Del, takes one away.
+2. Click the square to choose the **colour** of a base. It is the same in every circuit that you open on this computer. A base without a colour of its own has the one of its level (**View > Options**, tab **Voltage colors**).
+3. **OK** puts the bases in the circuit, in one step of Undo. Press **F2** to solve it again.
+
+The colours are on the drawing with **View > Color > Voltage level**, which the window turns on when you choose one. They stay there after F2; the results are the other choices of **Color**.
 
 ## Where things are
 | Place | What it has |
@@ -166,7 +173,7 @@ OpenDSS keeps only the last instant of a calculation. For the others, dssdraw re
 ## Reading the drawing
 - A line has one thin stroke for each phase. The letters after a name are its phases, when it does not use the three: `646 (BC)`.
 - Bus names are dark red, element names are navy blue, values are green, and what is selected has a green frame.
-- **Color** and **Labels** are in the **Simulation** tab and in the **View** menu. With results, the colours can show the voltage, the loading, the power flow, the losses or the unbalance. **Values** writes the voltages, powers and loadings.
+- **Color** and **Labels** are in the **Simulation** tab and in the **View** menu. From black, F2 goes to the colours of the voltages; **Voltage level** stays, with [the colour of each base](#voltage-bases). With results, the colours can show the voltage, the loading, the power flow, the losses or the unbalance. **Values** writes the voltages, powers and loadings.
 - Texts that do not fit are left out. Zoom in to see them.
 - **View > Options** has the choices of the drawing: black or a colour for each voltage level, thin strokes or a single thick one, the grid, the tip beside the pointer, what the wheel does, and the colours.
 
@@ -264,6 +271,7 @@ If a value in the script is a variable (`@kw`) or an expression, dssdraw asks be
   - **Component window** (`ui/property_panel.py`): floating by default, or docked by choice. The same grids, driven by the schema, serve every class; the short lists of **Attributes** are the only hand-written part (`[[essentials]]` in `schema/curated/properties.toml`, checked against the engine by a test). The values of each winding are read by moving the `wdg` selector of the Model engine and putting it back. Copy, Delete and Split act on what was clicked, even while the engine is still answering. Preferences are kept in `QSettings` (`ui/settings.py`; `DSSDRAW_SETTINGS` names an .ini file to use instead).
   - **Nothing is lost** (`project/session.py`, `ui/recovery.py`, `ui/errors.py`): the document is what is in memory, and a file that another program changed goes to the engine from there until the user decides. If the engine stops during an edit, an undo or a redo, the text and the history go back together and another engine is built. The recovery copy is written 1.5 s after a change (less often on large circuits), in `%LOCALAPPDATA%\dssdraw\recovery`; a lock keeps two windows with the same circuit from sharing it. `DSSDRAW_DATA` names another folder for the log and the copies.
   - **New circuit and Circuit settings** (`project/circuit.py`, `ui/circuit_dialog.py`): the file is a plain script (`Set DefaultBaseFrequency`, `New Circuit`, `Set VoltageBases`, `CalcVoltageBases`, `Solve`), and new elements go in before the bases. In an open circuit, the frequency is written before `New Circuit` and `CalcVoltageBases` before the final `Solve`. An existing file is never replaced.
+  - **Voltage bases** (`ui/bases_dialog.py`): the same edit as the one of Circuit settings, in a table. The colours are not in the circuit: they are a preference of the user (`view/base_colors`), by kV, and a bus takes the one of the base within 1% of its own (`kv_rgba` in `viz/network.py`).
   - **Connections** (`project/connection.py`, `ui/connection_dialog.py`, `viz/handles.py`): a connection is only a bus specification (`bus.1.2.3`), and what its nodes mean depends on the class: conductors of a line, conductors with the return in the same terminal (loads, windings, capacitors in delta), or a second terminal for the return (sources, faults, capacitors in wye). Nodes are written only when they differ from what OpenDSS does by itself, and a kV that was from phase to phase becomes phase to ground, or the opposite, when the connection changes so. The rules were checked against the node order of the engine for each choice of phases.
   - **Signs and letters** (`viz/symbols.py`, `viz/labels.py`): wye, delta and ground come from the engine with the topology. A capacitor or a reactor shows the ground only if it is connected to it. For loads, wye or delta is in the properties, not on the diagram.
   - **Labels** (`viz/labels.py`): each text takes the first free place around what it names, not over a symbol, a bus or another text, and over a line only if there is no other place. The places are chosen for the view and a margin around it, and kept while panning and dragging. On IEEE 8500, choosing them takes up to about 40 ms, at a zoom step or when the view leaves that margin.

@@ -84,6 +84,8 @@ class Actions(QObject):
         add("options", tr("&Options..."), w.options_dialog, "settings", always=True)
         # OpenDSS
         add("circuit", tr("Se&ttings..."), w.circuit_dialog, "settings", "F3", tip=tr("Source, frequency and voltage bases"))
+        add("bases", tr("&Voltage bases..."), w.bases_dialog, "bases",
+            tip=tr("Voltage bases: add or delete them, and choose their colors"))
         add("solve", tr("&Solve"), w.solve, "solve", "F2")
         add("results", tr("&Results"), lambda: w.show_results(), "results", "F5",
             tip=tr("Results. If the circuit changed, it is solved first"))
@@ -189,7 +191,7 @@ class Actions(QObject):
                                     "connection split", select, self.align),
                   menu(tr("&View"), "side_bar status_bar | zoom_in zoom_out fit lock | * * | grid snap | select pan | options",
                        color, texts),
-                  menu(tr("&OpenDSS"), "circuit | solve | results plot | script"),
+                  menu(tr("&OpenDSS"), "circuit bases | solve | results plot | script"),
                   w.library_menu,
                   menu(tr("&Tools"), "line_codes values | console messages"),
                   menu(tr("&Window"), "map | component script results messages console | *", docked),

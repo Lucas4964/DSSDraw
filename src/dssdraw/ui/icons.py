@@ -65,6 +65,8 @@ _SHAPES = {
     "script": f'{_PAGE}<path d="M5.5 7.5h5M5.5 9.5h5M5.5 11.5h3"/>',
     "settings": f'<path d="M2.5 2.5h11v12h-11z" fill="{_PAPER}"/><path d="M5.5 1.5h5v2h-5z" fill="#f2da74"/>'
                 f'<path d="M8 6.5h3.5M8 9h3.5M8 11.5h3.5"/><path d="M4.2 6.4l1 1 1.5-1.8M4.2 11.4l1 1 1.5-1.8" stroke="{RED}"/>',
+    "bases": f'<path d="M8 2.5v11"/><g stroke-width="2.4"><path d="M1.5 2.7h13" stroke="{RED}"/>'
+             f'<path d="M1.5 8h13" stroke="{BLUE}"/><path d="M1.5 13.3h13" stroke="{GREEN}"/></g>',
     "zoom_in": f'{_GLASS}<path d="M4.2 6.5h4.6M6.5 4.2v4.6" stroke="{BLUE}" stroke-width="1.3"/>',
     "zoom_out": f'{_GLASS}<path d="M4.2 6.5h4.6" stroke="{BLUE}" stroke-width="1.3"/>',
     "connection": f'<path d="M4 7.3l7.5-4M4 8h7.5M4 8.7l7.5 4"/><circle cx="3" cy="8" r="1.7" fill="{INK}"/>'

@@ -34,7 +34,7 @@ def _topic(name: str) -> tuple[str, list[str]]:
                "one element to another bus, change BUS in the window of that element."),
             tr("Nodes 1, 2 and 3 are the phases A, B and C, and 4 is usually the neutral. Node 0 is the ground."),
             tr("The voltages come from the last calculation (F2). Those in pu need the voltage bases of the circuit: "
-               "OpenDSS > Settings."),
+               "OpenDSS > Voltage bases."),
             tr("A double click on an element opens it."),
         ]),
         "connection": (tr("Connection"), [
@@ -50,6 +50,19 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("The source is the equivalent of the network that feeds the circuit: its voltage and its short-circuit powers."),
             tr("The voltage bases are the nominal voltages between lines, one for each level of the circuit. OpenDSS needs "
                "them to give voltages in pu. Suggest adds those of the source and of the transformers."),
+            tr("OpenDSS > Voltage bases has the same ones in a table, with the color of each one."),
+        ]),
+        "bases": (tr("Voltage bases"), [
+            tr("The voltage bases are the nominal voltages between lines, one for each level of the circuit, such as 13.8 and "
+               "0.38. OpenDSS divides the voltage of a bus by the nearest one to give it in pu. If the right one is not "
+               "there, the voltage in pu is wrong, and the one in kV is still right."),
+            tr("Add makes a new row: type the voltage and press Enter. A decimal comma is fine. Delete, or the key Del, takes "
+               "the row away. Add missing adds the voltages of the source and of the transformers that are not there."),
+            tr("Click the square to choose the color of a base. It is the same in every circuit that you open, and stays also "
+               "if the base is deleted. A base without a color of its own has the one of its level: View > Options, "
+               "Voltage colors."),
+            tr("The drawing shows these colors with View > Color > Voltage level."),
+            tr("OK puts the bases in the circuit, in one step of Undo. Then solve it again (F2)."),
         ]),
         "cables": (tr("Import cables"), [
             tr("The cables of a CSV file, which any circuit can use. Excel saves one with Save As, CSV. The program "

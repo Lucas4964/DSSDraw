@@ -7,9 +7,13 @@ from PyQt6.QtGui import QRegularExpressionValidator
 from PyQt6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget,
                              QToolButton, QVBoxLayout, QWidget)
 
-from ..project.arrangement import Codes
+from ..project.arrangement import Arrangement
+from ..project.cables import CLASS as CABLES
+from ..project.line_geometry import CLASS as GEOMETRIES
+from ..project.line_geometry import Choice, Choices, Line, Stays, Why
 from ..sim.studies import StudySpec, defaults, mode_word
 from . import settings
+from .line_boxes import LineBoxes
 from .panels import ExplorerPanel
 from .search_box import SearchBox
 from .selection import SelectionTree
@@ -38,8 +42,9 @@ def _numbers(pattern: str) -> QLineEdit:
 class SelectionPage(QWidget):
     """What to place next: the class, its name, the buses it creates, and the LineCode of the lines.
 
-    The name and the buses are for one element.  The LineCode stays for the next lines, one for each number of
-    conductors, so that a line never gets one of another number: OpenDSS would change the phases of the line."""
+    The name and the buses are for one element.  The LineCode stays for the next lines: the one that a geometry and a
+    cable give to the letters that are on, or one of the circuit, and then each number of conductors has its own, so that
+    a line never gets one of another number: OpenDSS would change the phases of the line.  What was chosen last counts."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -48,72 +53,130 @@ class SelectionPage(QWidget):
         self.name.setToolTip(self.tr("Name of the next element"))
         self.bus = QLineEdit(placeholderText=self.tr("automatic"))
         self.bus.setToolTip(self.tr("Name of the next new bus. Two names, with a comma, for the two ends of a line"))
+        self.boxes = LineBoxes(self, empty=self.tr("none"))
+        self.boxes.chosen.connect(self.choose)
         self.code = SearchBox()
         self.code.lineEdit().setPlaceholderText(self.tr("none"))
-        self.code.setToolTip(self.tr("LineCode of the next lines. The list has those with as many conductors as the letters "
-                                     "that are on, among A, B, C and N"))
         self.code.chosen.connect(lambda _name: self._code_typed())
         self.code.lineEdit().editingFinished.connect(self._code_typed)
-        self.more = QToolButton(text="...", enabled=False)
+        self.more = QToolButton(text="...")
         self.more.setToolTip(self.tr("Line code from cables: make one, or change this one"))
-        self._codes: Codes = {}
-        self._conductors = 3
-        self._chosen: dict[int, str] = {}                  # for so many conductors, in small letters
+        self.made: Choice | None = None                    # the geometry and the cable, if they are the ones that count
+        self._chosen: dict[int, str] = {}                  # or the LineCode for so many conductors, in small letters
+        self._choices, self._letters = Choices({}, {}, {}), "ABC"
         lay = QGridLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
         lay.setColumnStretch(1, 1)
         lay.addWidget(self.tree, 0, 0, 1, 3)
-        for r, (text, w) in enumerate(((self.tr("Name"), self.name), (self.tr("New bus"), self.bus),
-                                       (self.tr("Line code"), self.code)), 1):
+        for r, (text, w) in enumerate(((self.tr("Name"), self.name), (self.tr("New bus"), self.bus)), 1):
             lay.addWidget(QLabel(text), r, 0)
-            lay.addWidget(w, r, 1, 1, 1 if w is self.code else 2)
-        lay.addWidget(self.more, 3, 2)
+            lay.addWidget(w, r, 1, 1, 2)
+        r = self.boxes.add_to(lay, 3)
+        lay.addWidget(QLabel(self.tr("Line code")), r, 0)
+        lay.addWidget(self.code, r, 1)
+        lay.addWidget(self.more, r, 2)
+        self.set_ready(False)
+        self._sync()
 
-    def set_codes(self, codes: Codes, named=None) -> None:
-        """The LineCodes of the circuit.  ``named``: how something of before is called now; None: it is another circuit."""
-        self._codes = codes
-        kept = {} if named is None else {n: named(("LineCode", low))[1].lower() for n, low in self._chosen.items()}
-        self._chosen = {n: low for n, low in kept.items() if codes.get(low, ("", 0))[1] == n}
-        self._list_codes()
+    def set_ready(self, on: bool) -> None:
+        """There is a circuit."""
+        for w in (self.more, self.boxes.more, self.boxes.browse):
+            w.setEnabled(on)
 
-    def set_conductors(self, n: int) -> None:
-        """Of the next elements."""
-        self._conductors = n
-        self._list_codes()
+    def set_choices(self, choices: Choices, named=None) -> None:
+        """What the lines can be made of.  ``named``: how something of before is called now; None: it is another circuit."""
+        self._choices = choices
+        self.boxes.set_choices(choices)
+        if named is None:
+            self.made, self._chosen = None, {}
+        kept = {n: named(("LineCode", low))[1].lower() for n, low in self._chosen.items()}
+        self._chosen = {n: low for n, low in kept.items() if choices.codes.get(low, ("", 0))[1] == n}
+        if self.made is not None:
+            low = [named((cls, name))[1].lower() for cls, name in zip((GEOMETRIES, CABLES, CABLES), self.made)]
+            g = choices.geometries.get(low[0])
+            made = Choice(g.name if g else "", *(choices.cables.get(c, "") for c in low[1:]))
+            self.made = made if made.geometry or made.cable else None
+        self._sync()
+
+    def set_letters(self, letters: str) -> None:
+        """The conductors of the next elements."""
+        self._letters = letters
+        self._sync()
+
+    def choose(self, made: Choice) -> None:
+        """A geometry and a cable for the next lines, whatever their letters are."""
+        self.made, self._chosen = made if made.geometry or made.cable else None, {}
+        self._sync()
 
     def choose_code(self, name: str) -> None:
         """For the next lines with as many conductors as it has."""
-        if name.lower() in self._codes:
-            self._chosen[self._codes[name.lower()][1]] = name.lower()
-            self._list_codes()
+        n = self._choices.codes.get(name.lower(), ("", 0))[1]
+        if n and (n == len(self._letters) or self.made is None):
+            self._take(name.lower(), n)
+
+    def _take(self, low: str, n: int) -> None:
+        """If a geometry and a cable gave it, they go on for the other letters too."""
+        m = self._choices.made_of(low)
+        one = Choice(*m[:3]) if m else None
+        if one is not None and n == len(self._letters) and self._code_of(one).lower() == low:
+            self.choose(one)
+        else:
+            self.made = None
+            self._chosen[n] = low
+            self._sync()
+
+    def _arranged(self, made: Choice) -> Arrangement | Why:
+        return self._choices.of(Line("", ""), made, self._letters)
+
+    def _code_of(self, made: Choice) -> str:
+        a = self._arranged(made)
+        return "" if isinstance(a, Why) else a.name
+
+    @property
+    def arrangement(self) -> Arrangement | None:
+        """The places and the cables of the next line, if the geometry and the cable give them."""
+        a = None if self.made is None else self._arranged(self.made)
+        return None if isinstance(a, Why) else a
 
     @property
     def line_code(self) -> str:
-        """The one of the next line, "" if none."""
-        low = self._chosen.get(self._conductors)
-        return self._codes[low][0] if low else ""
+        """The one of the next line, "" if none.  The circuit may not have it yet."""
+        if self.made is not None:
+            return self._code_of(self.made)
+        low = self._chosen.get(len(self._letters))
+        return self._choices.codes[low][0] if low else ""
 
     def line_props(self) -> tuple[tuple[str, str], ...]:
-        """What the next line gets from it: with its unit, because the length would be in the one of the LineCode."""
-        if not self.line_code:
-            return ()
-        name, _n, unit = self._codes[self.line_code.lower()]
-        return (("linecode", name),) + ((("units", unit),) if unit not in ("", "none") else ())
+        """What the next line gets from one of the circuit: with its unit, because the length would be in the one of the
+        LineCode."""
+        name, _n, unit = self._choices.codes.get(self.line_code.lower(), ("", 0, ""))
+        return ((("linecode", name),) + ((("units", unit),) if unit not in ("", "none") else ())) if name else ()
 
-    def _list_codes(self) -> None:
+    def _sync(self) -> None:
         self.code.clear()
-        self.code.addItems(["", *(name for name, n, _unit in self._codes.values() if n == self._conductors)])
+        self.code.addItems(["", *(name for name, n, _unit in self._choices.codes.values() if n == len(self._letters))])
         self.code.set_text(self.line_code)
+        tip = self.tr("LineCode of the next lines: the one of the geometry and the cable, or one of the list, which has those with "
+                      "as many conductors as the letters that are on, among A, B, C and N")
+        self.code.setToolTip(f"{self.line_code}\n{tip}".strip())                   # (a long name does not fit)
+        self.boxes.show_choice(self.made or Choice("", "", ""))
+        a = None if self.made is None else self._arranged(self.made)
+        self.boxes.tell(stays=[Stays("", a)] if isinstance(a, Why) else ())
 
     def _code_typed(self) -> None:
         """One of the list, or nothing; otherwise it goes back to the one that it was."""
-        low = self.code.currentText().strip().lower()
-        if not low:
-            self._chosen.pop(self._conductors, None)
-        elif self._codes.get(low, ("", 0))[1] == self._conductors:
-            self._chosen[self._conductors] = low
-        self.code.set_text(self.line_code)
+        low, n = self.code.currentText().strip().lower(), len(self._letters)
+        if low == self.line_code.lower():
+            self.code.set_text(self.line_code)
+        elif not low:
+            self.made = None
+            self._chosen.pop(n, None)
+            self._sync()
+        elif self._choices.codes.get(low, ("", 0))[1] == n:
+            self._take(low, n)
+        else:
+            self.code.set_text(self.line_code)
 
 
 class SimulationPage(QWidget):

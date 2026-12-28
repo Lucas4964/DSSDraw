@@ -57,9 +57,10 @@ class LineBoxes(QObject):
     geometries_requested = pyqtSignal(str)                   # its window, with this one
     cables_requested = pyqtSignal()                          # another file of cables
 
-    def __init__(self, parent: QWidget):
+    def __init__(self, parent: QWidget, empty: str = ""):
+        """``empty``: what a list says without a name."""
         super().__init__(parent)
-        self.shown = Choice("", "", "")
+        self.shown, self._empty = Choice("", "", ""), empty
         self.geometry, self.cable, self.neutral = self.boxes = tuple(SearchBox(parent) for _ in Choice._fields)
         self.geometry.setToolTip(_tr("Where the phases and the neutral are. The phases of each line choose the places"))
         self.cable.setToolTip(_tr("The same cable in all the phases. The list has the ones of the circuit, and then the ones of "
@@ -102,7 +103,7 @@ class LineBoxes(QObject):
             text = _tr("same cable") if box is self.neutral and name == "" else name or ""
             if box.currentText() != text and not (box.hasFocus() and box.lineEdit().isModified()):       # (somebody is typing)
                 box.set_text(text)
-            box.lineEdit().setPlaceholderText(_tr("(several)") if name is None else "")
+            box.lineEdit().setPlaceholderText(_tr("(several)") if name is None else self._empty)
             typed = base is not None and name != base[k]
             box.setStyleSheet(f"color: {theme.TYPED}; font-weight: bold" if typed else "")
 

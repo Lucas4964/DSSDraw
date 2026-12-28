@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLab
 
 from ..model.circuit import SHUNT
 from ..project import cables, circuit, connection, line_geometry
+from ..project.arrangement import Arrangement
 from ..project.operations import VARIANTS, attaches, terminal_count
 from ..project.planner import PlanError, RawText, SetProperty
 from ..project.renaming import Rename, RenameBus
@@ -129,7 +130,10 @@ class MainWindow(QMainWindow):
         side = self.side = SideBar()
         self.library, self.explorer = side.selection.tree, side.project
         self.place_name, self.place_bus = side.selection.name, side.selection.bus
-        side.selection.more.clicked.connect(lambda _on: self.line_codes(side.selection.line_code))
+        side.selection.more.clicked.connect(lambda _on: self.line_codes(side.selection.line_code, side.selection.arrangement))
+        boxes = side.selection.boxes
+        boxes.geometries_requested.connect(lambda name: self.line_geometries(name, lambda new: boxes.choose(geometry=new)))
+        boxes.cables_requested.connect(self.choose_cable_file)
         self.color_mode, self.label_mode = side.simulation.color, side.simulation.labels
         d = self.side_dock = QDockWidget(self.tr("Side bar"), self)
         d.setObjectName("side-bar")
@@ -216,6 +220,7 @@ class MainWindow(QMainWindow):
         v.group_selected.connect(self._on_group)
         v.mode_cancelled.connect(self._cancel_place)
         self.tool.created.connect(self.show_created)
+        self.tool.incomplete.connect(self._tell_no_code)
         self.tool.placed.connect(self._on_placed)
         self.tool.prompt.connect(self.statusBar().showMessage)
         self.library.chosen.connect(self.start_place)
@@ -242,7 +247,7 @@ class MainWindow(QMainWindow):
         v, cls = self.canvas, self.selected[0].lower() if self.selected is not None else ""
         some = bool(v.selected_buses or v.selected_elems)
         self.commands.sync(self.project is not None, some or bool(cls), v.locked)
-        self.side.selection.more.setEnabled(self.project is not None)
+        self.side.selection.set_ready(self.project is not None)
         ready, free = self.project is not None and not self.script.pending, not v.locked
         for a, on in ((self.act_solve, ready), (self.act_results, ready), (self.act_plot, ready),
                       (self.act_split, free and cls == "line"), (self.act_values, cls in curated.tables()),
@@ -458,7 +463,7 @@ class MainWindow(QMainWindow):
     def _on_phase_button(self, c: str, on: bool) -> None:
         if not on and not any(self.phase_buttons[p].isChecked() for p in "ABC"):
             self.phase_buttons[c].setChecked(True)                  # an element has one phase at least
-        self.side.selection.set_conductors(sum(b.isChecked() for b in self.phase_buttons.values()))
+        self.side.selection.set_letters("".join(p for p, b in self.phase_buttons.items() if b.isChecked()))
         self.tool.refresh()
 
     def take_place_options(self) -> tuple[str | None, str, list[str]]:
@@ -618,13 +623,16 @@ class MainWindow(QMainWindow):
                 self.ctl.message.emit("error", str(e))
             self._sync_choices()
 
-    def _sync_choices(self) -> None:
-        """What the lines can be made of now."""
+    def _sync_choices(self, named=lambda what: what) -> None:
+        """What the lines can be made of now.  ``named``: as in ``SelectionPage.set_choices``."""
         if self.project is not None:
-            self.props.set_choices(self.project.choices(cable_file.remembered(self.ctl.schema.cls(cables.CLASS))))
+            choices = self.project.choices(cable_file.remembered(self.ctl.schema.cls(cables.CLASS)))
+            self.props.set_choices(choices)
+            self.side.selection.set_choices(choices, named)
 
-    def line_codes(self, name: str = "") -> None:
-        """The window that makes a LineCode of the cables of a line; ``name``: one of the circuit, to begin with."""
+    def line_codes(self, name: str = "", new: Arrangement | None = None) -> None:
+        """The window that makes a LineCode of the cables of a line.  ``name``: one of the circuit, to begin with, or
+        else ``new``."""
         self.commit_typed()
 
         def show(known) -> None:
@@ -656,13 +664,15 @@ class MainWindow(QMainWindow):
             d.open()
             if name.lower() in known.geometries and known.geometries[name.lower()][2]:
                 d.open_arrangement(known.geometries[name.lower()][0])
+            elif new is not None and name.lower() not in known.codes:
+                d.begin_with(new)
 
         self.ctl.request_lines(show)
 
-    def line_geometries(self) -> None:
+    def line_geometries(self, name: str = "", then=None) -> None:
         """The geometries of the circuit, all in one undoable edit."""
         self.commit_typed()
-        self._open_geometries()
+        self._open_geometries(name, then)
 
     def _open_geometries(self, name: str = "", then=None) -> None:
         """``name``: the one to begin with.  ``then``: it gets the name of the one that is there at OK."""
@@ -703,7 +713,17 @@ class MainWindow(QMainWindow):
             return
         for x in stays:
             self.ctl.message.emit("warning", f"{x.name}: {why(x.why)}")
-        self.notice.show_text(self.tr("Not changed: %s.") % told(stays), self.tr("Messages"), lambda: self.messages_dock.open())
+        self._tell(self.tr("Not changed: %s.") % told(stays))
+
+    def _tell_no_code(self, name: str, reason: line_geometry.Why) -> None:
+        """A line was drawn, but its letters have no LineCode of the geometry and the cable of the side bar."""
+        text = self.tr("The line %s has no LineCode: %s") % (name, why(reason))
+        self.ctl.message.emit("warning", text)
+        self._tell(text + ".")
+
+    def _tell(self, text: str) -> None:
+        """In the bar above the drawing, with the way to the messages."""
+        self.notice.show_text(text, self.tr("Messages"), lambda: self.messages_dock.open())
 
     def new_dialog(self) -> None:
         if not self._confirm_discard():
@@ -1032,8 +1052,7 @@ class MainWindow(QMainWindow):
         self.canvas.fit(1.0)
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
-        self._sync_choices()
-        self.side.selection.set_codes(p.codes)
+        self._sync_choices(None)
         self.props.discard()                            # typed for the circuit that was open
         self.props.clear()
         self.script.set_document(p.doc)
@@ -1076,8 +1095,7 @@ class MainWindow(QMainWindow):
             if p.renamed and self.selected is not None:
                 self.explorer.reveal(*self.selected)
             self.props.set_objects(p.objects)
-            self._sync_choices()
-            self.side.selection.set_codes(p.codes, p.named)
+            self._sync_choices(p.named)
             self.script.set_document(p.doc)
             self.ctl.request_options(self.side.simulation.show_script)
         if not same_circuit:

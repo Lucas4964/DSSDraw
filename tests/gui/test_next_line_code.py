@@ -1,4 +1,4 @@
-"""The LineCode of the next lines, in the side bar."""
+"""The LineCode of the next lines, in the side bar: one of the circuit, or the one of a geometry and a cable."""
 
 from __future__ import annotations
 
@@ -9,8 +9,13 @@ from PyQt6.QtWidgets import QApplication
 
 import mouse
 from dssdraw.project.renaming import Rename
+from dssdraw.ui import settings
+from dssdraw.ui.cable_file import FILE
 from dssdraw.ui.line_code_dialog import LineCodeDialog
+from dssdraw.ui.line_geometry_dialog import LineGeometryDialog
 
+from test_line_boxes import NEUTRAL, _pick, _says, _tells
+from test_line_geometry_dialog import BIG, EXAMPLES, POLE, _click, _script
 from test_navigation import T, _open, window  # noqa: F401
 
 K = Qt.Key
@@ -163,7 +168,7 @@ def test_the_button_opens_the_window(qtbot, circuit, tmp_path):
 def test_no_circuit(window):  # noqa: F811
     page = window.side.selection
     assert not page.more.isEnabled() and page.code.names() == [""] or page.code.names() == []
-    page.set_conductors(2)
+    page.set_letters("AB")
     assert page.line_props() == ()
 
 
@@ -177,3 +182,143 @@ def test_clicked_twice(qtbot, circuit):
     qtbot.waitUntil(lambda: bool(done) and bool(win.findChildren(LineCodeDialog)), timeout=T)
     QTest.qWait(100)
     assert len(win.findChildren(LineCodeDialog)) == 1
+
+
+# --------------------------------------------------- a geometry and a cable
+@pytest.fixture
+def poles(qtbot, window, tmp_path):  # noqa: F811
+    settings.store().setValue(FILE, str(EXAMPLES / "cables_distribution.csv"))
+    _new(qtbot, window, tmp_path / "m.dss", POLE, "new linespacing.two nconds=2 nphases=2 units=m x=[0 1] h=[9 9]", *CODES)
+    return window
+
+
+def _choose(win, geometry: str = "N1", cable: str = BIG, neutral: str = ""):
+    boxes = win.side.selection.boxes
+    for name in {"geometry": geometry, "cable": cable, "neutral": neutral}.items():
+        boxes.choose(**dict([name]))
+    return win.side.selection
+
+
+def test_each_line_on_its_own_phases(qtbot, poles):
+    """Chosen once: the letters that are on choose the places, and each LineCode is made only once, before its line."""
+    win, page = poles, poles.side.selection
+    b = page.boxes
+    assert _says(b) == ["none", "none", "same cable"] and _tells(b) == ""
+    _pick(b.geometry, "n1")
+    assert _tells(b) == "The cable is missing" and page.line_code == ""
+    _pick(b.cable, "336 nex")
+    assert _says(b) == ["N1", BIG, "same cable"] and _tells(b) == ""
+    for x, letters in zip(range(-200, 100, 50), ("ABC", "BC", "A", "ABCN", "AC", "BC")):
+        _letters(win, letters)
+        code = f"N1-{BIG}-{letters}"
+        assert page.line_code == page.code.currentText() == code and page.code.toolTip().startswith(code)
+        assert _line(qtbot, win, x) == {"phases": str(len(letters)), "linecode": code.lower(), "units": "km", "normamps": "510", "length": "1"}
+    new = [ln.split()[1] for ln in _script(win) if ln.startswith("New L") and "LineGeometry" not in ln]
+    assert [n for n in new if n.startswith("LineCode")] == [f"LineCode.N1-{BIG}-{x}" for x in ("ABC", "BC", "A", "ABCN", "AC")]
+    assert max(k for k, n in enumerate(new) if n.startswith("LineCode")) < min(k for k, n in enumerate(new) if n.startswith("Line."))
+
+
+def test_one_undo_takes_the_line_and_its_code(qtbot, poles):
+    win, was = poles, _script(poles)
+    _choose(win, neutral=NEUTRAL)
+    assert _line(qtbot, win, 0)["linecode"] == f"n1-{BIG}+{NEUTRAL}-abc".lower() and len(_script(win)) == len(was) + 5
+    for undo, want in ((True, len(was)), (False, len(was) + 5)):
+        with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+            win.ctl.undo() if undo else win.ctl.redo()
+        assert len(_script(win)) == want
+    assert _says(win.side.selection.boxes) == ["N1", BIG, NEUTRAL]                # what was chosen is not of the circuit
+
+
+def test_what_was_chosen_last_counts(qtbot, poles):
+    win, page = poles, _choose(poles)
+    b = page.boxes
+    _type(page.code, "thr")
+    assert page.line_code == "THREE" and _says(b) == ["none", "none", "same cable"] and _tells(b) == ""
+    assert _line(qtbot, win, -150)["linecode"] == "three"
+    _pick(b.geometry, "n1")
+    assert page.line_code == page.code.currentText() == ""
+    _pick(b.cable, "336 nex")
+    assert page.code.currentText() == f"N1-{BIG}-ABC"
+    _letters(win, "AB")
+    page.choose_code("three")                                                    # of another number of conductors
+    assert page.code.currentText() == f"N1-{BIG}-AB"
+    _type(page.code, "")
+    assert page.line_code == "" and _says(b) == ["none", "none", "same cable"] and _line(qtbot, win, 0)["linecode"] == ""
+    _choose(win)
+    for box in (b.geometry, b.cable):
+        _pick(box, "")
+    assert _says(b) == ["none", "none", "same cable"] and _tells(b) == "" and page.line_props() == ()
+
+
+def test_one_of_the_list_that_they_gave(qtbot, poles):
+    """The boxes say what it is made of, and go on for the other letters."""
+    win, page = poles, _choose(poles, neutral=NEUTRAL)
+    _line(qtbot, win, -100)
+    _type(page.code, "three")
+    _type(page.code, "n1")
+    assert page.line_code == f"N1-{BIG}+{NEUTRAL}-ABC" and _says(page.boxes) == ["N1", BIG, NEUTRAL]
+    _letters(win, "BC")
+    assert _line(qtbot, win, 0)["linecode"] == f"n1-{BIG}+{NEUTRAL}-bc".lower()
+
+
+def test_letters_without_a_place(qtbot, poles):
+    """The side bar says it, and the line that is drawn has no LineCode."""
+    win, page = poles, _choose(poles, geometry="TWO")
+    assert _tells(page.boxes) == "The geometry TWO has 2 phase(s)" and page.line_code == page.code.currentText() == ""
+    was = _script(win)
+    assert _line(qtbot, win, -100)["linecode"] == "" and len(_script(win)) == len(was) + 1
+    assert win.notice.isVisible() and win.notice.text.text() == "The line line1 has no LineCode: the geometry TWO has 2 phase(s)."
+    _letters(win, "BCN")
+    assert _tells(page.boxes) == "The geometry TWO has no neutral"
+    _letters(win, "BC")
+    assert _tells(page.boxes) == "" and _line(qtbot, win, 0)["linecode"] == f"two-{BIG}-bc".lower()
+
+
+def test_a_component_with_a_geometry_and_a_cable(qtbot, poles):
+    """One of the menus goes with the pointer: a line has its LineCode, and a switch none."""
+    win, _page = poles, _choose(poles)
+    for what, code in (("Line", f"n1-{BIG}-abc".lower()), ("Switch", "")):
+        before = set(win.project.objects.get("Line", ()))
+        win.start_place(what)
+        mouse.click(win.canvas, win.canvas.viewport().rect().center() + QPoint(-120 if code else 120, 80))
+        qtbot.waitUntil(lambda: not win.tool.pending, timeout=T)
+        name, = set(win.project.objects["Line"]) - before
+        assert _props(win, name, "linecode")["linecode"] == code
+
+
+def test_the_boxes_follow_the_circuit(qtbot, poles, tmp_path):
+    win, page = poles, _choose(poles)
+    _line(qtbot, win, -100)
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.ctl.edit("rename", lambda ops: ([Rename("LineSpacing", "n1", "pole"), Rename("WireData", BIG, "mine")], None, None))
+    assert _says(page.boxes) == ["POLE", "MINE", "same cable"] and page.line_code == "POLE-MINE-ABC"
+    with qtbot.waitSignal(win.ctl.model_changed, timeout=T):
+        win.ctl.edit("delete", lambda ops: (ops.delete(["linespacing.pole"]), None, None))
+    assert _says(page.boxes) == ["none", "MINE", "same cable"] and _tells(page.boxes) == "The geometry is missing"
+    _new(qtbot, win, tmp_path / "other.dss", POLE)
+    assert _says(page.boxes) == ["none", "none", "same cable"] and _tells(page.boxes) == "" and page.line_code == ""
+
+
+def test_the_buttons_of_the_boxes(qtbot, poles, monkeypatch, tmp_path):
+    win, page = poles, _choose(poles)
+    b = page.boxes
+    QTest.mouseClick(b.more, mouse.LEFT)
+    qtbot.waitUntil(lambda: any(d.isVisible() for d in win.findChildren(LineGeometryDialog)), timeout=T)
+    d, = win.findChildren(LineGeometryDialog)
+    assert d.current.arrangement().name == "N1"
+    d.show_name("TWO")
+    _click(d.ok)
+    qtbot.waitUntil(lambda: not win.findChildren(LineGeometryDialog), timeout=T)
+    assert _says(b) == ["TWO", BIG, "same cable"]                               # the one that was there at OK
+    b.choose(geometry="N1")
+    QTest.mouseClick(page.more, mouse.LEFT)                                     # a LineCode that is not in the circuit yet
+    qtbot.waitUntil(lambda: any(d.isVisible() for d in win.findChildren(LineCodeDialog)), timeout=T)
+    d, = win.findChildren(LineCodeDialog)
+    assert d.name.currentText() == f"N1-{BIG}-ABC" and d.grid.columns[0] == [BIG] * 4 and d.grid.columns[1] == list("ABCN")
+    d.reject()                                                                  # nothing to ask about
+    qtbot.waitUntil(lambda: not win.findChildren(LineCodeDialog), timeout=T)
+    file = tmp_path / "mine.csv"
+    file.write_text("name;rac;runits;diam;radunits\nMINE;0.2;km;16;mm\n")
+    monkeypatch.setattr("dssdraw.ui.cable_file.QFileDialog.getOpenFileName", lambda *a, **k: (str(file), ""))
+    QTest.mouseClick(b.browse, mouse.LEFT)
+    assert b.cable.names() == ["MINE"] and _says(b)[1] == "none" and _tells(b) == "The cable is missing"

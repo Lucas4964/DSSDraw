@@ -664,6 +664,11 @@ class LineCodeDialog(Dialog):
         self._opening = name
         self.ctl.request_arrangement(name, lambda got: sip.isdeleted(self) or self._opening != name or self._opened(got))
 
+    def begin_with(self, a: Arrangement) -> None:
+        """One that the circuit does not have yet."""
+        self._put(a)
+        self._kept = self._state()
+
     def _opened(self, got: arr.Opened | None) -> None:
         if got is None:
             self._opening = ""
@@ -726,8 +731,7 @@ class LineCodeDialog(Dialog):
             self.say(self.tr("%s, line %d: %s") % (name, line, text % about if "%s" in text else text))
             return
         settings.store().setValue(_FOLDER, str(Path(path).parent))
-        self._put(a)
-        self._kept = self._state()
+        self.begin_with(a)
 
     def export_file(self) -> None:
         a = self.arrangement()

@@ -23,13 +23,14 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from ..layout.elements import free_spot, series_size, shunt_size
 from ..layout.turn import turned
 from ..model.circuit import ATTACHED, SERIES, SHUNT
-from ..project import connection
+from ..project import cables, connection, line_geometry
 from ..project.operations import VARIANTS, attach_props, terminal_count
 from ..project.planner import PlanError
 from ..viz.canvas import MAGNET_PX
 from ..viz.ghost import Shape
 from ..viz.network import CAP_PX
 from ..viz.symbols import kind_for_class, kind_for_new
+from . import cable_file
 
 HALF = 4                                       # steps of the grid from the middle of a component to its terminals
 
@@ -70,6 +71,7 @@ class PlaceTool(QObject):
     created = pyqtSignal(str, str)             # class, name
     placed = pyqtSignal()                      # the component is in its place
     prompt = pyqtSignal(str)
+    incomplete = pyqtSignal(str, object)       # name of a line, and why it has no LineCode (line_geometry.Why)
 
     def __init__(self, window):
         super().__init__(window)
@@ -398,7 +400,10 @@ class PlaceTool(QObject):
     # ------------------------------------------------------------- creating
     def _create(self, terminals: list[Terminal], spot: tuple[float, float] | None) -> None:
         w, cls, what = self.w, self.cls, self.what
-        more = (self.extra if self.whole else ()) + (w.side.selection.line_props() if what.lower() == "line" else ())
+        page, line = w.side.selection, what.lower() == "line"
+        made = page.made if line else None                    # its LineCode may not be in the circuit yet
+        more = (self.extra if self.whole else ()) + (page.line_props() if line and made is None else ())
+        found = cable_file.remembered(w.ctl.schema.cls(cables.CLASS)) if made else []
         shape = replace(self._whole_shape(terminals, spot), frame=False, note="") if self.whole else self._shape(terminals, spot)
         name, letters, wanted = w.take_place_options()
         s = w.ctl.session
@@ -422,11 +427,12 @@ class PlaceTool(QObject):
                     layout[bus] = (float(t.x), float(-t.y))
                 names.append(bus)
             phases, specs, extra = connection.for_new(ops.s.schema.cls(cls), letters, names)
+            before, of_code, why = line_geometry.for_new(ops.s, letters, made, found, w.ctl.calculator.calculate) if made else ([], (), None)
             c, created = ops.create_element(cls, specs, name=name or ops.unique_name(cls, word=what), phases=phases,
-                                            extra=extra + more)
+                                            extra=extra + more + of_code)
             if spot is not None:
                 layout[f"{cls}.{created}"] = (float(spot[0]), float(-spot[1]))
-            return [c], layout, (cls, created)
+            return [*before, c], layout, (cls, created, why)
 
         entry = _Pending(shape, owned)
         self.pending.append(entry)
@@ -436,5 +442,11 @@ class PlaceTool(QObject):
                 self.pending.remove(entry)
                 self.model_changed()
 
-        if w.ctl.edit(f"New {what}", build, on_done=lambda info: self.created.emit(*info), on_end=end) is None:
+        def done(info) -> None:
+            cls, created, why = info
+            self.created.emit(cls, created)
+            if why is not None:                        # it is there, but without the LineCode
+                self.incomplete.emit(created, why)
+
+        if w.ctl.edit(f"New {what}", build, on_done=done, on_end=end) is None:
             end()

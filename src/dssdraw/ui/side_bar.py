@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QRegularExpression, Qt
-from PyQt6.QtGui import QRegularExpressionValidator
-from PyQt6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget,
-                             QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QRegularExpression, QSize, Qt
+from PyQt6.QtGui import QColor, QIcon, QPainter, QRegularExpressionValidator
+from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                             QSizePolicy, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..project.arrangement import Arrangement
 from ..project.cables import CLASS as CABLES
 from ..project.line_geometry import CLASS as GEOMETRIES
 from ..project.line_geometry import Choice, Choices, Line, Stays, Why
 from ..sim.studies import StudySpec, defaults, mode_word
-from . import settings
-from .line_boxes import LineBoxes
+from . import settings, theme
+from .line_boxes import LineBoxes, told
 from .panels import ExplorerPanel
 from .search_box import SearchBox
 from .selection import SelectionTree
@@ -39,8 +39,51 @@ def _numbers(pattern: str) -> QLineEdit:
     return w
 
 
+class Fold(QToolButton):
+    """A title with the arrow of a tree: a click shows the rows below it, or puts them away.  Closed, it says beside the
+    title what they have.  ``kept``: the setting that remembers how it was left."""
+
+    def __init__(self, title: str, rows: QWidget, kept: str, tip: str):
+        super().__init__(text=title, checkable=True, toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        icon = QIcon()
+        icon.addFile("theme:closed.svg", state=QIcon.State.Off)
+        icon.addFile("theme:opened.svg", state=QIcon.State.On)
+        self.setIcon(icon)
+        self.setIconSize(QSize(14, 14))                      # as in the tree, whose titles begin in the same place
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)         # what it says does not widen the bar
+        self.setStyleSheet("QToolButton { padding: 1px 0; } QToolButton:checked { background: transparent; border-color: transparent; } "
+                           f"QToolButton:hover, QToolButton:focus {{ background: #eef3f7; border-color: {theme.LINE}; }}")
+        self.column = 0                                      # where what it says begins
+        self._rows, self._kept, self._tip, self._said, self._color = rows, kept, tip, "", theme.TEXT
+        self.setChecked(str(settings.store().value(kept, "false")).lower() == "true")
+        if not self.isChecked():
+            rows.hide()                                      # (not show: it has no parent yet)
+        self.toggled.connect(self._toggled)
+
+    def _toggled(self, on: bool) -> None:
+        if not on and self._rows.isAncestorOf(QApplication.focusWidget()):
+            self.setFocus()                                  # what somebody was typing there counts
+        self._rows.setVisible(on)
+        settings.store().setValue(self._kept, on)
+
+    def say(self, text: str, color: str) -> None:
+        self._said, self._color = text, color
+        self.setToolTip(f"{text}\n{self._tip}".strip())                                # (a long name does not fit)
+        self.update()
+
+    def paintEvent(self, e) -> None:
+        super().paintEvent(e)
+        if self.isChecked():
+            return
+        p = QPainter(self)
+        p.setPen(QColor(self._color))
+        room = self.rect().adjusted(self.column, 0, -2, 0)
+        p.drawText(room, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(self._said, Qt.TextElideMode.ElideRight, room.width()))
+
+
 class SelectionPage(QWidget):
-    """What to place next: the class, its name, the buses it creates, and the LineCode of the lines.
+    """What to place next: the class, its name, the buses it creates, and the LineCode of the lines, behind an arrow.
 
     The name and the buses are for one element.  The LineCode stays for the next lines: the one that a geometry and a
     cable give to the letters that are on, or one of the circuit, and then each number of conductors has its own, so that
@@ -53,7 +96,9 @@ class SelectionPage(QWidget):
         self.name.setToolTip(self.tr("Name of the next element"))
         self.bus = QLineEdit(placeholderText=self.tr("automatic"))
         self.bus.setToolTip(self.tr("Name of the next new bus. Two names, with a comma, for the two ends of a line"))
-        self.boxes = LineBoxes(self, empty=self.tr("none"))
+        rows = QWidget()
+        self.lines = Fold(self.tr("Lines"), rows, "side/lines", self.tr("The geometry and the cable, or the LineCode, of the next lines"))
+        self.boxes = LineBoxes(rows, empty=self.tr("none"))
         self.boxes.chosen.connect(self.choose)
         self.code = SearchBox()
         self.code.lineEdit().setPlaceholderText(self.tr("none"))
@@ -64,18 +109,25 @@ class SelectionPage(QWidget):
         self.made: Choice | None = None                    # the geometry and the cable, if they are the ones that count
         self._chosen: dict[int, str] = {}                  # or the LineCode for so many conductors, in small letters
         self._choices, self._letters = Choices({}, {}, {}), "ABC"
-        lay = QGridLayout(self)
+        lay, inside = QGridLayout(self), QGridLayout(rows)
         lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(4)
-        lay.setColumnStretch(1, 1)
-        lay.addWidget(self.tree, 0, 0, 1, 3)
+        inside.setContentsMargins(0, 0, 0, 0)
+        r = self.boxes.add_to(inside, 0)
+        inside.addWidget(QLabel(self.tr("Line code")), r, 0)
+        inside.addWidget(self.code, r, 1)
+        inside.addWidget(self.more, r, 2)
+        lay.addWidget(self.tree, 0, 0, 1, 2)
         for r, (text, w) in enumerate(((self.tr("Name"), self.name), (self.tr("New bus"), self.bus)), 1):
             lay.addWidget(QLabel(text), r, 0)
-            lay.addWidget(w, r, 1, 1, 2)
-        r = self.boxes.add_to(lay, 3)
-        lay.addWidget(QLabel(self.tr("Line code")), r, 0)
-        lay.addWidget(self.code, r, 1)
-        lay.addWidget(self.more, r, 2)
+            lay.addWidget(w, r, 1)
+        lay.addWidget(self.lines, 3, 0, 1, 2)
+        lay.addWidget(rows, 4, 0, 1, 2)
+        titles = max(w.sizeHint().width() for w in self.findChildren(QLabel) if w.text())
+        for g in (lay, inside):                              # the boxes stay in line, open or closed
+            g.setSpacing(4)
+            g.setColumnMinimumWidth(0, titles)
+            g.setColumnStretch(1, 1)
+        self.lines.column = titles + lay.horizontalSpacing()
         self.set_ready(False)
         self._sync()
 
@@ -162,7 +214,9 @@ class SelectionPage(QWidget):
         self.code.setToolTip(f"{self.line_code}\n{tip}".strip())                   # (a long name does not fit)
         self.boxes.show_choice(self.made or Choice("", "", ""))
         a = None if self.made is None else self._arranged(self.made)
-        self.boxes.tell(stays=[Stays("", a)] if isinstance(a, Why) else ())
+        stays = [Stays("", a)] if isinstance(a, Why) else []
+        self.boxes.tell(stays=stays)
+        self.lines.say(told(stays) or self.line_code, theme.ERROR if stays else theme.TEXT)
 
     def _code_typed(self) -> None:
         """One of the list, or nothing; otherwise it goes back to the one that it was."""

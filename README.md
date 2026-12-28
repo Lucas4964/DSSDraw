@@ -40,7 +40,7 @@ The colours are on the drawing with **View > Color > Voltage level**, which the 
 | Place | What it has |
 |---|---|
 | Toolbar | New, Open, Save, Export, Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Rotate, Flip, Fit, Lock, Line, Solve, Plot, Results, Script, phases. Hold the pointer over an icon to read its name and its key |
-| **Selection** | Every class of OpenDSS, in groups. Double click one to put it in the circuit. **Name** and **New bus** are for the next component; empty, they are automatic. **Geometry** and **Cable**, or a **Line code**, are for all the next lines, until you choose other ones |
+| **Selection** | Every class of OpenDSS, in groups. Double click one to put it in the circuit. **Name** and **New bus** are for the next component; empty, they are automatic. A click on **Lines** shows what is for all the next lines: **Geometry** and **Cable**, or a **Line code**. It counts until you choose another one, and the closed row says its name |
 | **Simulation** | What **F2** calculates: the mode (`As in the script`, Snapshot, Daily, Yearly, FaultStudy, Harmonic...), the number of steps, the step size, the first hour, the load multiplier and the control mode. Below: **Color** and **Labels** of the drawing |
 | **Project** | All the objects of the circuit. A click shows one on the drawing, a double click opens it. The data (LineCode, LoadShape...) is only here |
 | Status line | What is being done, what the pointer is over, the zoom, and the size of the nodes |
@@ -134,7 +134,7 @@ Write once where the conductors are on the pole. Then each line only chooses thi
 
 1. **Tools > Line geometries...** has the geometries of the circuit. **Add** makes one, with a row for each phase and for the neutral. **X** and **Y** are in metres: X from the middle of the pole, Y from the ground. A row without a place does not count.
 2. **In the window of a line**, choose **Geometry** and **Cable**. Some pieces of the name are enough: `336 nex` finds `336_CA_NEXANS`. The name of the LineCode waits in blue, and **OK** puts it in the line. With several lines selected, each one gets the LineCode of its own phases.
-3. **In the side bar**, tab **Selection**, the same boxes are for the next lines. Each line that you draw gets the LineCode of the letters A B C N that are on.
+3. **In the side bar**, tab **Selection**, click **Lines**: the same boxes are there for the next lines. Each line that you draw gets the LineCode of the letters A B C N that are on.
 
 | Phases of the line | Its LineCode | What it is made of |
 |---|---|---|
@@ -172,9 +172,9 @@ If the phases have the same cable, [a geometry and a cable](#a-line-from-a-geome
 2. **Phase** is A, B or C, once each, or N for a neutral, a messenger or a shield wire. The order of the rows does not matter.
 3. **X** and **Y** are in metres: X from the middle of the pole, Y from the ground (the mean height, if the cable sags). The drawing and the matrices follow what you type.
 4. Give it a **Name** and press **OK**. The circuit gets, in one step of Undo, the cables that it does not have, a **LineGeometry** and a **LineCode** with this name.
-5. The next lines have this LineCode: it is in the side bar, tab **Selection**. **Line code** has there the ones with as many conductors as the letters A B C N that are on. In the window of an existing line, it is the property `linecode`.
+5. The next lines have this LineCode: it is in the side bar, tab **Selection**, beside **Lines**. A click there shows **Line code**, which has the ones with as many conductors as the letters A B C N that are on. In the window of an existing line, it is the property `linecode`.
 
-To see or to change one of the circuit, choose it in **Name**, or click **...** in the side bar. The lines that have it change with it.
+To see or to change one of the circuit, choose it in **Name**, or click the **...** of **Line code** in the side bar. The lines that have it change with it.
 
 **For the other circuits**, **Export...** saves the cables and their places in a CSV file, and **Import...** fills in the window with it. The five overhead lines of the IEEE 13-node case are in `examples\arrangements`:
 
@@ -322,7 +322,7 @@ If a value in the script is a variable (`@kw`) or an expression, dssdraw asks be
 
 - **Interface in the style of ATPDraw** (the approved preview is `docs/previa-interface.html`)
   - **Look** (`ui/theme.py`, `ui/icons.py`): one flat light theme with the measures and colours of ATPDraw, Tahoma 8, rows of 21 px, 16 px icons. The icons are our own: those of ATPDraw are protected.
-  - **Frame** (`ui/actions.py`, `ui/side_bar.py`, `ui/selection.py`, `ui/windows.py`): the menus, one row of icons and a side bar with three tabs. The groups of classes are written once, for the tab, the Library menu and the right button. Script, Results, Messages, Console and Map are windows that remember their place.
+  - **Frame** (`ui/actions.py`, `ui/side_bar.py`, `ui/selection.py`, `ui/windows.py`): the menus, one row of icons and a side bar with three tabs. The groups of classes are written once, for the tab, the Library menu and the right button. What only the lines use in the tab is behind an arrow, which remembers how it was left. Script, Results, Messages, Console and Map are windows that remember their place.
   - **Drawing** (`viz/`): black on white by default, one thin stroke for each phase, round nodes, a green frame for the selection. The symbols did not change.
   - **Gestures** (`ui/place_tool.py`, `ui/editing.py`): a component goes with the pointer, whole, until a click; groups are copied with their controls; rotate and flip. The direction of a turned transformer is the third number of its position in the layout file.
   - **New names** (`project/renaming.py`): the index of the writers gives every token that names a bus or an object, also inside lists, `like=` and options such as `Set KeepList`. The whole state of the engine is compared before and after, so a `BatchEdit` that chooses elements by name, or a name kept in a variable, undoes the change instead of altering the circuit. The file of coordinates is not rewritten: the renamed bus gets its place in the layout file.

@@ -36,8 +36,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("It takes the place of the impedance that the line has of its own, and of its current, if the cable has one: "
                "OpenDSS would go on with them. If you choose another linecode in the list of the properties, that one counts."),
             tr("With several lines selected, each one gets the LineCode of its own phases. Where they are not alike, the box says "
-               "(several): leave it, and each line keeps the one that it has. The same boxes are in the side bar, tab Selection, "
-               "for the next lines that you draw."),
+               "(several): leave it, and each line keeps the one that it has. A click on Lines in the side bar, tab Selection, "
+               "shows the same boxes, for the next lines that you draw."),
             tr("If the phases of the line change, the LineCode changes with them. The list of linecode only has the ones for as many "
                "conductors as the line, and those of r1, x1, r0 and x0, which are for any number."),
             tr("The geometries are in Tools > Line geometries. For another cable in each phase, or another soil, use "
@@ -130,7 +130,7 @@ def _topic(name: str) -> tuple[str, list[str]]:
                "and Deri comes near it. In a line with a geometry, OpenDSS uses Deri unless the script says another one."),
             tr("OK puts in the circuit, in one step of Undo, the cables that it does not have, and a LineGeometry and a "
                "LineCode with this name. If the circuit has them already, it replaces them, and the lines that have them "
-               "change. The next lines take the new LineCode: it is in the side bar, tab Selection."),
+               "change. The next lines take the new LineCode: it is in the side bar, tab Selection, beside Lines."),
             tr("Name also lists the ones of the circuit: choose one to see its cables or to change them. A line with the "
                "phases A and C comes back as A and B, because OpenDSS keeps only the order."),
             tr("Export saves the cables and their places in a CSV file, for any other circuit, and Import fills in the window "

@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 import mouse
 from dssdraw.project.renaming import Rename
-from dssdraw.ui import settings
+from dssdraw.ui import settings, theme
 from dssdraw.ui.cable_file import FILE
 from dssdraw.ui.line_code_dialog import LineCodeDialog
 from dssdraw.ui.line_geometry_dialog import LineGeometryDialog
+from dssdraw.ui.main_window import MainWindow
 
 from test_line_boxes import NEUTRAL, _pick, _says, _tells
 from test_line_geometry_dialog import BIG, EXAMPLES, POLE, _click, _script
@@ -26,7 +27,14 @@ CODES = ("new linecode.three nphases=3 units=km r1=0.2 normamps=510", "new linec
 @pytest.fixture
 def circuit(qtbot, window, tmp_path):  # noqa: F811
     _new(qtbot, window, tmp_path / "m.dss", *CODES)
+    _arrow(window)
     return window
+
+
+def _arrow(win) -> None:
+    """Show the boxes of the lines, or put them away."""
+    QTest.mouseClick(win.side.selection.lines, mouse.LEFT)
+    QApplication.processEvents()
 
 
 def _new(qtbot, win, master, *lines: str) -> None:
@@ -186,10 +194,17 @@ def test_clicked_twice(qtbot, circuit):
 
 # --------------------------------------------------- a geometry and a cable
 @pytest.fixture
-def poles(qtbot, window, tmp_path):  # noqa: F811
+def closed(qtbot, window, tmp_path):  # noqa: F811
+    """As the program begins."""
     settings.store().setValue(FILE, str(EXAMPLES / "cables_distribution.csv"))
     _new(qtbot, window, tmp_path / "m.dss", POLE, "new linespacing.two nconds=2 nphases=2 units=m x=[0 1] h=[9 9]", *CODES)
     return window
+
+
+@pytest.fixture
+def poles(closed):
+    _arrow(closed)
+    return closed
 
 
 def _choose(win, geometry: str = "N1", cable: str = BIG, neutral: str = ""):
@@ -322,3 +337,106 @@ def test_the_buttons_of_the_boxes(qtbot, poles, monkeypatch, tmp_path):
     monkeypatch.setattr("dssdraw.ui.cable_file.QFileDialog.getOpenFileName", lambda *a, **k: (str(file), ""))
     QTest.mouseClick(b.browse, mouse.LEFT)
     assert b.cable.names() == ["MINE"] and _says(b)[1] == "none" and _tells(b) == "The cable is missing"
+
+
+# --------------------------------------------------- behind the arrow
+def _beside(page) -> tuple[str, str]:
+    """What the row of the arrow says beside its title: whole, as in the tip, and the color that is painted there."""
+    row = page.lines
+    img = row.grab(row.rect().adjusted(row.column, 0, 0, 0)).toImage()
+    points = (img.pixelColor(x, y) for x in range(img.width()) for y in range(img.height()))
+    inks = {c.name() for c in points if c.alpha() == 255}                       # (the row has no background of its own)
+    return row.toolTip().rpartition("\n")[0], " ".join(sorted(inks & {theme.ERROR, theme.TEXT}))
+
+
+def test_only_the_name_and_the_bus_at_first(closed):
+    """A click anywhere in the row shows the boxes, and so does the space bar.  Nothing moves sideways."""
+    page, b = closed.side.selection, closed.side.selection.boxes
+    inside = (*b.boxes, b.more, b.browse, page.code, page.more)
+
+    def left(w) -> int:
+        return w.mapTo(page, QPoint()).x()
+
+    was, tall = (left(page.name), page.name.width()), page.tree.height()
+    assert page.name.isVisible() and page.bus.isVisible() and not any(w.isVisible() for w in inside)
+    QTest.mouseClick(page.lines, mouse.LEFT, pos=QPoint(page.lines.width() - 3, 3))
+    QApplication.processEvents()
+    assert all(w.isVisible() for w in inside) and page.tree.height() < tall
+    assert {left(w) for w in (page.name, page.bus, *b.boxes, page.code)} == {was[0]} and page.name.width() == was[1]
+    page.bus.setFocus()
+    way = []
+    for _ in range(4):
+        QTest.keyClick(QApplication.focusWidget(), K.Key_Tab)
+        way.append(QApplication.focusWidget())
+    assert way == [page.lines, *b.boxes]
+    page.lines.setFocus()
+    QTest.keyClick(page.lines, K.Key_Space)
+    QApplication.processEvents()
+    assert not any(w.isVisible() for w in inside) and page.tree.height() == tall
+
+
+def test_the_next_window_begins_as_this_one_was_left(qtbot, window):  # noqa: F811
+    shown = []
+
+    class Watch(QObject):
+        def eventFilter(self, o, e) -> bool:
+            if e.type() == QEvent.Type.Show and o.isWidgetType() and o.isWindow():
+                shown.append(type(o))
+            return False
+
+    watch = Watch()
+    for left in (True, False):
+        _arrow(window)
+        QApplication.instance().installEventFilter(watch)
+        again = MainWindow()
+        qtbot.addWidget(again)
+        again.show()
+        qtbot.waitExposed(again)
+        QApplication.instance().removeEventFilter(watch)
+        assert again.side.selection.lines.isChecked() == again.side.selection.code.isVisible() == left
+        assert shown == [MainWindow]                                            # and not the boxes, by themselves
+        shown.clear()
+        again.close()
+
+
+def test_what_the_closed_row_says(qtbot, closed):
+    """What was chosen goes on for the next lines, so its name stays in sight.  In red, why they have none."""
+    win, page = closed, closed.side.selection
+    assert _beside(page) == ("", "")
+    _choose(win)
+    for letters in ("BC", "ABC"):
+        _letters(win, letters)
+        assert _beside(page) == (f"N1-{BIG}-{letters}", theme.TEXT)
+    page.boxes.choose(geometry="TWO")
+    assert _beside(page) == ("The geometry TWO has 2 phase(s)", theme.ERROR)
+    page.choose_code("three")
+    assert _beside(page) == ("THREE", theme.TEXT) and _line(qtbot, win, 0)["linecode"] == "three"
+    _arrow(win)
+    assert _beside(page)[1] == "" and page.code.currentText() == "THREE"        # open, the box says it
+
+
+def test_a_long_name_in_a_narrow_bar(qtbot, closed):
+    """It ends in three dots, and does not make the bar wider."""
+    win, page = closed, _choose(closed, neutral=NEUTRAL)
+    win.resizeDocks([win.side_dock], [170], Qt.Orientation.Horizontal)
+    qtbot.waitUntil(lambda: win.side_dock.width() == 170, timeout=T)
+    assert _beside(page) == (f"N1-{BIG}+{NEUTRAL}-ABC", theme.TEXT)
+    assert page.fontMetrics().horizontalAdvance(page.line_code) > page.lines.width() and page.lines.geometry().right() < page.width()
+    img = page.lines.grab().toImage()
+    ink = [(x, y) for x in range(img.width()) for y in range(img.height()) if img.pixelColor(x, y).alpha() > 127]
+    end = max(x for x, _y in ink)
+    assert len({y for x, y in ink if x > end - 6}) <= 3                         # (a letter would be taller)
+
+
+def test_closed_while_somebody_types(poles):
+    """What was typed counts, as in going to another box, and the keys stay at the arrow."""
+    page = poles.side.selection
+    for box, text in ((page.boxes.geometry, "n1"), (page.boxes.cable, BIG.lower())):
+        QTest.mouseClick(box.lineEdit(), mouse.LEFT)
+        for ch in text:
+            QTest.keyClicks(QApplication.activePopupWidget() or box, ch)
+        QTest.keyClick(QApplication.activePopupWidget(), K.Key_Escape)          # (the list closes, and the text stays)
+        _arrow(poles)
+        assert QApplication.focusWidget() is page.lines
+        _arrow(poles)
+    assert _says(page.boxes) == ["N1", BIG, "same cable"] and page.line_code == f"N1-{BIG}-ABC"

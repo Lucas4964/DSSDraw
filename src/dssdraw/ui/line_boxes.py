@@ -39,6 +39,7 @@ def why(w: geo.Why) -> str:
         "ground": _tr("a conductor of the geometry %s is not above the ground"),
         "engine": _tr("OpenDSS did not calculate it (%s)"),
         "own": _tr("its own impedance stays in the script (%s)"),
+        "conductors": _tr("the LineCode %s is for %s conductor(s), and the line has %s"),
         "name": _tr("the circuit has another LineCode with the name %s"),
     }[w.what]
     return text % w.about if "%s" in text else text
@@ -46,7 +47,7 @@ def why(w: geo.Why) -> str:
 
 def told(stays: Sequence[geo.Stays]) -> str:
     """The first ones, each with its reason."""
-    texts = [f"{x.name}: {why(x.why)}" if x.name else why(x.why) for x in stays[:2]]
+    texts = [f"{x.name}: {why(x.why)}" if x.name else (text := why(x.why))[:1].upper() + text[1:] for x in stays[:2]]
     return "; ".join(texts) + (_tr(", and %d more") % (len(stays) - 2) if len(stays) > 2 else "")
 
 
@@ -112,7 +113,7 @@ class LineBoxes(QObject):
         names = list(dict.fromkeys(codes))
         text = ", ".join(names[:3]) + (_tr(", and %d more") % (len(names) - 3) if len(names) > 3 else "")
         parts = [(theme.TYPED, text)] * bool(names) + [(theme.ERROR, told(stays))] * bool(stays)
-        self.result.setText("<br>".join(f'<span style="color: {color}">{escape(t[:1].upper() + t[1:])}</span>' for color, t in parts))
+        self.result.setText("<br>".join(f'<span style="color: {color}">{escape(t)}</span>' for color, t in parts))
         self.result.setVisible(bool(parts))
 
     def commit(self, keep: bool = True) -> None:

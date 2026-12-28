@@ -812,15 +812,19 @@ class MainWindow(QMainWindow):
         self.commit_typed()
 
         def show(c) -> None:
-            d = ConnectionDialog(c, list(self.project.model.bus_names), self)
+            d = ConnectionDialog(c, list(self.project.model.bus_names), self.props.choices, self)
 
             def submit() -> None:
-                intents = connection.changes(c, d.value)
-                if intents:
-                    d.setEnabled(False)
-                    self._apply_edits(self.tr("Connection of %s.%s") % (c.cls, c.name), intents, answer)
-                else:
+                intents, label = connection.changes(c, d.value), self.tr("Connection of %s.%s") % (c.cls, c.name)
+                if not intents and d.code is None:
                     d.finish(True)
+                    return
+                d.setEnabled(False)
+                if c.cls.lower() == "line":
+                    values = [(i.prop, i.value) for i in intents] + [("linecode", d.code)] * (d.code is not None)
+                    self._apply_edits(label, self._line_edits(c.name, values), answer, self._tell_stays)
+                else:
+                    self._apply_edits(label, intents, answer)
 
             def answer(taken: bool, error: str) -> None:
                 d.setEnabled(True)
@@ -907,13 +911,11 @@ class MainWindow(QMainWindow):
         group, or the name of a bus (of the class "")."""
         made = next((v for p, v, _w in edits if p == MADE), None)            # the geometry and the cable of a line
         typed = [e for e in edits if e[0] != MADE]
-        said = {p.lower(): v for p, v, _w in typed}
         what = [(p or self.tr("Name")) + (f" [w{w}]" if w else "") for p, _v, w in edits]
         names = name if isinstance(name, tuple) else (name,)
         label = (f"{cls} ({len(names)}): " if name is names else self.tr("Bus %s: ") % name if not cls else
                  f"{cls}.{name}." if typed else f"{cls}.{name}: ") + (
             f"{what[0]} = {edits[0][1]}" if len(edits) == len(typed) == 1 else ", ".join(what))
-        found = cable_file.remembered(self.ctl.schema.cls(cables.CLASS)) if made else []
 
         def answer(ok: bool, error: str) -> None:
             error = "" if ok else error or self.tr("OpenDSS did not take these values")
@@ -931,23 +933,24 @@ class MainWindow(QMainWindow):
                 self._on_pick("bus", m.bus_index[name.lower()])
             self.open_properties()
 
-        def build(ops) -> tuple[list, list]:
-            intents = [SetProperty(cls, n, p, v, winding=w) if p else Rename(cls, n, v) if cls else RenameBus(n, v)
-                       for n in names for p, v, w in typed]
-            if cls.lower() == "line" and said.get("linecode"):                # the impedance of the line would go on
-                try:
-                    planner = ops.s.planner()
-                    intents = [x for n in names for x in line_geometry.own(planner, n, but=said)] + intents
-                except PlanError as e:
-                    raise PlanError(why(line_geometry.Why("own", (str(e),)))) from e
-            if made is None:
-                return intents, []
-            f = line_geometry.fill(ops.s, dict.fromkeys(names), made, found, self.ctl.calculator.calculate, said)
-            if not f.codes:
-                raise PlanError(told(f.stays if name is names else [x._replace(name="") for x in f.stays]))
-            return f.intents + intents, f.stays
+        if cls.lower() == "line":
+            self._apply_edits(label, self._line_edits(name, [(p, v) for p, v, _w in typed if p], made,
+                                                      [Rename(cls, name, v) for p, v, _w in typed if not p]), answer, self._tell_stays)
+        else:
+            self._apply_edits(label, [SetProperty(cls, n, p, v, winding=w) if p else Rename(cls, n, v) if cls else RenameBus(n, v)
+                                      for n in names for p, v, w in typed], answer)
 
-        self._apply_edits(label, build, answer, self._tell_stays)
+    def _line_edits(self, name: str | tuple[str, ...], values: list[tuple[str, str]], made: line_geometry.Choice | None = None, more=()):
+        """What was typed for one line, or for several: with the LineCodes of their phases, for ``_apply_edits``."""
+        found, names = cable_file.remembered(self.ctl.schema.cls(cables.CLASS)), name if isinstance(name, tuple) else (name,)
+
+        def build(ops) -> tuple[list, list]:
+            f = line_geometry.edits(ops.s, names, values, made, found, self.ctl.calculator.calculate)
+            if f.stays and not f.intents:
+                raise PlanError(told(f.stays if name is names else [x._replace(name="") for x in f.stays]))
+            return [*f.intents, *more], f.stays
+
+        return build
 
     def edit_values(self) -> None:
         """The lists or matrices of the selected object, in a table."""

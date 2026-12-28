@@ -151,7 +151,7 @@ def test_what_is_missing_or_wrong(qtbot, circuit):
     assert _tells(b) == "The geometry is missing"
     QTest.mouseClick(win.props.ok_button, mouse.LEFT)
     qtbot.waitUntil(lambda: win.props.status.isVisible(), timeout=T)
-    assert win.props.status.text() == "the geometry is missing" and win.props_dock.isVisible() and _script(win) == before
+    assert win.props.status.text() == "The geometry is missing" and win.props_dock.isVisible() and _script(win) == before
     assert not win.messages_dock.isVisible() and b.cable.currentText() == BIG and b.geometry.isEnabled()
     _pick(b.geometry, "n2")
     assert _tells(b) == "The geometry N2 has no neutral" and not win.props.status.isVisible()
@@ -260,11 +260,11 @@ def test_an_impedance_that_the_script_shares(qtbot, circuit):
     b.choose(cable=BIG)
     QTest.mouseClick(win.props.ok_button, mouse.LEFT)
     qtbot.waitUntil(lambda: win.props.status.isVisible(), timeout=T)
-    assert win.props.status.text().startswith("its own impedance stays in the script") and _script(win) == before
+    assert win.props.status.text().startswith("Its own impedance stays in the script") and _script(win) == before
     _type(win, "linecode", "mine")
     QTest.mouseClick(win.props.ok_button, mouse.LEFT)
     qtbot.waitUntil(lambda: win.props.status.isVisible(), timeout=T)
-    assert win.props.status.text().startswith("its own impedance stays in the script") and _script(win) == before
+    assert win.props.status.text().startswith("Its own impedance stays in the script") and _script(win) == before
 
 
 def test_the_window_goes_to_something_else(qtbot, circuit):
@@ -281,7 +281,7 @@ def test_the_window_goes_to_something_else(qtbot, circuit):
     b.choose(geometry="N1")
     win._select_object("Line", "a")
     qtbot.waitUntil(lambda: win.props.current == ("Line", "bc") and win.props.status.isVisible(), timeout=T)
-    assert win.props.status.text() == "the cable is missing" and b.geometry.currentText() == "N1" and _blue(b.geometry)
+    assert win.props.status.text() == "The cable is missing" and b.geometry.currentText() == "N1" and _blue(b.geometry)
     b.choose(cable=THIN)
     _apply(qtbot, win)
     assert _codes(win, "bc", "a") == [f"N1-{THIN}-BC", ""]
@@ -321,7 +321,7 @@ def test_some_of_them_stay(qtbot, circuit):
     b = _open(qtbot, win, "abc", "an", "sw")
     b.choose(geometry="N2")
     b.choose(cable=BIG)
-    assert _tells(b) == f"N2-{BIG}-ABC\nAn: the geometry N2 has no neutral; sw: it is a switch"
+    assert _tells(b) == f"N2-{BIG}-ABC\nan: the geometry N2 has no neutral; sw: it is a switch"
     _apply(qtbot, win)
     assert win.notice.isVisible() and win.notice.text.text() == "Not changed: an: the geometry N2 has no neutral; sw: it is a switch."
     assert _codes(win, "abc", "an", "sw")[:2] == [f"N2-{BIG}-ABC", ""]
@@ -334,6 +334,103 @@ def test_some_of_them_stay(qtbot, circuit):
     QTest.mouseClick(win.props.ok_button, mouse.LEFT)
     qtbot.waitUntil(lambda: win.props.status.isVisible(), timeout=T)
     assert win.props.status.text() == "an: the geometry N2 has no neutral; sw: it is a switch" and _script(win) == before
+
+
+# ------------------------------------------------ the phases and the LineCode
+FULL = "new linecode.full nphases=3 units=km rmatrix=[1 | 0.1 1 | 0.1 0.1 1] xmatrix=[2 | 0.2 2 | 0.2 0.2 2]"
+TWO = "new linecode.two nphases=2 units=km rmatrix=[1 | 0.1 1] xmatrix=[2 | 0.2 2]"
+SEQ = "new linecode.seq nphases=3 units=km r1=0.2 x1=0.4 r0=0.5 x0=1.2"
+OWN = "new line.own phases=3 " + ENDS % ("", "g", "") + " linecode=full length=2 units=km"
+
+
+def test_other_phases_in_the_window(qtbot, circuit):
+    """The LineCode of a geometry and a cable goes with them.  Another one cannot, and it is told before OpenDSS leaves the
+    line with three phases and says nothing."""
+    win = circuit(POLE, FULL, *LINES, OWN)
+    b = _open(qtbot, win, "abc")
+    b.choose(geometry="N1")
+    b.choose(cable=BIG)
+    _apply(qtbot, win)
+    b = _open(qtbot, win, "abc")
+    _type(win, "phases", "2")
+    assert _tells(b) == f"N1-{BIG}-AB" == win.props.value("linecode") and _says(b) == ["N1", BIG, "same cable"]
+    assert not any(map(_blue, b.boxes)) and win.props.pending == [("phases", "2", None)]
+    _apply(qtbot, win)
+    assert _say(win, "Line", "abc", "phases") == "2" and _codes(win, "abc") == [f"N1-{BIG}-AB"]
+    before = _script(win)
+    b = _open(qtbot, win, "own")
+    _type(win, "phases", "2")
+    assert _tells(b) == "The LineCode FULL is for 3 conductor(s), and the line has 2" and win.props.value("linecode") == "full"
+    QTest.mouseClick(win.props.ok_button, mouse.LEFT)
+    qtbot.waitUntil(lambda: win.props.status.isVisible(), timeout=T)
+    assert win.props.status.text() == _tells(b) and _script(win) == before and win.props.pending == [("phases", "2", None)]
+    b.choose(geometry="N1")                                                     # and now it can
+    b.choose(cable=BIG)
+    _apply(qtbot, win)
+    assert [_say(win, "Line", "own", p) for p in ("phases", "length", "units")] == ["2", "2", "km"] and _codes(win, "own") == [f"N1-{BIG}-AB"]
+
+
+def test_a_line_code_of_another_number_of_conductors(qtbot, circuit):
+    """It is not in the list.  Typed for several lines, it goes to the ones that can have it."""
+    win = circuit(FULL, TWO, SEQ, *LINES)
+    t = win.props.table
+    b = _open(qtbot, win, "bc")
+    assert t.serve == {"linecode": {"two", "seq"}}
+    _type(win, "phases", "3")
+    assert t.serve == {"linecode": {"full", "seq"}}
+    win.props.discard()
+    _type(win, "linecode", "full")
+    assert _tells(b) == "The LineCode FULL is for 3 conductor(s), and the line has 2" and win.props.pending == [("linecode", "full", None)]
+    win.props.discard()
+    assert _tells(b) == ""
+    b = _open(qtbot, win, "abc", "bc", "an")
+    assert t.serve == {"linecode": {"full", "two", "seq"}}
+    _type(win, "linecode", "two")
+    assert _tells(b) == "abc: the LineCode TWO is for 2 conductor(s), and the line has 3"
+    _apply(qtbot, win)
+    assert _codes(win, "abc", "bc", "an") == ["", "TWO", "TWO"] and [_say(win, "Line", n, "phases") for n in ("abc", "bc", "an")] == ["3", "2", "2"]
+    assert win.notice.text.text() == "Not changed: abc: the LineCode TWO is for 2 conductor(s), and the line has 3."
+    b = _open(qtbot, win, "a")
+    _type(win, "linecode", "seq")                                               # one for any number of phases
+    assert _tells(b) == ""
+    _apply(qtbot, win)
+    assert _codes(win, "a") == ["SEQ"] and _say(win, "Line", "a", "phases") == "1"
+
+
+def test_a_line_code_typed_right_after_ok(qtbot, circuit, monkeypatch):
+    """What OK sent is shown until the values of the circuit come, but not over what is typed after it."""
+    win, said = circuit(POLE, TWO, *LINES), []
+    b = _open(qtbot, win, "abc")
+    b.choose(geometry="N1")
+    b.choose(cable=BIG)
+    real = win.props.finished
+
+    def finished(*answer) -> bool:
+        taken = real(*answer)
+        said.append(win.props.value("linecode"))
+        win.props.set_value("linecode", "two")
+        said.extend([win.props.value("linecode"), _tells(b)])
+        return taken
+
+    monkeypatch.setattr(win.props, "finished", finished)
+    win.props.flush()
+    qtbot.waitUntil(lambda: bool(said), timeout=T)
+    assert said == [f"N1-{BIG}-ABC", "two", "The LineCode TWO is for 2 conductor(s), and the line has 3"]
+
+
+def test_a_property_that_is_emptied(qtbot, circuit):
+    """It goes out of the script.  With linecode="" OpenDSS did not read the rest of the line."""
+    win = circuit(FULL, OWN, "new load.x bus1=g kv=13.8 daily=default kw=100 conn=delta")
+    _open(qtbot, win, "own")
+    win.props.set_value("linecode", "")
+    _apply(qtbot, win)
+    assert [_say(win, "Line", "own", p) for p in ("linecode", "length", "units")] == ["", "2", "km"]
+    assert _script(win)[-2] == OWN.replace(" linecode=full", "")
+    win._select_object("Load", "x")
+    _shows(qtbot, win, "Load", "x")
+    win.props.set_value("daily", "")
+    _apply(qtbot, win)
+    assert [_say(win, "Load", "x", p).lower() for p in ("daily", "kv", "kw", "conn")] == ["", "13.8", "100", "delta"]
 
 
 # --------------------------------------------------------------- the lists

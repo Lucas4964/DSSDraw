@@ -286,7 +286,7 @@ def test_opened_again_it_is_the_same(open_script, side, found, rho, earth):
     s = open_script(BIG_LINE, "Solve")
     m = _create(s, side, found, _pole(), rho, earth)
     known = arr.read_circuit(s)
-    assert known.geometries == {"pole": ("POLE", 3, True)} and known.codes == {"pole": ("POLE", 3, "km")}
+    assert known.geometries == {"pole": ("POLE", 3, True)} and known.codes == {"pole": ("POLE", 3, "km", False)}
     o = arr.open_one(s, "pole")
     assert o.arrangement == Arrangement("POLE", tuple(_pole().ordered())) and list(known.wires) == ["336_ca_nexans", "1/0_ca_nexans"]
     assert [(c.phase, c.x, c.y) for c in o.arrangement.conductors] == [("A", "-0.6", "9"), ("B", "0", "9.2"), ("C", "0.6", "9"), ("N", "0", "7.2")]

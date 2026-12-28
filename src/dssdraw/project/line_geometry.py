@@ -17,7 +17,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from collections.abc import Callable, Container, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -25,7 +25,7 @@ from ..model.circuit import nodes_of
 from . import arrangement as arr
 from .arrangement import LETTERS, METRES, Arrangement, Conductor
 from .cables import Cable, capitals, rows_of, typed
-from .connection import letters_of
+from .connection import NODES, letters_of
 from .planner import Create, Delete, EditPlanner, PlanError, SetProperty, Unset
 from .renaming import Rename
 from .session import ProjectSession
@@ -38,6 +38,7 @@ RHO, EARTH = "100", arr.EARTH[0]                    # of the LineCodes that are 
 OWN = ("r1", "x1", "r0", "x0", "C1", "C0", "B1", "B0", "rmatrix", "xmatrix", "cmatrix", "geometry", "spacing", "wires",
        "cncables", "tscables", "conductors")
 _AMPS = ("normamps", "emergamps")
+_ASKED = ("bus1", "phases", "switch", "linecode")   # the properties of ``Line``
 _ANY = arr.Wire("any", (("Rac", "1"), ("radius", "0.5"), ("radunits", "mm")), True)       # to check a geometry without cables
 _COLUMNS = {"name": "name", "nome": "name", "phase": "phase", "fase": "phase", "x": "x", "y": "y"}
 
@@ -120,14 +121,22 @@ class Line(NamedTuple):
     switch: str = "No"
     code: str = ""
 
+    @classmethod
+    def on(cls, letters: str) -> "Line":
+        """One that is being drawn on these conductors."""
+        return cls(".".join(["", *(NODES[c] for c in letters)]), str(len(letters)))
+
+    @property
+    def conductors(self) -> int:
+        """0: somebody is typing it."""
+        value = number(self.phases)
+        return int(float(value)) if value is not None else 0
+
     @property
     def letters(self) -> str:
         """Of its conductors, in the order of its nodes ("BC", "ABCN"); "" if one of them has no place in a geometry."""
-        try:
-            n = int(float(self.phases))
-        except ValueError:                          # (somebody is typing it)
-            return ""
-        letters = letters_of(nodes_of(self.bus, n)) or ""
+        n = self.conductors
+        letters = letters_of(nodes_of(self.bus, n)[:n]) or ""
         return letters if len(letters) == n and letters.rstrip("N") and "N" not in letters[:-1] else ""
 
 
@@ -165,18 +174,17 @@ class Choices:
         made = {(self.made_of(c) or ("", "", ""))[:3] for c in set(codes)}
         return Choice(*(one.pop() if len(one) == 1 else None for one in map(set, zip(*made))))
 
-    def of(self, line: Line, choice: Choice, letters: str | None = None) -> Arrangement | Why:
-        """The LineCode of this line, on its phases or on these ones."""
+    def of(self, line: Line, choice: Choice) -> Arrangement | Why:
+        """The LineCode of this line, on its phases."""
         has = self.made_of(line.code) or ("", "", "")
         geometry, cable, neutral = (b if a is None else a for a, b in zip(choice, has))
-        letters = line.letters if letters is None else letters
         if line.switch[:1].lower() in ("y", "t"):
             return Why("switch")
-        if not letters:
+        if not line.letters:
             return Why("nodes", (line.bus, line.phases))
         if not geometry or not cable:
             return Why("no cable" if geometry else "no geometry")
-        return self.named(geometry, cable, neutral, letters)
+        return self.named(geometry, cable, neutral, line.letters)
 
     def named(self, geometry: str, cable: str, neutral: str, letters: str) -> Arrangement | Why:
         if geometry.lower() not in self.geometries:
@@ -189,6 +197,27 @@ class Choices:
             return a
         n = self.codes.get(a.name.lower(), ("", len(letters)))[1]
         return a if n == len(letters) else Why("taken", (a.name, str(n)))
+
+    def fits(self, code: str, conductors: int) -> bool:
+        """Whether a line with so many can have this LineCode, and go on having so many."""
+        c = self.codes.get(code.lower())
+        return c is None or not conductors or c.conductors == conductors or c.free
+
+    def misfit(self, line: Line) -> Why | None:
+        """Why the line cannot have the LineCode that it says."""
+        return None if self.fits(line.code, line.conductors) else Why("conductors", (
+            self.codes[line.code.lower()].name, str(self.codes[line.code.lower()].conductors), str(line.conductors)))
+
+    def follow(self, was: Line, now: Line) -> Arrangement | Why | None:
+        """What takes the place of the LineCode of a line when its phases or its nodes change: the one of the same geometry
+        and cable on them, or why it cannot go on with the one it has.  None: it can."""
+        if (was.conductors, was.letters) == (now.conductors, now.letters):
+            return None
+        wrong = self.misfit(now)
+        if self.made_of(now.code) is None:
+            return wrong
+        a = self.of(now, Choice())
+        return a if (wrong is not None if isinstance(a, Why) else a.name.lower() != now.code.lower()) else None
 
 
 # ------------------------------------------------------------- to the lines
@@ -246,7 +275,7 @@ def own(planner: EditPlanner, line: str, current: bool = False, but: Container[s
     """What takes out of the script the impedance that a line has of its own, and its ``current``.  ``but``: what stays, in
     small letters.  PlanError if the script does not say it in a way that can be taken out."""
     props = tuple(p for p in OWN + _AMPS * current if p.lower() not in but and planner.writers.writers(f"Line.{line}", p))
-    out = [Unset("Line", line, props)] * bool(props)
+    out = [Unset("Line", line, props, force=True)] * bool(props)
     for it in out:
         planner.plan(it)
     return out
@@ -260,28 +289,28 @@ def _unit(planner: EditPlanner, line: str, unit: str, of_code: str) -> str:
     return "" if unit not in ("", "none") else of_code if of_code not in ("", "none") else "km"
 
 
-def fill(s: ProjectSession, lines: dict[str, str | None], choice: Choice, found: Iterable[Cable],
-         calculate: Calculate, said: Mapping[str, str] | None = None) -> Filled:
+def fill(s: ProjectSession, lines: Sequence[str], choice: Choice, found: Iterable[Cable], calculate: Calculate,
+         said: Mapping[str, str] | None = None, keep: bool = False) -> Filled:
     """(session thread)  Give these lines the LineCode of a geometry and a cable, on the phases of each one.
 
-    ``lines``: by name, the letters that each one is going to have ("BC"), or None for the ones it has.  ``found``: the
-    cables of the file, for the ones that the circuit does not have.  A LineCode that is in the circuit is taken as it
-    is.  The lines lose the impedance of their own, and the current if the cable says one.  ``said``: what the same edit
-    writes in all of them, by property in small letters; it goes after these intents."""
+    ``found``: the cables of the file, for the ones that the circuit does not have.  A LineCode that is in the circuit is
+    taken as it is.  The lines lose the impedance of their own, and the current if the cable says one, unless they
+    ``keep`` them.  ``said``: what the same edit writes in all of them, by property in small letters; it goes after these
+    intents."""
     codes, planner, said = _Codes(s, found), s.planner(), said or {}
-    asked = "bus1", "phases", "switch", "linecode", "units"
+    asked = *_ASKED, "units"
     now = {line: [said.get(p, v) for p, v in zip(asked, values)]
            for line, values in s.engine.call("class_values", "Line", asked, tuple(lines)).items()}
     of: dict[str, tuple[Arrangement, list[Unset]]] = {}
     new: dict[str, Arrangement] = {}
     stays: list[Stays] = []
-    for line, letters in lines.items():
+    for line in lines:
         if line not in now:
             raise PlanError(f"Line.{line} does not exist")
-        a = codes.of(Line(*now[line][:4]), choice, letters)
+        a = codes.of(Line(*now[line][:4]), choice)
         if not isinstance(a, Why):
             try:
-                of[line] = a, own(planner, line, codes.current(a), said)
+                of[line] = a, [] if keep else own(planner, line, codes.current(a), said)
                 if not codes.has(a):
                     new[a.name.lower()] = a
                 continue
@@ -302,12 +331,83 @@ def fill(s: ProjectSession, lines: dict[str, str | None], choice: Choice, found:
     return Filled(intents, {line: a.name for line, (a, _u) in of.items() if line not in left}, stays)
 
 
+def edits(s: ProjectSession, lines: Sequence[str], values: Sequence[tuple[str, str]], choice: Choice | None,
+          found: Iterable[Cable], calculate: Calculate) -> Filled:
+    """(session thread)  Write what somebody typed for all of these lines, and keep the phases and the LineCode of each one
+    in agreement: OpenDSS goes by the last of the two in the script, and says nothing.
+
+    ``values``: (property, value).  ``choice``: the geometry and the cable, if they were chosen.  These, or a LineCode among
+    the values, take the place of the impedance that a line has of its own; a line that cannot have them stays with what it
+    has.  With other phases or nodes, a line that was made of a geometry and a cable gets their LineCode on the new ones; if
+    one of the lines cannot go on with the one that it has, nothing is written: there are no intents."""
+    said = {p.lower(): v.strip() for p, v in values}
+    moved, code = bool(said.keys() & {"phases", "bus1"}), said.get("linecode")
+    got, last = Filled([], {}, []), {}
+    if choice is not None:
+        got = fill(s, lines, choice, found, calculate, said)
+    elif code or moved and code is None:
+        got, last = _agree(s, lines, said, found, calculate)
+    if got.stays and (moved or not got.codes):
+        return Filled([], {}, got.stays)
+    intents = list(got.intents)
+    for n in lines:
+        intents += [SetProperty("Line", n, p, v) for p, v in values
+                    if not (p.lower() == "linecode" and code or p.lower() == "phases" and n in last)]
+        intents += last.get(n, [])
+    return Filled(intents, got.codes, got.stays)
+
+
+def _agree(s: ProjectSession, lines: Sequence[str], said: Mapping[str, str], found: Iterable[Cable], calculate: Calculate) -> \
+        tuple[Filled, dict[str, list]]:
+    """The LineCode that somebody types for these lines, or the ones that go with their new phases; and, for a line whose
+    LineCode is for any number of phases and would change them, what writes its phases after it."""
+    codes, planner = _Codes(s, found), s.planner()
+    asked, code = tuple(lines), said.get("linecode")
+    was = {n: Line(*v) for n, v in s.engine.call("class_values", "Line", _ASKED, asked).items()}
+    now = {n: x._replace(**{f: said[p] for f, p in zip(Line._fields, _ASKED) if p in said}) for n, x in was.items()}
+    intents, given, stays, again, last = [], {}, [], [], {}
+    for n in lines:
+        a = codes.misfit(now[n]) if code else codes.follow(was[n], now[n])
+        if a is None and code:
+            try:
+                intents += [*own(planner, n, but=said), SetProperty("Line", n, "linecode", code)]
+                given[n] = code
+            except PlanError as e:
+                a = Why("own", (str(e),))
+        if isinstance(a, Why):
+            stays.append(Stays(n, a))
+        elif a is not None:
+            again.append(n)
+        elif (c := codes.codes.get(now[n].code.lower())) is not None and c.conductors != now[n].conductors:
+            if after := _phases_after(planner, n, now[n].conductors):
+                last[n] = after
+    if again and not stays:
+        f = fill(s, again, Choice(), found, calculate, said, keep=True)
+        intents, given, stays = f.intents, f.codes, f.stays
+    return Filled(intents, given, stays), last
+
+
+def _phases_after(planner: EditPlanner, line: str, phases: int) -> list:
+    """Nothing if the script has them there already."""
+    w, code = (planner.writers.last(f"Line.{line}", p) for p in ("phases", "linecode"))
+    if w is not None and code is not None and w.kind == code.kind == TOKEN and (w.stmt, w.tok) > (code.stmt, code.tok):
+        return []
+    out = [SetProperty("Line", line, "phases", str(phases), anew=True)]
+    if w is not None:
+        try:
+            planner.plan(old := Unset("Line", line, ("phases",)))
+            return [old, *out]
+        except PlanError:
+            pass                                    # it is there twice, and the last one counts
+    return out
+
+
 def for_new(s: ProjectSession, letters: str, choice: Choice, found: Iterable[Cable], calculate: Calculate) -> \
         tuple[list[Create], tuple[tuple[str, str], ...], Why | None]:
     """(session thread)  For a line that is being drawn on these phases: what goes in the circuit before it, its
     properties, and why there are none."""
     codes = _Codes(s, found)
-    a = codes.of(Line("", ""), choice, letters)
+    a = codes.of(Line.on(letters), choice)
     if isinstance(a, Why):
         return [], (), a
     made, failed = ([], {}) if codes.has(a) else codes.make([(a, RHO)], calculate)
@@ -328,8 +428,7 @@ def changes(s: ProjectSession, edited: list[tuple[str, Arrangement]], calculate:
     was = {old.lower() for old, _g in edited}
     intents: list = [Delete(CLASS, g.name) for low, g in codes.geometries.items() if low not in was]
     names, again, stays = [], [], []
-    derived = [(name, m) for name, _n, _unit in codes.known.codes.values()
-               if (m := codes.made_of(name)) is not None]
+    derived = [(c.name, m) for c in codes.known.codes.values() if (m := codes.made_of(c.name)) is not None]
     for old, g in edited:
         before = codes.geometries.get(old.lower())
         if before is None:

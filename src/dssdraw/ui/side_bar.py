@@ -127,7 +127,7 @@ class SelectionPage(QWidget):
             self._sync()
 
     def _arranged(self, made: Choice) -> Arrangement | Why:
-        return self._choices.of(Line("", ""), made, self._letters)
+        return self._choices.of(Line.on(self._letters), made)
 
     def _code_of(self, made: Choice) -> str:
         a = self._arranged(made)
@@ -150,12 +150,12 @@ class SelectionPage(QWidget):
     def line_props(self) -> tuple[tuple[str, str], ...]:
         """What the next line gets from one of the circuit: with its unit, because the length would be in the one of the
         LineCode."""
-        name, _n, unit = self._choices.codes.get(self.line_code.lower(), ("", 0, ""))
-        return ((("linecode", name),) + ((("units", unit),) if unit not in ("", "none") else ())) if name else ()
+        c = self._choices.codes.get(self.line_code.lower())
+        return () if c is None else (("linecode", c.name),) + (("units", c.unit),) * (c.unit not in ("", "none"))
 
     def _sync(self) -> None:
         self.code.clear()
-        self.code.addItems(["", *(name for name, n, _unit in self._choices.codes.values() if n == len(self._letters))])
+        self.code.addItems(["", *(c.name for c in self._choices.codes.values() if c.conductors == len(self._letters))])
         self.code.set_text(self.line_code)
         tip = self.tr("LineCode of the next lines: the one of the geometry and the cable, or one of the list, which has those with "
                       "as many conductors as the letters that are on, among A, B, C and N")

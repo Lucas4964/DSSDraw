@@ -111,7 +111,14 @@ def _apply(s: ProjectSession, intents, label="Geometry and cable"):
 
 
 def _fill(s, lines, choice, found, calculate) -> geo.Filled:
-    f = geo.fill(s, lines if isinstance(lines, dict) else dict.fromkeys(lines), choice, found, calculate)
+    f = geo.fill(s, lines, choice, found, calculate)
+    if f.intents:
+        _apply(s, f.intents)
+    return f
+
+
+def _write(s, lines, values: dict[str, str], found, calculate, choice=None) -> geo.Filled:
+    f = geo.edits(s, lines, list(values.items()), choice, found, calculate)
     if f.intents:
         _apply(s, f.intents)
     return f
@@ -253,12 +260,12 @@ def test_what_the_same_edit_writes(open_script, found, calculate):
     """Phases, switch, unit and current that somebody types together: they count, and they stay."""
     s = open_script(POLE, _line("ABC", "r1=0.3 normamps=77", name="l"), "Solve")
     said = {"bus1": "sourcebus.3.1", "phases": "2", "normamps": "88", "units": "ft"}
-    f = geo.fill(s, {"l": None}, Choice("N1", BIG), found, calculate, said)
-    assert f.codes == {"l": f"N1-{BIG}-CA"} and Unset("Line", "l", ("r1",)) in f.intents
+    f = geo.fill(s, ["l"], Choice("N1", BIG), found, calculate, said)
+    assert f.codes == {"l": f"N1-{BIG}-CA"} and Unset("Line", "l", ("r1",), force=True) in f.intents
     assert SetProperty("Line", "l", "units", "km") not in f.intents
     _apply(s, f.intents + [SetProperty("Line", "l", p, v) for p, v in {**said, "bus2": "b.3.1"}.items()])
     assert _values(s, "l", "linecode", "phases", "normamps", "units") == [f"n1-{BIG}-ca".lower(), "2", "88", "ft"]
-    f = geo.fill(s, {"l": None}, Choice("N1", BIG), found, calculate, {"switch": "yes"})
+    f = geo.fill(s, ["l"], Choice("N1", BIG), found, calculate, {"switch": "yes"})
     assert f.stays == [geo.Stays("l", Why("switch"))]
 
 
@@ -323,7 +330,7 @@ def test_the_lines_that_stay(open_script, found, calculate):
     f = _fill(s, ["sw", "good", "five"], one, found, calculate)                       # the others get theirs
     assert f.codes.keys() == {"good"} and [x.name for x in f.stays] == ["sw", "five"]
     with pytest.raises(PlanError, match="does not exist"):
-        geo.fill(s, {"nobody": None}, one, found, calculate)
+        geo.fill(s, ["nobody"], one, found, calculate)
 
 
 def test_places_that_do_not_serve(open_script, found, calculate):
@@ -337,7 +344,7 @@ def test_places_that_do_not_serve(open_script, found, calculate):
 
 def test_opendss_does_not_calculate(open_script, found):
     s = open_script(POLE, _line("A"), _line("BC", name="m"), "Solve")
-    f = geo.fill(s, {"l": None, "m": None}, Choice("N1", BIG), found, lambda cases: ["no", "neither"])
+    f = geo.fill(s, ["l", "m"], Choice("N1", BIG), found, lambda cases: ["no", "neither"])
     assert not f.intents and not f.codes and [x.why for x in f.stays] == [Why("engine", ("no",)), Why("engine", ("neither",))]
 
 
@@ -351,16 +358,85 @@ def test_a_line_code_written_below_the_lines(open_script, found, calculate):
     assert heads.index(f"LineCode.N1-{BIG}-ABC") < heads.index("Line.a")
 
 
-def test_other_phases_in_the_same_edit(open_script, found, calculate):
+# ------------------------------------------------- the phases and the LineCode
+SEQ = "New LineCode.seq nphases=3 units=km r1=0.2 x1=0.4 r0=0.5 x0=1.2 c1=10 c0=5 normamps=300"
+FULL = "New LineCode.full nphases=3 units=km rmatrix=[1 | 0.1 1 | 0.1 0.1 1] xmatrix=[2 | 0.2 2 | 0.2 0.2 2]"
+TWO = "New LineCode.two nphases=2 units=ft rmatrix=[1 | 0.1 1] xmatrix=[2 | 0.2 2] normamps=200"
+ONE = "New LineCode.one nphases=1 units=km r1=0.3 x1=0.5"
+
+
+def _reconnect(s, letters: str, line: str = "l") -> dict[str, str]:
+    """What the Connection window writes for these phases."""
+    c = connection.read(s, "Line", line)
+    return {i.prop: i.value for i in connection.changes(c, c.with_letters(0, letters))}
+
+
+def test_other_phases_of_one_that_they_made(open_script, found, calculate):
+    """The same geometry and cable, on the new ones; what somebody wrote of the line stays."""
     s = open_script(POLE, _line("ABC"), "Solve")
     _fill(s, ["l"], Choice("N1", BIG, NEUTRAL), found, calculate)
+    s.apply([SetProperty("Line", "l", "normamps", "77")], "x")
     for letters in ("BC", "A", "CA", "ABCN", "ABC"):
-        c = connection.read(s, "Line", "l")
-        f = geo.fill(s, {"l": letters}, Choice(), found, calculate)
-        assert f.codes == {"l": f"N1-{BIG}+{NEUTRAL}-{letters}"}
-        _apply(s, [*connection.changes(c, c.with_letters(0, letters)), *f.intents], "Connection")
-        assert _values(s, "l", "phases", "linecode") == [str(len(letters)), f"n1-{BIG}+{NEUTRAL}-{letters}".lower()]
+        f = _write(s, ["l"], _reconnect(s, letters), found, calculate)
+        assert f.codes == {"l": f"N1-{BIG}+{NEUTRAL}-{letters}"} and not f.stays
+        assert _values(s, "l", "phases", "linecode", "normamps") == [str(len(letters)), f"n1-{BIG}+{NEUTRAL}-{letters}".lower(), "77"]
         assert connection.read(s, "Line", "l").letters(0) == connection.read(s, "Line", "l").letters(1) == letters
+        assert arr.apart(_per_km(s, "l"), _by_hand(calculate, found, letters.rstrip("N"), neutral=NEUTRAL, keep="N" in letters)) < 2e-5 or letters == "CA"
+    f = _write(s, ["l"], {"bus1": "sourcebus.1.2.3", "length": "2"}, found, calculate)                 # they are the same
+    assert not f.codes and _values(s, "l", "linecode", "length") == [f"n1-{BIG}+{NEUTRAL}-abc".lower(), "2"]
+
+
+def test_other_phases_of_one_that_nobody_knows(open_script, found, calculate):
+    """OpenDSS would go on with three phases, or refuse the edit without saying why: nothing is written."""
+    s = open_script(POLE, FULL, _line("ABC", "linecode=full", name="full"), _line("ABC", name="made"), _line("ABC", name="none"), "Solve")
+    _fill(s, ["made"], Choice("N1", BIG), found, calculate)
+    before = _script(s)
+    for lines in (["full"], ["made", "full"]):
+        assert _write(s, lines, {"phases": "2"}, found, calculate) == geo.Filled([], {}, [geo.Stays("full", Why("conductors", ("FULL", "3", "2")))])
+    f = _write(s, ["made"], _reconnect(s, "ABCN", "made") | {"bus1": "sourcebus.1.2.3.5"}, found, calculate)
+    assert not f.intents and [x.why.what for x in f.stays] == ["nodes"] and _script(s) == before
+    assert _write(s, ["none", "made"], {"phases": "2"}, found, calculate).codes == {"made": f"N1-{BIG}-AB"}
+    assert _values(s, "none", "phases", "linecode") == ["2", ""] and _values(s, "made", "phases") == ["2"]
+    f = _write(s, ["full"], {"phases": "3", "bus1": "sourcebus.3.2.1"}, found, calculate)               # it is for any three
+    assert f.intents and _values(s, "full", "phases", "linecode", "bus1") == ["3", "full", "sourcebus.3.2.1"]
+
+
+def test_a_line_code_of_another_number_of_phases(open_script, found, calculate):
+    """It goes to the lines that can have it, in the place of the impedance of their own."""
+    s = open_script(FULL, TWO, SEQ, ONE, _line("ABC", "linecode=full length=3", name="abc"), _line("BC", "r1=9 x1=9 length=3", name="bc"),
+                    _line("AN", "length=3", name="an"), _line("A", name="a"), "New Line.like like=bc bus2=c.2.3", "Solve")
+    f = _write(s, ["abc", "bc", "an", "like"], {"linecode": "two", "length": "4"}, found, calculate)
+    assert f.codes == dict.fromkeys(["bc", "an", "like"], "two") and f.stays == [geo.Stays("abc", Why("conductors", ("TWO", "2", "3")))]
+    assert [_values(s, n, "linecode", "phases", "length") for n in ("abc", "bc", "an")] == [["full", "3", "4"], ["two", "2", "4"], ["two", "2", "4"]]
+    assert not any("r1=9" in ln for ln in _script(s)) and len({_values(s, n, "rmatrix")[0] for n in ("bc", "an", "like")}) == 1
+    before = _script(s)
+    for lines, code in ((["abc"], "two"), (["abc"], "one"), (["a"], "full"), (["a", "bc"], "full")):
+        f = _write(s, lines, {"linecode": code, "length": "5"}, found, calculate)
+        assert not f.intents and [x.name for x in f.stays] == lines and _script(s) == before
+    f = _write(s, ["abc"], {"linecode": "two"} | _reconnect(s, "CA", "abc"), found, calculate)          # with the phases that it is for
+    assert f.codes == {"abc": "two"} and _values(s, "abc", "linecode", "phases", "bus1") == ["two", "2", "sourcebus.3.1"]
+
+
+@pytest.mark.parametrize("text", ["phases=3 %s linecode=seq", "%s linecode=seq", "linecode=seq phases=3 %s", "phases=3 %s\r\n~ linecode=seq"])
+def test_a_line_code_for_any_number_of_phases(open_script, found, calculate, text):
+    """One that r1, x1, r0 and x0 give.  The phases go after it, or OpenDSS takes the ones of the LineCode."""
+    s = open_script(SEQ, SEQ.replace(".seq", ".other").replace("r1=0.2", "r1=0.25"),
+                    "New Line.l " + text.replace("linecode=seq", "linecode=seq length=2 units=km") % (ENDS % ("", "")), "Solve")
+    for letters, r in (("BC", "[0.3 |0.1 0.3 ]"), ("A", "[0.2 ]"), ("ABC", "[0.3 |0.1 0.3 |0.1 0.1 0.3 ]")):
+        assert not _write(s, ["l"], _reconnect(s, letters), found, calculate).stays
+        assert _values(s, "l", "phases", "linecode", "rmatrix", "length", "units") == [str(len(letters)), "seq", r, "2", "km"]
+        assert connection.read(s, "Line", "l").letters(1) == letters
+    _write(s, ["l"], _reconnect(s, "B"), found, calculate)
+    assert _write(s, ["l"], {"linecode": "other"}, found, calculate).codes == {"l": "other"}
+    assert _values(s, "l", "phases", "linecode", "r1") == ["1", "other", "0.25"]
+
+
+def test_a_line_without_a_line_code(open_script, found, calculate):
+    """The property goes out of the script: OpenDSS stops reading the line at an empty value."""
+    s = open_script(FULL, _line("ABC", "linecode=full length=2 units=km"), "Solve")
+    f = _write(s, ["l"], {"linecode": ""} | _reconnect(s, "BC"), found, calculate)
+    assert not f.stays and _values(s, "l", "linecode", "phases", "length", "units", "r1") == ["", "2", "2", "km", "0.058"]
+    assert "linecode" not in _script(s)[-2]
 
 
 def test_a_line_that_is_being_drawn(open_script, found, calculate):

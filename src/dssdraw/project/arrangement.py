@@ -101,13 +101,22 @@ class Problem(NamedTuple):
 
 
 # --------------------------------------------------------------- the circuit
-Codes = dict[str, tuple[str, int, str]]             # the LineCodes, by name in small letters: name, conductors, unit
+class Code(NamedTuple):
+    """A LineCode.  ``free``: r1, x1, r0 and x0 give it, and a line takes them for any number of phases, if it says how many
+    after the LineCode.  (Of one for a single phase OpenDSS only takes r1 and x1.)"""
+    name: str
+    conductors: int
+    unit: str
+    free: bool = False
+
+
+Codes = dict[str, Code]                             # those of the circuit, by name in small letters
 
 
 def line_codes(s: ProjectSession) -> Codes:
     """(session thread)"""
-    return {n.lower(): (capitals(n), int(v[0]), v[1].lower())
-            for n, v in s.engine.call("class_values", "LineCode", ("nphases", "units")).items()}
+    return {n.lower(): Code(capitals(n), int(v[0]), v[1].lower(), int(v[0]) > 1 and number(v[2]) is not None)
+            for n, v in s.engine.call("class_values", "LineCode", ("nphases", "units", "r1")).items()}
 
 
 @dataclass(frozen=True)
@@ -209,7 +218,7 @@ def clash(a: Arrangement, known: Known) -> Problem | None:
     if not valid_name(a.name):
         return Problem(-1, -1, "name", a.name)
     n, low = len(a.phases), a.name.lower()
-    _name, conductors, unit = known.codes.get(low, ("", n, "km"))
+    _name, conductors, unit, _free = known.codes.get(low, Code("", n, "km"))
     if conductors != n or known.geometries.get(low, ("", n))[1] != n:
         return Problem(-1, -1, "other phases", str(conductors if conductors != n else known.geometries[low][1]))
     if unit != "km":                                 # a line without a unit counts its length in the one of the LineCode

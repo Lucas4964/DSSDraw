@@ -1,4 +1,5 @@
-"""The connection of an element: bus, phases, wye or delta and kV of each terminal or winding."""
+"""The connection of an element: bus, phases, wye or delta and kV of each terminal or winding, and the LineCode
+that a line has on other phases."""
 
 from __future__ import annotations
 
@@ -8,8 +9,12 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QSpinBox
 
 from ..project.connection import IN_BUS, TWO_ENDS, Connection
+from ..project.line_geometry import Choices, Line, Stays, Why
 from ..project.tables import number
+from . import theme
 from .dialog import Dialog
+from .line_boxes import told
+from .search_box import SearchBox
 
 _ALIASES = {"y", "ln", "ll"}                    # other names of wye and delta
 
@@ -26,12 +31,14 @@ class _Row:
 
 
 class ConnectionDialog(Dialog):
-    """The connection as it is in the window is ``value``."""
+    """The connection as it is in the window is ``value``, and ``code`` the LineCode that somebody chose for a line:
+    "" is none, and None the one that goes with its phases."""
 
-    def __init__(self, connection: Connection, buses: list[str], parent=None):
+    def __init__(self, connection: Connection, buses: list[str], choices: Choices, parent=None):
         super().__init__("connection", parent)
         self.setWindowTitle(self.tr("Connection: %s.%s") % (connection.cls, connection.name))
         self.old = self.value = connection
+        self.choices, self.code = choices, None
         self._filling = False
         winding = connection.ends[0].winding is not None
         grid = QGridLayout()
@@ -83,9 +90,17 @@ class ConnectionDialog(Dialog):
         count.addWidget(QLabel(self.tr("Number of phases")))
         count.addWidget(self.phases)
         count.addStretch(1)
+        self.codes, self.code_label = SearchBox(), QLabel(self.tr("Line code"))
+        self.codes.setToolTip(self.tr("The LineCodes for as many conductors as the line has now"))
+        self.codes.lineEdit().setPlaceholderText(self.tr("choose one"))
+        self.codes.chosen.connect(lambda _name: self._on_code())
+        self.codes.lineEdit().editingFinished.connect(self._on_code)
+        line = QHBoxLayout()
+        line.addWidget(self.code_label)
+        line.addWidget(self.codes, 1)
         self.note = QLabel(wordWrap=True)
         self.note.setMinimumWidth(420)
-        self.fill(grid, count, self.note)
+        self.fill(grid, count, line, self.note)
         self._show()
 
     # ------------------------------------------------------------ changes
@@ -106,6 +121,16 @@ class ConnectionDialog(Dialog):
         if not self._filling:
             self.value = self.value.with_phases(phases)
             self._show()
+
+    def _on_code(self) -> None:
+        """One of the list; anything else goes back to what it was."""
+        text = self.codes.currentText().strip()
+        if self.codes.isHidden() or text.lower() not in (n.lower() for n in self.codes.names()):
+            self._show()
+            return
+        code = "" if text == self.tr("none") else text
+        self.code = None if code == self._goes_on() else code
+        self._show()
 
     def _change(self, k: int, **values) -> None:
         if not self._filling:
@@ -133,10 +158,38 @@ class ConnectionDialog(Dialog):
             if row.kv is not None and row.kv is not focus:
                 row.kv.setText(end.kv)
         self.phases.setValue(v.phases)
+        self._show_code()
         self._filling = False
         self.note.setText(self._describe())
         self.say(self.wrong())
         self.ok.setEnabled(not self.wrong())
+
+    def _follow(self):
+        """What takes the place of the LineCode of a line on these phases, or why it cannot go on.  None: it can."""
+        def line(c: Connection) -> Line:
+            return Line(c.ends[0].spec, str(c.phases), "Yes" if c.switch else "No", c.code)
+
+        return self.choices.follow(line(self.old), line(self.value)) if self.old.code else None
+
+    def _goes_on(self) -> str | None:
+        """The LineCode that the geometry and the cable of the line give on these phases; None: somebody has to choose."""
+        a = self._follow()
+        return None if a is None or isinstance(a, Why) else a.name
+
+    def _show_code(self) -> None:
+        """It is there when the LineCode of the line changes with the phases."""
+        shown, n = self._follow() is not None, self.value.phases
+        if not shown or self.code and not self.choices.fits(self.code, n):       # it was chosen for other phases
+            self.code = None
+        for w in (self.code_label, self.codes):
+            w.setVisible(shown)
+        if not shown:
+            return
+        made = self._goes_on()
+        names = [c.name for low, c in self.choices.codes.items() if self.choices.fits(low, n)]
+        self.codes.set_names([self.tr("none"), *[made] * (made is not None and made not in names), *names])
+        self.codes.set_text(self.tr("none") if self.code == "" else self.code or made or "")
+        self.codes.setStyleSheet(f"color: {theme.TYPED}; font-weight: bold" if self.codes.currentText() else "")
 
     def _describe(self) -> str:
         """In words, where a table of nodes says little."""
@@ -162,4 +215,5 @@ class ConnectionDialog(Dialog):
                 return self.tr("Nodes: numbers separated by points, such as 1.2.3")
             if end.kv is not None and (number(end.kv) is None or float(number(end.kv)) <= 0):
                 return self.tr("kV: type a number above zero")
-        return ""
+        a = self._follow() if self.code is None else None
+        return self.tr("%s. Choose another one, or none") % told([Stays("", a)]) if isinstance(a, Why) else ""

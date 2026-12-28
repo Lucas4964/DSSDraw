@@ -269,7 +269,7 @@ def _choose(qtbot, win, cls, name):
 
 
 def test_search_what_a_property_refers_to(qtbot, window, case_copy):  # noqa: F811
-    """Any pieces of the name, and the ones that match are listed."""
+    """Any pieces of the name, and the ones that match are listed: for a line, the LineCodes that it can have."""
     win = window
     _open(qtbot, win, case_copy("ieee13"))
     _choose(qtbot, win, "Line", "650632")
@@ -283,7 +283,7 @@ def test_search_what_a_property_refers_to(qtbot, window, case_copy):  # noqa: F8
     box = t.editor
     QTest.keyClicks(box, "60 tx")                                       # in the place of the one it had
     found = box.list.model()
-    assert [found.index(k, 0).data() for k in range(found.rowCount())] == [f"mtx60{k}" for k in range(1, 8)]
+    assert [found.index(k, 0).data() for k in range(found.rowCount())] == ["mtx601", "mtx602", "mtx606"]
     QTest.keyClicks(QApplication.activePopupWidget(), " 2")
     QTest.keyClick(QApplication.activePopupWidget(), Qt.Key.Key_Return)
     assert win.props.pending == [("linecode", "mtx602", None)] and t.currentRow() == r + 1 and t.editor is None     # like Enter
@@ -291,11 +291,11 @@ def test_search_what_a_property_refers_to(qtbot, window, case_copy):  # noqa: F8
     box = t.editor
     QTest.mouseClick(box, mouse.LEFT, pos=QPoint(box.width() - 6, box.height() // 2))
     model = box.list.model()
-    one = next(model.index(k, 0) for k in range(model.rowCount()) if model.index(k, 0).data() == "mtx605")
+    one = next(model.index(k, 0) for k in range(model.rowCount()) if model.index(k, 0).data() == "mtx606")
     assert box.list.currentIndex().data() == "mtx602" and model.rowCount() > 7
     box.list.scrollTo(one)
     QTest.mouseClick(box.list.viewport(), mouse.LEFT, pos=box.list.visualRect(one).center())
-    assert win.props.pending == [("linecode", "mtx605", None)] and t.editor is None
+    assert win.props.pending == [("linecode", "mtx606", None)] and t.editor is None
 
 
 def test_edit_in_the_window(qtbot, window, case_copy):  # noqa: F811

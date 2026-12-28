@@ -36,6 +36,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
                "OpenDSS would go on with them. If you choose another linecode in the list of the properties, that one counts."),
             tr("With several lines selected, each one gets the LineCode of its own phases. Where they are not alike, the box says "
                "(several): leave it, and each line keeps the one that it has."),
+            tr("If the phases of the line change, the LineCode changes with them. The list of linecode only has the ones for as many "
+               "conductors as the line, and those of r1, x1, r0 and x0, which are for any number."),
             tr("The geometries are in Tools > Line geometries. For another cable in each phase, or another soil, use "
                "Tools > Line code from cables."),
         ]),
@@ -54,6 +56,9 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("Nodes has the same choice as OpenDSS writes it. It also takes what the boxes cannot say, such as "
                "another order (2.3.1) or the ground (0)."),
             tr("The number of phases follows the boxes, and can also be typed."),
+            tr("A line made of a geometry and a cable gets their LineCode on its new phases. Another LineCode is for a number of "
+               "conductors, unless r1, x1, r0 and x0 give it: if the line has another number now, choose one that serves in Line "
+               "code. With none, the line has the impedance that OpenDSS gives to any line."),
             tr("kV is the one of OpenDSS: between lines with two or three phases, and from phase to ground with one, "
                "unless it is connected in delta."),
         ]),

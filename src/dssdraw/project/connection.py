@@ -106,6 +106,8 @@ class Connection:
     phases: int
     ends: tuple[End, ...]
     conns: tuple[str, ...] = ()            # what ``conn`` may be
+    code: str = ""                         # the LineCode of a line: it is for so many phases
+    switch: bool = False
 
     @property
     def kind(self) -> str:
@@ -201,9 +203,10 @@ def read(session: ProjectSession, cls: str, name: str) -> Connection:
                 for k, p in enumerate(props)]
     if not ends:
         raise PlanError(f"{cls}.{name} has no terminals")
-    conn = ci.resolve("conn")
+    conn, line = ci.resolve("conn"), ci.name.lower() == "line"
     return Connection(ci.name, name, int(float(got.get("phases") or 3)), tuple(ends),
-                      tuple(conn.enum) if conn is not None else ())
+                      tuple(conn.enum) if conn is not None else (), got.get("linecode", "") if line else "",
+                      line and got.get("switch", "")[:1].lower() in ("y", "t"))
 
 
 def changes(old: Connection, new: Connection) -> list[SetProperty]:

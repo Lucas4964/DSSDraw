@@ -61,9 +61,10 @@ class _Delegate(QStyledItemDelegate):
             w = SearchBox(parent)
             w.chosen.connect(lambda _name: (self.commitData.emit(w), self.closeEditor.emit(w, _ENTER)))
             w.addItem("")
+            serve = self.grid.serve.get(info.name.lower())
             for cls in info.ref_classes:
                 names = next((v for k, v in self.grid.objects.items() if k.lower() == cls.lower()), [])
-                w.addItems(sorted(names, key=str.lower))
+                w.addItems(sorted((n for n in names if serve is None or n.lower() in serve), key=str.lower))
         else:
             w = QLineEdit(parent)
         self.grid.editor = w
@@ -101,6 +102,7 @@ class PropertyGrid(QTableWidget):
         super().__init__(0, 0)
         self.cells: dict[tuple[int, int], Cell] = {}
         self.objects: dict[str, list[str]] = {}              # class -> names, for the lists of the references
+        self.serve: dict[str, set[str]] = {}                 # property -> the only ones that serve, all in small letters
         self.editor: QWidget | None = None
         self.setItemDelegate(_Delegate(self))
         t = QAbstractItemView.EditTrigger

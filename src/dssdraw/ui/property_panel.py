@@ -9,7 +9,7 @@ Only what is white takes values.  A typed value waits in the window (``pending``
 until something else needs the circuit (see ``flush``); then all of them go out in one
 ``edit_requested``, in the order they were typed.  Whoever applies them answers with ``finished``.
 Another name is a value too, of the property "", and so are the geometry and the cable of a line
-(``MADE``): they give the LineCode of its phases.
+(``MADE``): they give the LineCode of its phases, also when it is the phases that change.
 """
 
 from __future__ import annotations
@@ -139,7 +139,8 @@ class PropertyPanel(QWidget):
         self._waiting = self._closing = False
         self._ends: list[tuple[str, sm.PropertyInfo, int | None]] = []       # the rows of the connections
         self._lines: dict[str, geo.Line] = {}                 # those that are shown, as the circuit has them
-        self._codes: list[str] = []                           # what the geometry and the cable that wait give to them
+        self._codes: list[str] = []                           # the LineCodes that they get from what waits
+        self._gives = False                                   # it waits
         self.choices = geo.Choices({}, {}, {})
         self._refused: tuple | None = None                    # (cls, name, edits, error) to show again
         self._at_curve = False                                # the tab chosen for the objects that have a curve
@@ -534,26 +535,31 @@ class PropertyPanel(QWidget):
         self.boxes.choose(geometry=name)
 
     def _show_made(self) -> None:
-        """The geometry and the cable of the lines, or the ones that wait, with the LineCodes that they give."""
+        """The geometry and the cable of the lines, or the ones that wait, and the LineCodes that they give: also those of
+        other phases.  Whatever a line cannot have is told here, before OK."""
         self.made.setVisible(bool(self._lines))
-        got = self._pending.get(_MADE) or self._sent.get(_MADE)
-        self._codes = []
+        self._codes, self.table.serve = [], {}
         if not self._lines:
             return
+        got = self._pending.get(_MADE) or (None if _CODE in self._pending else self._sent.get(_MADE))      # the last one counts
         typed = {p: v[1] for p in _ASKED if (v := self._pending.get((p, None)) or self._sent.get((p, None)))}
         lines = {n: line._replace(**{f: typed[p] for f, p in zip(line._fields, _ASKED) if p in typed})
                  for n, line in self._lines.items()} if typed else self._lines
-        base = self.choices.common(line.code for line in lines.values())
-        stays = []
-        if got:
-            for name, line in lines.items():
-                a = self.choices.of(line, got[1])
-                stays.append(geo.Stays(name if self.is_group else "", a)) if isinstance(a, geo.Why) else self._codes.append(a.name)
+        stays, c = [], self.choices
+        for name, line in lines.items() if got or typed else ():
+            a = c.of(line, got[1]) if got else c.misfit(line) if "linecode" in typed else c.follow(self._lines[name], line)
+            if isinstance(a, geo.Why):
+                stays.append(geo.Stays(name if self.is_group else "", a))
+            elif a is not None:
+                self._codes.append(a.name)
         self._codes = list(dict.fromkeys(self._codes))
-        waits = _MADE in self._pending
-        self.boxes.show_choice(got[1] if got else base, base if waits else None)
-        self.boxes.tell(self._codes if waits else (), stays if waits else ())
+        self._gives = any(k in self._pending for k in (_MADE, *((p, None) for p in _ASKED)))
+        base = c.common(line.code for line in lines.values())
+        self.boxes.show_choice(got[1] if got else base, base if _MADE in self._pending else None)
+        self.boxes.tell(self._codes if self._gives else (), stays if self._gives else ())
         self.made.setEnabled(not self.read_only and not self._waiting)
+        numbers = {line.conductors for line in lines.values()}
+        self.table.serve = {"linecode": {code for code in c.codes if any(c.fits(code, n) for n in numbers)}}
 
     def set_name(self, text: str) -> None:
         """Type another name: it waits here until OK, like a value."""
@@ -829,7 +835,7 @@ class PropertyPanel(QWidget):
         it.setData(HINT, ", ".join(text.seen[:8]) + (" ..." if len(text.seen) > 8 else "") if mixed else None)
         it.setToolTip(self.tr("Not the same in all of them: %s") % it.data(HINT) if mixed else text if len(text) > 16 else info.help)
         key = info.name.lower(), w
-        typed = key in self._pending or key == _CODE and _MADE in self._pending and bool(self._codes)
+        typed = key in self._pending or key == _CODE and self._gives and bool(self._codes)
         bus = "terminal" in info.roles
         not_default = (self.show_all and w is None and info.default_kind == sm.STATIC and not bus and not mixed
                        and not same_value(info, text, info.default))

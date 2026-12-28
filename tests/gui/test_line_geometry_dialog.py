@@ -93,7 +93,7 @@ def _dress(qtbot, win, *lines: str) -> None:
     """The LineCode of the geometry N1 and a cable, for these lines."""
     found = cables.read(decode((EXAMPLES / "cables_distribution.csv").read_bytes()), win.ctl.schema.cls("WireData")).cables
     with qtbot.waitSignal(win.ctl.tx_done, timeout=T) as tx:
-        win.ctl.edit("Cables", lambda ops: (geo.fill(ops.s, dict.fromkeys(lines), Choice("N1", BIG), found, win.ctl.calculator.calculate).intents,
+        win.ctl.edit("Cables", lambda ops: (geo.fill(ops.s, lines, Choice("N1", BIG), found, win.ctl.calculator.calculate).intents,
                                             None, None))
     assert tx.args[0].ok
 

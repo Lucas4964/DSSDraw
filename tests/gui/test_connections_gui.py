@@ -9,8 +9,11 @@ from PyQt6.QtCore import QPoint, QPointF, Qt
 
 import mouse
 from dssdraw.project.planner import SetProperty
+from dssdraw.ui import theme
 from dssdraw.ui.connection_dialog import ConnectionDialog
 from test_drawing import _buses_of, _settle
+from test_line_boxes import FULL, TWO, _pick
+from test_line_geometry_dialog import BIG, LINES, POLE, _dress, _new, _say
 from test_navigation import T, _all_px, _bus_px, _near, _open, window  # noqa: F401
 from test_symbols import _change, _sym_px
 
@@ -224,8 +227,58 @@ def test_connection_window(qtbot, window, case_copy):  # noqa: F811
     assert win.ctl.edits_running == 0 and win.ctl.session.doc.master.data == source
 
 
-@pytest.mark.parametrize("answer", [0, 1])
-def test_an_expression_asks_before_it_is_replaced(qtbot, window, tmp_path, answer):  # noqa: F811
+def test_the_line_code_goes_with_the_phases(qtbot, window, tmp_path):  # noqa: F811
+    """The one of a geometry and a cable by itself, and any other one by choice: OpenDSS would leave the line as it was."""
+    win = _new(qtbot, window, tmp_path, POLE, FULL, TWO, *LINES[:2], "new line.own bus1=a bus2=d linecode=full length=2 units=km",
+               "new line.none bus1=a bus2=e")
+    _dress(qtbot, win, "l1")
+    before = win.ctl.session.doc.master.data
+
+    def says(name: str, *props: str) -> list[str]:
+        return [_say(win, "Line", name, p).lower() for p in props]
+
+    d = _dialog(qtbot, win, "Line", "l1")
+    assert d.codes.isHidden() and d.ok.isEnabled()
+    d.rows[0].phases["A"].click()
+    assert not d.codes.isHidden() and d.codes.currentText() == f"N1-{BIG}-BC" and theme.TYPED in d.codes.styleSheet()
+    assert d.codes.names() == ["none", f"N1-{BIG}-BC", "TWO"] and d.ok.isEnabled() and d.code is None
+    d.rows[0].phases["A"].click()                                       # as it was
+    assert d.codes.isHidden()
+    d.rows[0].phases["B"].click()
+    _accept(qtbot, win, d)
+    assert says("l1", "phases", "bus1", "bus2", "linecode") == ["2", "sourcebus.1.3", "a.1.3", f"n1-{BIG}-ac".lower()]
+    _change(qtbot, win, win.ctl.undo)                                   # it was one edit
+    assert win.ctl.session.doc.master.data == before
+
+    d = _dialog(qtbot, win, "Line", "own")
+    d.rows[0].phases["A"].click()
+    assert d.codes.currentText() == "" and d.codes.names() == ["none", "TWO"] and not d.ok.isEnabled()
+    assert d.error.text() == "The LineCode FULL is for 3 conductor(s), and the line has 2. Choose another one, or none"
+    for text, code, there in (("full", None, ""), ("two", "TWO", "TWO"), ("none", "", "none"), ("tw", "TWO", "TWO")):
+        _pick(d.codes, text)
+        assert (d.code, d.codes.currentText(), d.ok.isEnabled()) == (code, there, code is not None), text
+    d.rows[0].phases["N"].click()                                       # it was not for three
+    assert d.code is None and d.codes.isHidden() and d.ok.isEnabled()
+    d.rows[0].phases["N"].click()
+    assert d.codes.currentText() == "" and not d.ok.isEnabled()
+    _pick(d.codes, "two")
+    _accept(qtbot, win, d)
+    assert says("own", "phases", "bus1", "linecode", "length", "units") == ["2", "a.2.3", "two", "2", "km"]
+    d = _dialog(qtbot, win, "Line", "own")
+    d.rows[0].phases["C"].click()
+    _pick(d.codes, "none")
+    _accept(qtbot, win, d)
+    assert says("own", "phases", "bus1", "linecode", "length", "units") == ["1", "a.2", "", "2", "km"]
+
+    d = _dialog(qtbot, win, "Line", "none")                             # without one there is nothing to ask
+    d.rows[0].phases["A"].click()
+    assert d.codes.isHidden()
+    _accept(qtbot, win, d)
+    assert says("none", "phases", "linecode") == ["2", ""]
+
+
+@pytest.mark.parametrize("answer,value", [(0, "80"), (1, "80"), (0, ""), (1, "")])
+def test_an_expression_asks_before_it_is_replaced(qtbot, window, tmp_path, answer, value):  # noqa: F811
     win = window
     f = tmp_path / "m.dss"
     f.write_bytes(b"clear\nvar @p=100\nnew circuit.x basekv=12.47\nnew load.z bus1=sourcebus kv=12.47 kw=@p\n")
@@ -234,14 +287,14 @@ def test_an_expression_asks_before_it_is_replaced(qtbot, window, tmp_path, answe
     win._ask = lambda title, text, buttons: (asked.append(text), answer)[1]
     win._select_object("Load", "z")
     qtbot.waitUntil(lambda: win.props.current == ("Load", "z") and win.props.table.rowCount() > 0, timeout=T)
-    win.props.set_value("kW", "80")
+    win.props.set_value("kW", value)                                    # nothing takes it out of the script
     win.props.ok()
     win.ctl.wait_for_edits()
     qtbot.waitUntil(lambda: bool(asked) and win.ctl.edits_running == 0, timeout=T)
     text = win.ctl.session.doc.master.data
     assert len(asked) == 1 and "@p" in asked[0]
     if answer == 0:
-        assert text.endswith(b"kw=80\n") and not win.props.pending
+        assert text.endswith(b"kw=80\n" if value else b"kv=12.47\n") and not win.props.pending
         _change(qtbot, win, win.ctl.undo)
         assert win.ctl.session.doc.master.data.endswith(b"kw=@p\n")
     else:

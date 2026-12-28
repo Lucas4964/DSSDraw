@@ -49,7 +49,7 @@ from ..schema import curated
 from ..schema.infer import array_guard
 from ..schema.model import PC, PD, SOURCE, Schema
 from ..schema.registry import load_schema
-from .line_engine import LineEngine
+from .line_engine import Calculator, LineEngine
 from .recording import NEW, RUNNING, Recording
 from .recovery import RecoveryCopy
 
@@ -160,6 +160,7 @@ class ProjectController(QObject):
         self.results: dict | None = None
         self.recording: Recording | None = None       # of the last calculation
         self.line_engine: LineEngine | None = None    # of the window that makes LineCodes
+        self.calculator = Calculator(self)            # of the LineCodes that an edit needs; used on the session thread only
         self.study_running = False           # also during a plain Solve, or while the instants are recorded
         self._cancelled = False
         self._catalog: CommandCatalog | None = None
@@ -943,8 +944,9 @@ class ProjectController(QObject):
         if self.study is not None:
             self.study.kill()
         self._drop_study()
-        if self.line_engine is not None:
-            self.line_engine.close()
+        for calculator in (self.line_engine, self.calculator):
+            if calculator is not None:
+                calculator.close()
         if s is not None:
             try:
                 s.close()

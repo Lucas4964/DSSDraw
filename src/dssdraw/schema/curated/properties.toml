@@ -75,12 +75,12 @@ arrays = ["conns", "kVs", "kVAs", "taps", "%Rs"]
 
 # Order dependencies: when a property is *appended* to an existing statement,
 # it is inserted before the first of these tokens instead (Line.Edit:
-# impedances and linecode/geometry/spacing reset "units", so "units" and
-# "length" must come after them).
+# impedances and linecode/geometry/spacing reset "units", and a LineCode the
+# current, so they and "length" must come after them).
 [[insert_before]]
 class = "Line"
 props = ["linecode", "geometry", "spacing", "r1", "x1", "r0", "x0", "C1", "C0", "B1", "B0", "rmatrix", "xmatrix", "cmatrix"]
-before = ["units", "length"]
+before = ["units", "length", "normamps", "emergamps"]
 
 [[insert_before]]
 class = "LineCode"

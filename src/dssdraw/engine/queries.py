@@ -280,17 +280,17 @@ def class_names(dll: DirectDLL) -> dict[str, list[str]]:
 
 
 # ------------------------------------------------------------------ M7 studies
-def class_values(dll: DirectDLL, cls: str, props: tuple[str, ...]) -> dict[str, list[str]]:
-    """These properties of every object of a class: {name: [value, ...]}."""
+def class_values(dll: DirectDLL, cls: str, props: tuple[str, ...], names: tuple[str, ...] | None = None) -> dict[str, list[str]]:
+    """These properties of every object of a class, or only of the ones with these names: {name: [value, ...]}."""
     d, at, out = dll, [], {}
     d.S("Circuit", 5, cls)                             # SetActiveClass
-    for name in d.V("ActiveClass", 0):
+    for name in d.V("ActiveClass", 0) if names is None else names:
         d.S("ActiveClass", 1, name)
         if d.S("DSSElement", 0).lower() != f"{cls}.{name}".lower():
             continue                                   # a class without objects says "NONE"
         if not at:
-            names = [p.lower() for p in d.V("DSSElement", 0)]
-            at = [str(names.index(p.lower()) + 1) for p in props]
+            own = [p.lower() for p in d.V("DSSElement", 0)]
+            at = [str(own.index(p.lower()) + 1) for p in props]
         out[name] = [d.prop(2, k) for k in at]
     return out
 

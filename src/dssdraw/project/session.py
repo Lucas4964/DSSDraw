@@ -406,6 +406,8 @@ class ProjectSession:
                 self.revision, self.model_revision = before
 
         try:
+            for it in names if first is not None else ():             # the others may have made one with this name
+                check(self.planner(), it, self.bus_names())
             r = Renaming(self.planner(), self.state_dump(), names)
             plan, at = r.plan(), self.sidecar.positions
             keys = {k: new for k, new in r.keys.items() if k != new and (k in at or new in at)}      # (new: it was deleted once)

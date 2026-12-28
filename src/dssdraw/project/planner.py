@@ -11,7 +11,8 @@ Policy (plan section 4):
   opaque statement, an ``Edit Class.name prop=value`` line is inserted right
   after it.
 * **New objects** go after the last statement of the same class, and after what
-  they name (a control after its transformer).
+  they name (a control after its transformer).  Data go before the first element
+  that may name them: OpenDSS reads the script from the top.
 * **Delete** removes the object's own statements, and refuses when other
   objects, that do not go with it, reference it.
 * Files outside the project folder are read-only; ``@var`` and RPN values are
@@ -39,7 +40,7 @@ from ..schema.model import K_ARRAY_NUM, K_FLOAT, K_INT, K_MATRIX, Schema
 from . import references
 from .document import Document
 from .edits import TextEdit, norm
-from .provenance import ASSIGN, CIRCUIT, DEFINE, EDIT, MORE, ProvenanceIndex
+from .provenance import ASSIGN, CIRCUIT, DEFINE, EDIT, MORE, ProvenanceIndex, parse_obj_name
 from .writers import LIKE, TOKEN, PropertyWriters
 
 
@@ -53,6 +54,14 @@ class SetProperty:
     winding: int | None = None
     force: bool = False
     anew: bool = False            # write it after everything the script says of the object, not in place
+
+
+@dataclass(frozen=True)
+class Unset:
+    """What the script writes of these properties for the object, and only for it, goes away."""
+    cls: str
+    name: str
+    props: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -130,6 +139,8 @@ class EditPlanner:
         self.pw = curated.per_winding()
         self.before = curated.insert_before()
         self.made: dict[str, int] = {}                 # what this edit creates -> the statement it goes after
+        self.gone: set[tuple[int, int]] = set()        # (statement, token) that this edit takes out
+        self._first: dict[str, int] = {}               # class of data -> the first element that may name one
         self._named: dict[str, set[str]] | None = None
 
     # --------------------------------------------------------------- utils
@@ -197,19 +208,36 @@ class EditPlanner:
             return TextEdit(str(sf.path), end + len(pl.eol), end + len(pl.eol), data + pl.eol)
         return TextEdit(str(sf.path), end, end, self._eol(sf, pl) + data)
 
-    def _append_to_statement(self, i: int, text: str, before: set[str] | None = None,
-                             names: list[str] | None = None) -> TextEdit:
+    def _append_to_statement(self, i: int, text: str, before: set[str] | None = None, names: list[str] | None = None) -> TextEdit:
+        """At its end, or before the first of these properties."""
+        sf, _pl = self._loc(i)
+        for k, t in enumerate(sf.tokens(self.doc.statements[i].line)):
+            if before and k and t.name and (at := resolve_name(names, t.name)) and names[at - 1] in before:
+                return self._put(i, k, text)
+        return self._put(i, -1, text)
+
+    def _put(self, i: int, k: int, text: str) -> TextEdit:
+        """``text`` before token ``k`` of statement ``i``; -1: at its end."""
         sf, pl = self._loc(i)
         self._writable(sf)
-        toks = sf.tokens(self.doc.statements[i].line)
-        data = text.encode(self._enc(sf))
-        if before and names:
-            for t in toks[1:]:
-                if t.name and (k := resolve_name(names, t.name)) and names[k - 1] in before:
-                    pos = pl.start + (t.name_span[0] if t.name_span else t.value_span[0])
-                    return TextEdit(str(sf.path), pos, pos, data + b" ")
-        pos = pl.start + (toks[-1].value_span[1] if toks else len(pl.content))
-        return TextEdit(str(sf.path), pos, pos, b" " + data)
+        toks, data = sf.tokens(self.doc.statements[i].line), text.encode(self._enc(sf))
+        if k < 0:
+            pos, data = pl.start + (toks[-1].value_span[1] if toks else len(pl.content)), b" " + data
+        else:
+            pos, data = pl.start + (toks[k].name_span or toks[k].value_span)[0], data + b" "
+        return TextEdit(str(sf.path), pos, pos, data)
+
+    def _room(self, obj: str, rule: tuple[set[str], set[str]], stmts: list[int]) -> tuple[int, int] | None:
+        """Where a line can say another impedance, in these statements of its own: (statement, token that it goes before,
+        or -1 for the end).  It is after whatever says one now, and before what it would undo: length, unit, current."""
+        undone, ones = ({(w.stmt, w.tok) for p in props for w in self.writers.writers(obj, p)} - self.gone for props in reversed(rule))
+        if not undone:
+            return None
+        i, k = min(undone)
+        if i not in stmts or k < 1 or not self.doc.tokens(self.doc.statements[i])[k].name:      # a BatchEdit, or Line.l.length=2
+            i, k = max((j for j in stmts if j < i), default=-1), -1
+        last = max(ones | {(j, t) for j, t, _source in self.writers.likes.get(obj, [])}, default=(-1, 0))
+        return (i, k) if i >= 0 and (last[0] < i or last[0] == i and (k < 0 or last[1] < k)) else None
 
     def _replace_token(self, i: int, k: int, value: str, numeric: bool, force: bool, listed: bool = False) -> TextEdit:
         sf, pl = self._loc(i)
@@ -250,6 +278,8 @@ class EditPlanner:
     def plan(self, intent) -> Plan:
         if isinstance(intent, SetProperty):
             return self._set_property(intent)
+        if isinstance(intent, Unset):
+            return self._unset(intent)
         if isinstance(intent, Create):
             return self._create(intent)
         if isinstance(intent, Delete):
@@ -335,6 +365,13 @@ class EditPlanner:
         if last is not None and last.kind == TOKEN and not self.prov.resolutions[last.stmt].opaque:
             return Plan([self._replace_token(last.stmt, last.tok, it.value, numeric, it.force, listed)],
                         [f"replaced in {self.doc.location(self.doc.statements[last.stmt])}"])
+        stmts = [i for i in self._obj_statements(obj) if not self.prov.resolutions[i].opaque]
+        rule = self.before.get(ci.name.lower())
+        if rule and (pn not in rule[0] or it.anew):
+            rule = None
+        if rule and (last is None or last.kind == LIKE) and (room := self._room(obj, rule, stmts)) is not None:
+            return Plan([self._put(*room, value_text)],
+                        [f"appended to {self.doc.location(self.doc.statements[room[0]])}"])
         if last is not None and last.kind == LIKE and not self.prov.resolutions[last.stmt].opaque:
             return Plan([self._append_to_statement(last.stmt, value_text)],
                         [f"set after Like= in {self.doc.location(self.doc.statements[last.stmt])}"])
@@ -342,19 +379,58 @@ class EditPlanner:
             line = f"Edit {ci.name}.{it.name} {value_text}"
             edit = self._insert_line_after(last.stmt, line)
             return Plan([edit], [f"override inserted after {self._where()}"])
-        stmts = [i for i in self._obj_statements(obj) if not self.prov.resolutions[i].opaque]
         if stmts:
             anchor = stmts[-1]
-            rule = self.before.get(ci.name.lower())
-            before = rule[1] if rule and pn in rule[0] and not it.anew else None
             names = [q.name.lower() for q in ci.properties]
-            return Plan([self._append_to_statement(anchor, value_text, before, names)],
+            return Plan([self._append_to_statement(anchor, value_text, rule and rule[1], names)],
                         [f"appended to {self.doc.location(self.doc.statements[anchor])}"])
         anchor = self._circuit_statement()
         if anchor is None:
             raise PlanError(f"no statement to anchor an edit of {ci.name}.{it.name}")
         edit = self._insert_line_after(anchor, f"Edit {ci.name}.{it.name} {value_text}")
         return Plan([edit], [f"engine default object: Edit inserted after {self._where()}"])
+
+    def _unset(self, it: Unset) -> Plan:
+        ci = self._class(it.cls)
+        gone: dict[int, set[int]] = {}                 # statement -> its tokens that go
+        for prop in it.props:
+            p = ci.resolve(prop)
+            if p is None:
+                raise PlanError(f"{ci.name} has no property {prop!r}")
+            for w in self.writers.writers(f"{ci.name}.{it.name}", p.name):
+                if w.kind != TOKEN or self.prov.resolutions[w.stmt].opaque:
+                    raise PlanError(f"{self.doc.location(self.doc.statements[w.stmt])} gives a {p.name} to {ci.name}.{it.name}, "
+                                    f"and maybe not only to it")
+                gone.setdefault(w.stmt, set()).add(w.tok)
+        self.gone |= {(i, k) for i, toks in gone.items() for k in toks}
+        return Plan([e for i, toks in sorted(gone.items()) for e in self._cut(i, toks)],
+                    [f"taken out of {self.doc.location(self.doc.statements[i])}" for i in sorted(gone)])
+
+    def _cut(self, i: int, gone: set[int]) -> list[TextEdit]:
+        """Take these tokens out of statement ``i``.  A value without a name belongs to the property that comes after
+        the one before it, so that one cannot go and leave it there."""
+        sf, pl = self._loc(i)
+        self._writable(sf)
+        toks, edits = sf.tokens(self.doc.statements[i].line), []
+        for k in sorted(gone):
+            if k + 1 < len(toks) and k + 1 not in gone and not toks[k + 1].name:
+                raise PlanError(f"{self.doc.location(self.doc.statements[i])}: {toks[k + 1].value!r} does not have the name of "
+                                f"its property")
+            a, b, new = toks[k - 1].value_span[1] if k else toks[0].name_span[0], toks[k].value_span[1], ""
+            if k == 0:                                  # Line.l.r1=0.3 x1=0.6, or r1=0.3 in a line below New Line.l
+                obj = parse_obj_name(toks[0].name)[0]
+                new = f"Edit {obj}" if obj else "~"
+            edits.append(TextEdit(str(sf.path), pl.start + a, pl.start + b, new.encode(self._enc(sf))))
+        return edits
+
+    def _first_user(self, ci) -> int:
+        """The first statement that defines an element of a class that may name an object of this one."""
+        if ci.name not in self._first:
+            users = {c.name.lower() for c in self.schema.classes.values() if c.is_circuit_element
+                     and any(ci.name in (references.classes_named(c, p) or ()) for p in c.properties)}
+            self._first[ci.name] = next((i for i, r in enumerate(self.prov.resolutions) if r.role == DEFINE
+                                         and r.target.split(".", 1)[0].lower() in users), len(self.prov.resolutions))
+        return self._first[ci.name]
 
     def _create(self, it: Create) -> Plan:
         ci = self._class(it.cls)
@@ -376,6 +452,8 @@ class EditPlanner:
             return self._define_again(ci, it.name, line)
         same = [i for i, r in enumerate(self.prov.resolutions)
                 if r.role in (DEFINE, EDIT, MORE, ASSIGN) and r.target.split(".", 1)[0].lower() == ci.name.lower()]
+        if not ci.is_circuit_element:
+            same = [i for i in same if i < self._first_user(ci)]
         if not same:
             if ci.is_circuit_element:
                 # first element of its class: after every definition so far, so that the

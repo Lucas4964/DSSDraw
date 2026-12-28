@@ -50,10 +50,11 @@ class Arrangement:
     name: str
     conductors: tuple[Conductor, ...]
     reduce: bool = True                             # the neutral counts, but the LineCode only has the phases
+    order: str = LETTERS                            # of the phases, for a line on the nodes 3.2; the neutral is the last one
 
     def ordered(self) -> list[Conductor]:
         """As OpenDSS wants them."""
-        return sorted(self.conductors, key=lambda c: LETTERS.index(c.phase))
+        return sorted(self.conductors, key=lambda c: self.order.index(c.phase))
 
     @property
     def phases(self) -> str:

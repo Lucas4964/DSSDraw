@@ -175,7 +175,9 @@ def test_names_that_cannot_be_given(opened, tmp_path):
     master.write_bytes(WAYS + b"Redirect ../out/codes.dss\r\nNew Line.off bus1=b bus2=gone enabled=no\r\n")
     s = opened(master)
     before = {k: bytes(v) for k, v in s.buffers.items()}
-    for what, why in ((Rename("Load", "d", ""), "missing"), (Rename("Load", "d", "E"), "already exists"), (RenameBus("b", "C"), "would be one"), (RenameBus("b", "gone"), "disabled"),
+    for what, why in (([Create("Load", "new", (("bus1", "b"),)), Rename("Load", "d", "NEW")], "already exists"),
+                      ([Create("Load", "new", (("bus1", "x"),)), RenameBus("b", "x")], "would be one"),
+                      (Rename("Load", "d", ""), "missing"), (Rename("Load", "d", "E"), "already exists"), (RenameBus("b", "C"), "would be one"), (RenameBus("b", "gone"), "disabled"),
                       (Rename("Load", "zz", "a"), "does not exist"), (RenameBus("zz", "a"), "does not exist"),
                       (Rename("Vsource", "source", "a"), "New Circuit"), (Rename("LoadShape", "default", "a"), "comes with OpenDSS"),
                       (Rename("LineCode", "far", "near"), "outside the project"),

@@ -42,7 +42,7 @@ def fmt(x: float) -> str:
     return f"{x:.12g}"
 
 
-def _numbers(text: str) -> list[str] | None:
+def numbers(text: str) -> list[str] | None:
     """The numbers of a list of the script or the engine; None if something else is in it."""
     items = [x for x in re.split(r"[\s,]+", text.strip().strip("[](){}\"'")) if x]
     return items if all(_NUMBER.fullmatch(x) for x in items) else None
@@ -50,7 +50,7 @@ def _numbers(text: str) -> list[str] | None:
 
 def matrix(text: str) -> list[list[str]] | None:
     """The whole symmetric matrix, read like the engine does (element i,j also sets j,i)."""
-    rows = [_numbers(r) for r in text.strip().strip("[](){}\"'").split("|")]
+    rows = [numbers(r) for r in text.strip().strip("[](){}\"'").split("|")]
     n = len(rows)
     out = [["0"] * n for _ in range(n)]
     for i, row in enumerate(rows):
@@ -163,7 +163,7 @@ class _Source:
         self.s, self.obj = session, f"{cls}.{name}".lower()
         self.engine = dict(zip((n.lower() for n in engine["names"]), engine["values"]))
         if self.engine.get("points") == TOO_LONG:
-            xy = [_numbers(self.engine[k]) or [] for k in ("xarray", "yarray")]
+            xy = [numbers(self.engine[k]) or [] for k in ("xarray", "yarray")]
             self.engine["points"] = " ".join(v for pair in zip(*xy) for v in pair)
 
     def at(self, prop: str) -> tuple[int, int]:
@@ -257,12 +257,12 @@ def _values(src: _Source, t: Table, c: Column, n: int, count_at, file_at, file_p
     """``n`` values of a column, as precise as they are written; tells ``c`` how to write it."""
     prop = c.prop
     unread = src.engine[prop.lower()] == TOO_LONG                      # then what the script says is all there is
-    engine = [] if unread else (_numbers(src.engine[prop.lower()]) or [])[:n]
+    engine = [] if unread else (numbers(src.engine[prop.lower()]) or [])[:n]
     token, at = src.token(prop), src.at(prop)
     if at > max(count_at, file_at) and token is not None:
         c.bare = token.quoted
         named = _FILE.match(token.value)
-        items = None if named else _numbers(token.value)
+        items = None if named else numbers(token.value)
         if items is not None:
             items = items[:n] + ["0"] * (n - len(items))
             if engine and not _close(items, engine):
@@ -278,7 +278,7 @@ def _values(src: _Source, t: Table, c: Column, n: int, count_at, file_at, file_p
     else:
         c.anew = at != _NOWHERE
         files = None
-        old = _numbers(token.value) if token is not None else None
+        old = numbers(token.value) if token is not None else None
         if old and _close(old[:n], engine):                        # overridden, but only its length changed
             return old[:n]
         if file_at > at and (engine or unread):

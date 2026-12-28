@@ -87,7 +87,7 @@ def test_targeted_edits_ieee13(open_session, pool, case_copy):
     assert "tx1" in [n.lower() for n in s.objects["Load"]]
     assert s.apply(SetOption("maxiterations", "77")).ok
     with pytest.raises(PlanError, match="referenced by"):
-        s.apply(Delete("LineCode", "mtx601"))
+        s.apply(Delete("linecode", "mtx601"))
     assert s.apply(Delete("Load", "tx1")).ok
     assert s.check_consistency() == []
 
@@ -136,12 +136,35 @@ def test_insertions_respect_continuation_lines(open_session, tmp_path):
     assert s.property_value("Load", "a", "kv") == "12.47"
 
 
+@pytest.mark.parametrize("text, prop, line", [
+    ("New Line.l {b} length=500 units=ft\nEdit Line.l enabled=yes", "r1", "New Line.l {b} r1=0.5 length=500 units=ft"),
+    ("New Line.l {b} length=500 units=ft\n~ normamps=77\nEdit Line.l emergamps=99", "linecode", "New Line.l {b} linecode=c length=500 units=ft"),
+    ("New Line.l {b}\nEdit Line.l normamps=77\nLine.l.emergamps=99", "linecode", "Edit Line.l linecode=c normamps=77"),
+    ("New Line.l {b}\nLine.l.normamps=77", "linecode", "New Line.l {b} linecode=c"),
+    ("New Line.l {b}\nBatchEdit Line..* normamps=77\nEdit Line.l enabled=yes", "linecode", "New Line.l {b} linecode=c"),
+    ("New Line.l {b} length=500 units=ft\nEdit Line.l r1=0.3\nLine.l.enabled=yes", "x1", "Line.l.enabled=yes x1=0.5"),
+    ("New Line.k {b} normamps=33 r1=0.4\nNew Line.l like=k {b} length=500 normamps=77 units=ft", "linecode",
+     "New Line.l like=k {b} linecode=c length=500 normamps=77 units=ft")])
+def test_an_impedance_goes_before_what_it_would_undo(open_session, tmp_path, text, prop, line):
+    """OpenDSS forgets the unit of a line with an impedance of its own, and takes the current of a LineCode."""
+    buses, master = "bus1=sourcebus bus2=b", tmp_path / "m.dss"
+    master.write_text("Clear\nNew Circuit.x basekv=13.8\nNew LineCode.c nphases=3 r1=0.5 units=km normamps=400\n"
+                      + text.replace("{b}", buses) + "\nSolve\n")
+    s = open_session(master)
+    kept = [p for p in ("length", "units", "normamps", "emergamps") if p in text.split("Line.l", 1)[1]]
+    before = [s.property_value("Line", "l", p) for p in kept]
+    assert s.apply(SetProperty("Line", "l", prop, "c" if prop == "linecode" else "0.5")).ok
+    assert line.replace("{b}", buses) in next(iter(s.buffers.values())).decode().splitlines()
+    if prop != "x1":                                       # (an impedance after the unit had undone it already)
+        assert [s.property_value("Line", "l", p) for p in kept] == before
+
+
 def test_outside_project_folder_is_read_only(open_session, tmp_path):
     _write(tmp_path, {"lib/codes.dss": b"new linecode.lc nphases=3 r1=0.1\n"})
     master = _write(tmp_path / "proj", {"m.dss": b"clear\nnew circuit.c\nredirect ..\\lib\\codes.dss\n"})
     s = open_session(master)
     with pytest.raises(PlanError, match="outside the project folder"):
-        s.apply(SetProperty("LineCode", "lc", "r1", "0.2"))
+        s.apply(SetProperty("linecode", "lc", "r1", "0.2"))
 
 
 def test_expressions_need_force(open_session, tmp_path):

@@ -143,10 +143,10 @@ class EngineSession:
 
         return class_names(self.dll)
 
-    def class_values(self, cls: str, props: tuple[str, ...]) -> dict[str, list[str]]:
+    def class_values(self, cls: str, props: tuple[str, ...], names: tuple[str, ...] | None = None) -> dict[str, list[str]]:
         from .queries import class_values
 
-        return class_values(self.dll, cls, props)
+        return class_values(self.dll, cls, props, names)
 
     def line_geometry(self, name: str) -> dict | None:
         from .queries import line_geometry

@@ -19,7 +19,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
     return {
         "component": (tr("Component"), [
             tr("This window shows what is selected: click an element or a bus on the drawing, and it follows."),
-            tr("The white cells take values. Enter goes to the next one."),
+            tr("The white cells take values. Enter goes to the next one. A cell that is left empty takes the property out of the "
+               "script, and OpenDSS goes on with its default."),
             tr("OK puts them all in the circuit, in one step of Undo. Cancel, Esc or the X give them up."),
             tr("Name takes another name for the element. Every place of the script that has the old one changes with it. "
                "The circuit has to stay the same: if it would not, nothing changes and the window says why."),
@@ -35,7 +36,8 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("It takes the place of the impedance that the line has of its own, and of its current, if the cable has one: "
                "OpenDSS would go on with them. If you choose another linecode in the list of the properties, that one counts."),
             tr("With several lines selected, each one gets the LineCode of its own phases. Where they are not alike, the box says "
-               "(several): leave it, and each line keeps the one that it has."),
+               "(several): leave it, and each line keeps the one that it has. The same boxes are in the side bar, tab Selection, "
+               "for the next lines that you draw."),
             tr("If the phases of the line change, the LineCode changes with them. The list of linecode only has the ones for as many "
                "conductors as the line, and those of r1, x1, r0 and x0, which are for any number."),
             tr("The geometries are in Tools > Line geometries. For another cable in each phase, or another soil, use "

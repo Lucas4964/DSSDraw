@@ -22,7 +22,7 @@ Without a file, it opens empty. Each window of the program has one circuit; two 
 2. **Right click an empty place** and choose **Transformers > Transformer**. The component follows the pointer in a green frame. **Ctrl+R** turns it, a click puts it there, **Esc** gives up. A terminal that comes near a bus is connected to it.
 3. Press **L**, or the blue button of the line, and click from bus to bus. A click on an empty place makes a new bus, and the next line starts there. **Right click** ends the sequence, **Esc** leaves the tool.
 4. Put the loads: right click, **Loads > Load**, and a click near the bus.
-5. **Double click** each component and fill in its white cells. **OK** takes all of them to the circuit. A line needs its `length` and `units`, and the impedance for each one of those units (`r1`, `x1`...) or the name of a **LineCode**, such as [one made from its cables](#a-linecode-from-the-cables-of-a-line).
+5. **Double click** each component and fill in its white cells. **OK** takes all of them to the circuit. A line needs its `length` and `units`, and its impedance: choose [a **Geometry** and a **Cable**](#a-line-from-a-geometry-and-a-cable), or type a **LineCode**, or `r1`, `x1`... for each one of those units.
 6. Press **F2** to solve, **F5** for the results, and **Ctrl+S** to save.
 
 The letters **A B C N** at the end of the toolbar choose the phases of the next elements. A line gets one conductor for each letter. For the others, one phase goes to the ground, two are between the two phases, and **N** connects to the neutral conductor instead of the ground.
@@ -40,7 +40,7 @@ The colours are on the drawing with **View > Color > Voltage level**, which the 
 | Place | What it has |
 |---|---|
 | Toolbar | New, Open, Save, Export, Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Rotate, Flip, Fit, Lock, Line, Solve, Plot, Results, Script, phases. Hold the pointer over an icon to read its name and its key |
-| **Selection** | Every class of OpenDSS, in groups. Double click one to put it in the circuit. **Name** and **New bus** are for the next component; empty, they are automatic. **Line code** is for all the next lines, until you choose another one |
+| **Selection** | Every class of OpenDSS, in groups. Double click one to put it in the circuit. **Name** and **New bus** are for the next component; empty, they are automatic. **Geometry** and **Cable**, or a **Line code**, are for all the next lines, until you choose other ones |
 | **Simulation** | What **F2** calculates: the mode (`As in the script`, Snapshot, Daily, Yearly, FaultStudy, Harmonic...), the number of steps, the step size, the first hour, the load multiplier and the control mode. Below: **Color** and **Labels** of the drawing |
 | **Project** | All the objects of the circuit. A click shows one on the drawing, a double click opens it. The data (LineCode, LoadShape...) is only here |
 | Status line | What is being done, what the pointer is over, the zoom, and the size of the nodes |
@@ -58,7 +58,7 @@ The colours are on the drawing with **View > Color > Voltage level**, which the 
 | Open | Double click an element, a bus or a selected group |
 | Copy a part of the circuit | Select it and press Ctrl+D, or Ctrl+C and Ctrl+V. The copies get new names, and the controls act on the copies of their elements |
 | Connect to another bus | Select the element and drag the small square of one of its terminals to the bus |
-| Phases, wye or delta | Right click the element, **Connection...** |
+| Phases, wye or delta | Right click the element, **Connection...**. The LineCode of a line [changes with its phases](#a-line-from-a-geometry-and-a-cable) |
 | Draw with one key | **L** line, **T** transformer, **O** load, **G** generator, **C** capacitor, **R** reactor |
 | Move the view | Drag with the right or the middle button, or use the scroll bars |
 | Zoom | The wheel, at the pointer. **F** shows the whole circuit |
@@ -69,6 +69,8 @@ It is laid out like the one of ATPDraw. The data is on the left; the terminals, 
 - **Attributes** has the main properties of the class and the ones the script sets. **All properties** has every one, with its default. Classes with curves or matrices also have **Characteristic**, with their graph.
 - What you type is blue and waits for **OK**, which puts everything in the circuit as one step of Undo. **Cancel**, Esc or the X give it up. If OpenDSS refuses a value, nothing changes, and the window says why.
 - Going to another element, solving or saving also takes what was typed, so nothing is lost.
+- A cell that you leave empty takes the property out of the script, and OpenDSS goes on with its default.
+- A line also has the boxes **Geometry**, **Cable** and **Neutral**, which [make its LineCode](#a-line-from-a-geometry-and-a-cable).
 - After a solution, a **SOLVED** column appears if a value is not as defined: a regulator moved its tap, for instance.
 - The window follows the selection. The small button at its right corner keeps it at the side of the main window.
 - Hold the pointer over **Name** to see the file and the line where the element is defined.
@@ -102,7 +104,7 @@ CabB;CA;0,60;km;;;1,00;cm;200
 
 The circuit has a copy of its own: it opens in another computer without the CSV file, and changing the file does not change it.
 
-For the lines to use them, [make a LineCode](#a-linecode-from-the-cables-of-a-line). Its window reads the same file, so the cables do not have to be imported first.
+For the lines to use them, [choose a geometry and a cable](#a-line-from-a-geometry-and-a-cable) in each one, or [make a LineCode](#a-linecode-from-the-cables-of-a-line) with another cable in each place. Both read the same file, so the cables do not have to be imported first.
 
 ### Where the values of cables_distribution.csv come from
 The name has the gauge, the type and the source, such as `4/0_CAA_NEXANS`. The same gauge can be there twice, once for each source, and no cable of a manufacturer mixes the values of another. The column `source` says it in full.
@@ -127,7 +129,43 @@ The name has the gauge, the type and the source, such as `4/0_CAA_NEXANS`. The s
 - **`Rdc` is not in the file on purpose.** The catalogues give it at 20 °C, and the default earth model of OpenDSS (Deri) makes the line with `Rdc`, not with `Rac`: a line of 4/0 CAA would have 0.268 ohm/km instead of 0.380. Without `Rdc`, OpenDSS takes `Rac`/1.02, and the line has 0.373. With `Set EarthModel=Carson` it has the 0.380 of the catalogue.
 - The other sources are the pages of each cable at [Nexans Brasil](https://www.nexans.com.br/pt/products/Transmission.and.Distribution.html), whose number is in `source`, and the [TransPowr ACSR](https://na.prysmian.com/sites/na.prysmian.com/files/media/documents/TransPowr%C2%AE%20ACSR%20Bare%20Overhead%20Conductor%20%28US%29.pdf) sheet of Prysmian. They were read in December 2026.
 
+## A line from a geometry and a cable
+Write once where the conductors are on the pole. Then each line only chooses this geometry and a cable, and its phases choose the places: a line with B and C has the impedance of two cables at the places of B and C.
+
+1. **Tools > Line geometries...** has the geometries of the circuit. **Add** makes one, with a row for each phase and for the neutral. **X** and **Y** are in metres: X from the middle of the pole, Y from the ground. A row without a place does not count.
+2. **In the window of a line**, choose **Geometry** and **Cable**. Some pieces of the name are enough: `336 nex` finds `336_CA_NEXANS`. The name of the LineCode waits in blue, and **OK** puts it in the line. With several lines selected, each one gets the LineCode of its own phases.
+3. **In the side bar**, tab **Selection**, the same boxes are for the next lines. Each line that you draw gets the LineCode of the letters A B C N that are on.
+
+| Phases of the line | Its LineCode | What it is made of |
+|---|---|---|
+| A B C | `N1-336_CA_NEXANS-ABC` | The places of A, B and C, with the neutral reduced |
+| B C | `N1-336_CA_NEXANS-BC` | The places of B and C, with the neutral reduced |
+| A | `N1-336_CA_NEXANS-A` | The place of A, with the neutral reduced |
+| A B C N | `N1-336_CA_NEXANS-ABCN` | The same as the first, and the neutral is the last conductor |
+
+- **Neutral** is for another cable in the neutral, which counts: on the pole 601 of the IEEE 13, the cable of the phases there puts the matrices up to 24% away. The name says it: `N1-336_CA_NEXANS+1/0_CA_NEXANS-BC`.
+- **The impedance that the line had of its own** (`r1`, `x1`, matrices...) goes out of the script, because OpenDSS would go on with it. Its current goes too, if the cable has one.
+- **If the phases of the line change**, in **Connection...** or in its window, the LineCode changes with them. A LineCode that was not made like this is for one number of conductors: **Connection...** asks for one that serves, and the list of `linecode` only has those.
+- **If a geometry changes**, its LineCodes are made again and the lines change with them. **If a cable changes**, they are not: open the LineCode in **Tools > Line code from cables...** and press **OK**.
+- **What stays as it was:** a switch, a line with a node that is not 1 to 4, and one with a phase that the geometry does not have. A message says which line and why.
+- **Another soil** than 100 ohm-metres: open the LineCode in **Tools > Line code from cables...** and change it there. Every line that has it changes.
+- **Another cable in each phase:** make the LineCode in that window, with a name of its own.
+
+**For the other circuits**, **Export...** saves all the geometries in one CSV file, and **Import...** brings them. The five of the IEEE 13 are in `examples\line_geometries.csv`:
+
+```
+name;phase;x;y
+IEEE_601;A;0,762;8,8392
+IEEE_601;B;0;8,8392
+IEEE_601;C;2,1336;8,8392
+IEEE_601;N;1,2192;7,62
+```
+
+OpenDSS keeps the order of the phases of a geometry, and not their letters. So one with a single phase, or with two, is for any line with as many, in the order A, B, C: the one for the lines with C can be used on A too.
+
 ## A LineCode from the cables of a line
+If the phases have the same cable, [a geometry and a cable](#a-line-from-a-geometry-and-a-cable) are quicker. This window is for the other cases, and to see the matrices.
+
 **Tools > Line code from cables...** is for OpenDSS what the LCC window of ATPDraw is for ATP: you say which cables a line has and where each one is, and it calculates the R, X and C.
 
 1. Each row of the table is a cable. Type some pieces of its name and press Enter: `336 nex` finds `336_CA_NEXANS`. The list has the cables of the circuit and those of the CSV file. With several rows selected, the cable goes to all of them.
@@ -302,8 +340,15 @@ If a value in the script is a variable (`@kw`) or an expression, dssdraw asks be
   - **Opening one again:** the arrangement is the LineGeometry itself, in any unit, and `rho` is kept in the LineCode. The earth model is not in the circuit: it is the one of the three that gives the matrices of the LineCode. If none does, the window says that the LineCode is not what these cables give.
   - **Number of conductors:** with a LineCode of another number, OpenDSS changes the phases of the line and says nothing. So the side bar keeps one LineCode for each number, and the window does not replace one that has another.
 
+- **Geometry and cable of a line** (`project/line_geometry.py`, `ui/line_geometry_dialog.py`, `ui/line_boxes.py`)
+  - **In the circuit:** a geometry is a LineSpacing. The LineCode says in its name what it was made of, and the LineGeometry with the same name has the places and the cables. Nothing else is kept, so the `.dss` is the same for any OpenDSS.
+  - **Each set of phases is calculated by itself:** cut from the matrix of A, B and C, R and X would be right, but C would be 11% away with two phases, and 21% to 31% with one.
+  - **Phases and LineCode:** what is typed for a line, in its window or in **Connection...**, goes by `line_geometry.edits`, which keeps the two in agreement or refuses it with the reason. A LineCode that `r1`, `x1`, `r0` and `x0` give is for any number of phases, if `phases` comes after it in the script: it is written there.
+  - **Checks:** with their cables, the five geometries give the R and X that the IEEE 13-node case publishes, within 0.02%. With its nine overhead lines made like this, the case has the same voltages, within 0.00001 pu.
+  - **Speed:** with a thousand lines selected, the boxes answer in 0.1 s, and OK takes 2.3 s.
+
 ## Known gaps and next steps
-- **Left for later by choice:** joining another file to the open circuit, several circuits in one window, Save As, recent files, printing and pictures, free texts on the drawing. In the results of an element: the terminal when **(all)** is chosen, the currents inside the windings, sequence powers, zoom in the chart and CSV files. In a LineCode from cables: bundles, the sag, insulated cables (CNData, TSData), two circuits on a pole, and a LineCode typed from its R1 and X1 (it is in the window of the component).
+- **Left for later by choice:** joining another file to the open circuit, several circuits in one window, Save As, recent files, printing and pictures, free texts on the drawing. In the results of an element: the terminal when **(all)** is chosen, the currents inside the windings, sequence powers, zoom in the chart and CSV files. In a LineCode from cables: bundles, the sag, insulated cables (CNData, TSData), two circuits on a pole, and a LineCode typed from its R1 and X1 (it is in the window of the component). The LineCodes that no line uses any more stay in the circuit.
 - **The packaged build was not produced or tested here** (PyInstaller is not installed in this environment), so "runs on a clean machine" is still unverified.
 - **Geographic edits** (moving a bus rewriting its BusCoords row) are not implemented: moves go to the sidecar layout only.
 - **Flattened single-file export** is not implemented; the engine's Save Circuit export is available.
@@ -322,10 +367,12 @@ python tools/capi_hints.py             # regenerate the DSS C-API type hints
 - **Errors that abort a script:** errors reported through `DoErrorMsg` (for example 303 bad value, 906 second circuit) abort the rest of the script. `DoSimpleMsg` errors do not.
 - **Bad numeric arrays:** a non-numeric element in a numeric array or matrix is undefined behaviour. The native run sometimes aborts silently and sometimes hangs. dssdraw never sends such a value to the engine.
 - **How lines are read:** only LF ends a line, and a lone CR does not. Ctrl+Z at the start of a line ends the file. A UTF-8 BOM is not stripped.
+- **Empty values:** the engine stops reading a statement at a value that is empty, and says nothing. In `New Load.x daily="" kV=13.8 kW=100`, the load has the kV and the kW of the defaults.
 - **Engine crashes:** `New ESPVLControl.x` always crashes the engine. `NodeOrder` of a disabled element is an access violation.
 - **WireData:** a unit that does not exist counts as none, and `Rac=0,2` as 0, without an error. A `Rac` without `Runits` is in ohms per metre. A line whose wire has no resistance or no size stops `Solve` with an access violation (error 482). `GMRunits` and `radunits` take the value of each other when one is missing. An `Edit` of a wire does not change the impedance of the lines already defined with it.
 - **LineGeometry:** the phases have to be the first `nphases` conductors. If a neutral is among them, it counts as a phase, without an error. A geometry is calculated once for each frequency, with the `rho` and the earth model of the first line that asks: the other lines with it have the same matrices, whatever they say. Two conductors in the same place, or one that is not above the ground, give the error 482.
 - **LineCode:** `rho` changes nothing at the frequency of the LineCode. A line without `units` has its length in those of its LineCode. Without `normamps`, it is 400 A.
+- **A line and its LineCode:** if the line has `r1`, `x1`... of its own, it goes on with them, and the LineCode is only a name. With `phases=2` and then a LineCode of three conductors, the line has three phases. With `phases=2` after it, the line has two if `r1`, `x1`, `r0` and `x0` give the LineCode, and it is an error if matrices do.
 - **One-phase capacitor on two phases:** `bus1=b.1.2 phases=1` connects phase 1 to the ground and ignores node 2, unless `conn=delta` is there. A load on the same nodes does go between the two.
 - **Monitors:** a new one makes the engine build the system matrix again in the next solution, with the loads as they are then. A circuit that its script had already solved ends with other last digits, unless the engine is told that the matrix is still good (`SystemYChanged`). A monitor of mode 11 on a load changes what the energy meters add. The mode Time leaves the records in the memory of the monitors until they are saved (`MonitorsI`, 11).
 - **Registry:** the engine writes `HKCU\Software\OpenDSS\MainSect` during `Compile` and at unload. Workers restore it after every call and exit without DLL finalization.

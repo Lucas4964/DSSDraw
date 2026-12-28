@@ -212,7 +212,7 @@ class EditPlanner:
         """At its end, or before the first of these properties."""
         sf, _pl = self._loc(i)
         for k, t in enumerate(sf.tokens(self.doc.statements[i].line)):
-            if before and k and t.name and (at := resolve_name(names, t.name)) and names[at - 1] in before:
+            if before and k and t.name and (i, k) not in self.gone and (at := resolve_name(names, t.name)) and names[at - 1] in before:
                 return self._put(i, k, text)
         return self._put(i, -1, text)
 

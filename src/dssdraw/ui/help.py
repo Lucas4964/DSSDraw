@@ -28,6 +28,17 @@ def _topic(name: str) -> tuple[str, list[str]]:
             tr("With several elements selected, the window shows what those of a class have in common. "
                "What you type goes to all of them."),
         ]),
+        "line": (tr("Line"), [
+            tr("Geometry and Cable make the LineCode of the line. Its phases choose the places of the geometry, and all of them "
+               "have the same cable. Neutral is for another cable in the neutral. The name of the LineCode waits in blue, and OK "
+               "puts it in the circuit."),
+            tr("It takes the place of the impedance that the line has of its own, and of its current, if the cable has one: "
+               "OpenDSS would go on with them. If you choose another linecode in the list of the properties, that one counts."),
+            tr("With several lines selected, each one gets the LineCode of its own phases. Where they are not alike, the box says "
+               "(several): leave it, and each line keeps the one that it has."),
+            tr("The geometries are in Tools > Line geometries. For another cable in each phase, or another soil, use "
+               "Tools > Line code from cables."),
+        ]),
         "node": (tr("Node"), [
             tr("A bus, the voltage of each of its nodes, and what is connected to it."),
             tr("Name takes another name for the bus, in every place of the script that has the old one. To connect "
@@ -152,8 +163,9 @@ def show_topic(name: str, parent: QWidget) -> QDialog:
 
 
 def show_class(ci: ClassInfo, parent: QWidget) -> QDialog:
-    """Every property of a class, as OpenDSS describes it."""
-    return _show(ci.name, [f"{p.name}: {p.help}" for p in ci.properties], parent)
+    """What the window has for this class, and every property of it, as OpenDSS describes it."""
+    more = _topic("line")[1] if ci.name.lower() == "line" else []
+    return _show(ci.name, more + [f"{p.name}: {p.help}" for p in ci.properties], parent)
 
 
 def _show(title: str, paragraphs: list[str], parent: QWidget) -> QDialog:

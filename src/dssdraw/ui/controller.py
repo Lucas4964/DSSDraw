@@ -21,6 +21,7 @@ from __future__ import annotations
 import sys
 import time
 import traceback
+from collections.abc import Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -35,10 +36,10 @@ from ..engine.pool import EnginePool
 from ..layout.coords import displayed, pinned_positions, same_topology
 from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
-from ..project.cables import CLASS as CABLES
-from ..project.cables import capitals
-from ..project.document import Document
 from ..project import arrangement, circuit, connection, line_geometry
+from ..project.cables import CLASS as CABLES
+from ..project.cables import Cable, capitals
+from ..project.document import Document
 from ..project.operations import Operations
 from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
 from ..project.provenance import ProvenanceIndex
@@ -78,9 +79,11 @@ class LoadedProject:
     codes: arrangement.Codes = field(default_factory=dict)    # the LineCodes that a line can have
     geometries: line_geometry.Geometries = field(default_factory=dict)
 
-    def made_of(self, code: str) -> line_geometry.Made | None:
-        """The geometry and the cables that this LineCode was made of, if it was."""
-        return line_geometry.made_of(code, self.geometries, {n.lower(): capitals(n) for n in self.objects.get(CABLES, ())})
+    def choices(self, found: Iterable[Cable] = ()) -> line_geometry.Choices:
+        """What its lines can be made of.  ``found``: the cables of a file, besides its own."""
+        own = {n.lower(): capitals(n) for n in self.objects.get(CABLES, ())}
+        more = {c.name.lower(): c.name for c in found if not c.problem}
+        return line_geometry.Choices(self.geometries, own | {low: n for low, n in more.items() if low not in own}, self.codes)
 
     def named(self, what: tuple | None) -> tuple | None:
         """How something of the previous revision is called now: (class, name), (class, names) or ("", bus)."""

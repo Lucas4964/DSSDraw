@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLab
 from ..model.circuit import SHUNT
 from ..project import cables, circuit, connection, line_geometry
 from ..project.operations import VARIANTS, attaches, terminal_count
-from ..project.planner import RawText, SetProperty
+from ..project.planner import PlanError, RawText, SetProperty
 from ..project.renaming import Rename, RenameBus
 from ..results import mapping
 from ..results.quantities import BUS
@@ -24,7 +24,7 @@ from ..schema import curated
 from ..viz import labels
 from ..viz.canvas import CanvasView
 from ..viz.scene import CircuitScene
-from . import errors, help, icons, settings, theme
+from . import cable_file, errors, help, icons, settings, theme
 from .actions import Actions
 from .bases_dialog import BasesDialog
 from .cables_dialog import CablesDialog
@@ -32,14 +32,14 @@ from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
 from .editing import Editing
-from .line_boxes import why
+from .line_boxes import told, why
 from .line_code_dialog import LineCodeDialog
 from .line_geometry_dialog import LineGeometryDialog
 from .map_window import MapView
 from .panels import ConsolePanel, MessagesPanel
 from .place_tool import PlaceTool
 from .results_panel import ResultsPanel
-from .property_panel import PropertyPanel
+from .property_panel import MADE, PropertyPanel
 from .script_editor import ScriptEditor
 from .selection import ClassDialog, draw_menu, fill_menu
 from .side_bar import (COLOR_BLACK, COLOR_FLOW, COLOR_LEVELS, COLOR_LOADING, COLOR_LOSSES, COLOR_UNBALANCE, COLOR_VOLTAGE,
@@ -230,6 +230,8 @@ class MainWindow(QMainWindow):
         self.props.class_chosen.connect(self._show_group)
         self.props.element_chosen.connect(self.show_created)
         self.props.help_requested.connect(self.show_help)
+        self.props.geometries_requested.connect(lambda name: self._open_geometries(name, self.props.choose_geometry))
+        self.props.cables_requested.connect(self.choose_cable_file)
         self.script.commit_requested.connect(self._commit_script)
         self.script.pending_changed.connect(self._on_script_pending)
         self.color_mode.currentIndexChanged.connect(self._on_color_mode)
@@ -604,7 +606,22 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(self.tr("%d cable(s) imported: tab Project, WireData") % n, 8000)
 
         d.submitted.connect(submit)
+        d.finished.connect(lambda _r: self._sync_choices())             # (it may be another file)
         d.open()
+
+    def choose_cable_file(self) -> None:
+        """The cables that the lists have besides the ones of the circuit."""
+        if path := cable_file.choose(self, self.tr("File of cables")):
+            try:
+                cable_file.read(path, self.ctl.schema.cls(cables.CLASS))
+            except ValueError as e:
+                self.ctl.message.emit("error", str(e))
+            self._sync_choices()
+
+    def _sync_choices(self) -> None:
+        """What the lines can be made of now."""
+        if self.project is not None:
+            self.props.set_choices(self.project.choices(cable_file.remembered(self.ctl.schema.cls(cables.CLASS))))
 
     def line_codes(self, name: str = "") -> None:
         """The window that makes a LineCode of the cables of a line; ``name``: one of the circuit, to begin with."""
@@ -635,28 +652,33 @@ class MainWindow(QMainWindow):
                         8000)
 
             d.submitted.connect(submit)
+            d.finished.connect(lambda _r: self._sync_choices())
             d.open()
             if name.lower() in known.geometries and known.geometries[name.lower()][2]:
                 d.open_arrangement(known.geometries[name.lower()][0])
 
         self.ctl.request_lines(show)
 
-    def line_geometries(self, name: str = "") -> None:
-        """The geometries of the circuit, all in one undoable edit; ``name``: the one to begin with."""
+    def line_geometries(self) -> None:
+        """The geometries of the circuit, all in one undoable edit."""
         self.commit_typed()
+        self._open_geometries()
 
+    def _open_geometries(self, name: str = "", then=None) -> None:
+        """``name``: the one to begin with.  ``then``: it gets the name of the one that is there at OK."""
         def show() -> None:
             if self.findChildren(LineGeometryDialog):
                 return                                  # clicked twice while OpenDSS was busy
             p = self.project
-            made = Counter(m.geometry.lower() for code, *_ in p.codes.values() if (m := p.made_of(code)) is not None)
+            of = p.choices().made_of
+            made = Counter(m.geometry.lower() for code, *_ in p.codes.values() if (m := of(code)) is not None)
             others = {n.lower() for n in p.objects.get(line_geometry.CLASS, ())} - p.geometries.keys()
             d = LineGeometryDialog(p.geometries, made, others, self)
 
             def submit() -> None:
                 edited = d.edited()
                 if not d.changed():
-                    d.finish(True)
+                    answer(True, "")
                     return
                 d.setEnabled(False)
                 self._apply_edits(self.tr("Line geometries"), lambda ops: line_geometry.changes(
@@ -665,6 +687,8 @@ class MainWindow(QMainWindow):
             def answer(taken: bool, error: str) -> None:
                 d.setEnabled(True)
                 d.finish(taken, error or self.tr("OpenDSS did not take these geometries"))
+                if taken and then is not None and d.current is not None and not d.current.blank:
+                    then(d.current.arrangement().name)
 
             d.submitted.connect(submit)
             d.open()
@@ -677,12 +701,9 @@ class MainWindow(QMainWindow):
         """The lines and the LineCodes that an edit left as they were, and why."""
         if not stays:
             return
-        texts = [f"{x.name}: {why(x.why)}" for x in stays]
-        for text in texts:
-            self.ctl.message.emit("warning", text)
-        more = self.tr(", and %d more") % (len(texts) - 2) if len(texts) > 2 else ""
-        self.notice.show_text(self.tr("Not changed: %s.") % ("; ".join(texts[:2]) + more), self.tr("Messages"),
-                              lambda: self.messages_dock.open())
+        for x in stays:
+            self.ctl.message.emit("warning", f"{x.name}: {why(x.why)}")
+        self.notice.show_text(self.tr("Not changed: %s.") % told(stays), self.tr("Messages"), lambda: self.messages_dock.open())
 
     def new_dialog(self) -> None:
         if not self._confirm_discard():
@@ -864,10 +885,15 @@ class MainWindow(QMainWindow):
     def _edit_properties(self, cls: str, name: str | tuple[str, ...], edits: list) -> None:
         """What was typed in the component window, as one undoable edit: of an object, of all those of a
         group, or the name of a bus (of the class "")."""
+        made = next((v for p, v, _w in edits if p == MADE), None)            # the geometry and the cable of a line
+        typed = [e for e in edits if e[0] != MADE]
+        said = {p.lower(): v for p, v, _w in typed}
         what = [(p or self.tr("Name")) + (f" [w{w}]" if w else "") for p, _v, w in edits]
         names = name if isinstance(name, tuple) else (name,)
-        label = (f"{cls} ({len(names)}): " if name is names else f"{cls}.{name}." if cls else self.tr("Bus %s: ") % name) + (
-            f"{what[0]} = {edits[0][1]}" if len(edits) == 1 else ", ".join(what))
+        label = (f"{cls} ({len(names)}): " if name is names else self.tr("Bus %s: ") % name if not cls else
+                 f"{cls}.{name}." if typed else f"{cls}.{name}: ") + (
+            f"{what[0]} = {edits[0][1]}" if len(edits) == len(typed) == 1 else ", ".join(what))
+        found = cable_file.remembered(self.ctl.schema.cls(cables.CLASS)) if made else []
 
         def answer(ok: bool, error: str) -> None:
             error = "" if ok else error or self.tr("OpenDSS did not take these values")
@@ -885,8 +911,23 @@ class MainWindow(QMainWindow):
                 self._on_pick("bus", m.bus_index[name.lower()])
             self.open_properties()
 
-        self._apply_edits(label, [SetProperty(cls, n, p, v, winding=w) if p else Rename(cls, n, v) if cls else RenameBus(n, v)
-                                  for n in names for p, v, w in edits], answer)
+        def build(ops) -> tuple[list, list]:
+            intents = [SetProperty(cls, n, p, v, winding=w) if p else Rename(cls, n, v) if cls else RenameBus(n, v)
+                       for n in names for p, v, w in typed]
+            if cls.lower() == "line" and said.get("linecode"):                # the impedance of the line would go on
+                try:
+                    planner = ops.s.planner()
+                    intents = [x for n in names for x in line_geometry.own(planner, n, but=said)] + intents
+                except PlanError as e:
+                    raise PlanError(why(line_geometry.Why("own", (str(e),)))) from e
+            if made is None:
+                return intents, []
+            f = line_geometry.fill(ops.s, dict.fromkeys(names), made, found, self.ctl.calculator.calculate, said)
+            if not f.codes:
+                raise PlanError(told(f.stays if name is names else [x._replace(name="") for x in f.stays]))
+            return f.intents + intents, f.stays
+
+        self._apply_edits(label, build, answer, self._tell_stays)
 
     def edit_values(self) -> None:
         """The lists or matrices of the selected object, in a table."""
@@ -991,6 +1032,7 @@ class MainWindow(QMainWindow):
         self.canvas.fit(1.0)
         self.explorer.set_objects(p.objects)
         self.props.set_objects(p.objects)
+        self._sync_choices()
         self.side.selection.set_codes(p.codes)
         self.props.discard()                            # typed for the circuit that was open
         self.props.clear()
@@ -1034,6 +1076,7 @@ class MainWindow(QMainWindow):
             if p.renamed and self.selected is not None:
                 self.explorer.reveal(*self.selected)
             self.props.set_objects(p.objects)
+            self._sync_choices()
             self.side.selection.set_codes(p.codes, p.named)
             self.script.set_document(p.doc)
             self.ctl.request_options(self.side.simulation.show_script)

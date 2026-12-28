@@ -5,16 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
-                             QTableWidgetItem)
+from PyQt6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem
 
 from ..project import cables
 from ..project.tables import decode
 from ..schema.model import ClassInfo
-from . import settings, theme
+from . import cable_file, theme
 from .dialog import Dialog
-
-FILE = "cables/file"                                 # the last one, for any circuit
 
 
 class CablesDialog(Dialog):
@@ -64,17 +61,13 @@ class CablesDialog(Dialog):
     # --------------------------------------------------------------- file
     def start(self) -> bool:
         """The file of the last time, or the one the user chooses now; False: none."""
-        last = settings.store().value(FILE, "")
-        if last and Path(last).is_file():
+        if last := cable_file.current():
             self.load(last)
             return True
         return self.choose()
 
     def choose(self) -> bool:
-        store = settings.store()
-        path, _ = QFileDialog.getOpenFileName(self.parentWidget() if self.isHidden() else self, self.tr("Import cables"),
-                                              store.value(FILE, "") or store.value("last_dir", ""),
-                                              self.tr("Cables (*.csv *.txt);;All files (*)"))
+        path = cable_file.choose(self.parentWidget() if self.isHidden() else self, self.tr("Import cables"))
         if path:
             self.load(path)
         return bool(path)
@@ -94,7 +87,7 @@ class CablesDialog(Dialog):
             self.say(self.tr("The first line has to name the columns, and one of them has to be name. For example: "
                              "name;type;Rac;Runits;GMRac;GMRunits;diam;radunits;normamps"))
             return
-        settings.store().setValue(FILE, str(Path(path)))
+        cable_file.keep(path)
         self._show(f.cables, f.columns, f.name_column)
         if not f.cables:
             self.say(self.tr("The file has no cables"))

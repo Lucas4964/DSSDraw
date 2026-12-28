@@ -22,8 +22,7 @@ from ..project import arrangement as arr
 from ..project import cables, tables
 from ..project.arrangement import LETTERS, Arrangement, Conductor
 from ..schema.model import ClassInfo
-from . import icons, settings, table_dialog, theme
-from .cables_dialog import FILE
+from . import cable_file, icons, settings, table_dialog, theme
 from .dialog import Dialog
 from .line_engine import LineEngine
 from .search_box import ARROW, SearchBox
@@ -530,8 +529,7 @@ class LineCodeDialog(Dialog):
         self.grid.edited.connect(self._changed)
         self.view.selectionModel().currentChanged.connect(lambda *_: self._draw())
         self._file_cables: list[cables.Cable] = []
-        last = settings.store().value(FILE, "")
-        self._use_cables(last if last and Path(last).is_file() else "")
+        self._use_cables(cable_file.current())
         self.view.go(0, CABLE)
         self._kept = self._state()                           # nothing to lose yet
 
@@ -544,26 +542,17 @@ class LineCodeDialog(Dialog):
 
     # ------------------------------------------------------------- the cables
     def choose_cables(self) -> None:
-        store = settings.store()
-        path, _ = QFileDialog.getOpenFileName(self, self.tr("File of cables"), store.value(FILE, "") or store.value("last_dir", ""),
-                                              self.tr("Cables (*.csv *.txt);;All files (*)"))
-        if path:
+        if path := cable_file.choose(self, self.tr("File of cables")):
             self._use_cables(path)
 
     def _use_cables(self, path: str) -> None:
         """The cables of this file ("": none), besides those of the circuit."""
         if path:
             try:
-                found = cables.read(tables.decode(Path(path).read_bytes()), self.ci).cables
-            except OSError as e:
+                self._file_cables = cable_file.read(path, self.ci)
+            except ValueError as e:
                 self.say(str(e))
                 return
-            except ValueError:
-                self.say(self.tr("%s has no cables: its first line has to name the columns, and one of them has to be name")
-                         % Path(path).name)
-                return
-            self._file_cables = found
-            settings.store().setValue(FILE, str(Path(path)))
         self.file.setText(Path(path).name if path else self.tr("only those of the circuit"))
         self.file.setToolTip(str(Path(path)) if path else "")
         self.grid.set_wires(arr.wires_with(self.known, self._file_cables))

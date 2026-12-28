@@ -13,7 +13,7 @@ import mouse
 from dssdraw.project import arrangement as arr
 from dssdraw.engine.client import EngineCrashed
 from dssdraw.ui import line_engine, settings, table_dialog
-from dssdraw.ui.cables_dialog import FILE
+from dssdraw.ui.cable_file import FILE
 from dssdraw.ui.line_code_dialog import CABLE, PHASE, X, Y, LineCodeDialog
 
 from test_navigation import T, _open, window  # noqa: F401

@@ -237,6 +237,31 @@ def test_its_own_impedance_goes_away(open_script, found, calculate, more):
     assert not _fill(s, list(lines), Choice("N1", BIG), found, calculate).intents
 
 
+def test_nothing_after_what_goes_away(open_script, found, calculate):
+    """The line ends there, and the LineCode and the unit come in its place."""
+    lines = {f"l{k}": own for k, own in enumerate(["normamps=77", "r1=0.3 x1=0.6 normamps=77", "normamps=77 emergamps=99 r1=0.3",
+                                                   "r1=0.3", "length=2 normamps=77", "normamps=77 length=2 r1=0.3 emergamps=99"])}
+    s = open_script(POLE, *(_line("ABC", own, name=n) for n, own in lines.items()), "Solve")
+    f = _fill(s, list(lines), Choice("N1", BIG), found, calculate)
+    assert f.codes.keys() == lines.keys()
+    want = [_line("ABC", f"linecode=N1-{BIG}-ABC {'length=2 ' * ('length' in own)}units=km", name=n) for n, own in lines.items()]
+    assert [ln for ln in _script(s) if ln in want] == want
+    assert all(_values(s, n, "units", "normamps", "emergamps") == ["km", "510", "765"] for n in lines)
+
+
+def test_what_the_same_edit_writes(open_script, found, calculate):
+    """Phases, switch, unit and current that somebody types together: they count, and they stay."""
+    s = open_script(POLE, _line("ABC", "r1=0.3 normamps=77", name="l"), "Solve")
+    said = {"bus1": "sourcebus.3.1", "phases": "2", "normamps": "88", "units": "ft"}
+    f = geo.fill(s, {"l": None}, Choice("N1", BIG), found, calculate, said)
+    assert f.codes == {"l": f"N1-{BIG}-CA"} and Unset("Line", "l", ("r1",)) in f.intents
+    assert SetProperty("Line", "l", "units", "km") not in f.intents
+    _apply(s, f.intents + [SetProperty("Line", "l", p, v) for p, v in {**said, "bus2": "b.3.1"}.items()])
+    assert _values(s, "l", "linecode", "phases", "normamps", "units") == [f"n1-{BIG}-ca".lower(), "2", "88", "ft"]
+    f = geo.fill(s, {"l": None}, Choice("N1", BIG), found, calculate, {"switch": "yes"})
+    assert f.stays == [geo.Stays("l", Why("switch"))]
+
+
 def test_the_current_stays_if_the_cable_says_none(open_script, found, calculate):
     lines = {"before": "normamps=77 emergamps=99 length=1 units=km", "after": "length=1 units=km normamps=77 emergamps=99",
              "code": "linecode=own normamps=77 emergamps=99", "none": "length=1 units=km"}

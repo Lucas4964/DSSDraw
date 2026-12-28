@@ -328,7 +328,7 @@ names = ["bus1", "basekv", "pu", "angle", "phases", "frequency", "MVAsc3", "MVAs
 
 [[essentials]]
 class = "Line"
-names = ["bus1", "bus2", "phases", "length", "units", "linecode", "geometry", "r1", "x1", "r0", "x0", "normamps", "Switch"]
+names = ["bus1", "bus2", "phases", "length", "units", "linecode", "r1", "x1", "r0", "x0", "normamps", "Switch"]
 
 [[essentials]]
 class = "Transformer"

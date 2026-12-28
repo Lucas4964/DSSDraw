@@ -23,6 +23,7 @@ BUTTON, MAIN_BUTTON = "#e6edf3", "#a2cded"
 POPUP, POPUP_LINE = "#f3f6f9", "#8aa5ba"
 TRACK, THUMB = "#dde7ef", "#b4c9db"
 TEXT, DISABLED, ERROR = "#000000", "#8494a1", "#c00000"
+TYPED = "#0033cc"                                       # a value that is not in the circuit yet
 BUS_NAME = "#c00000"                      # in the grids of the windows
 PHASES = {1: "#e00000", 2: "#009a00", 3: "#0030d0", 4: "#808080"}
 FONT, FONT_PX = "Tahoma", 11

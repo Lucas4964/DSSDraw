@@ -8,7 +8,8 @@ driven by the schema: there are no dialogs of their own.
 Only what is white takes values.  A typed value waits in the window (``pending``) until OK, or
 until something else needs the circuit (see ``flush``); then all of them go out in one
 ``edit_requested``, in the order they were typed.  Whoever applies them answers with ``finished``.
-Another name is a value too, of the property "".
+Another name is a value too, of the property "", and so are the geometry and the cable of a line
+(``MADE``): they give the LineCode of its phases.
 """
 
 from __future__ import annotations
@@ -17,15 +18,17 @@ import re
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
-                             QPushButton, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                             QPlainTextEdit, QPushButton, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..model.circuit import CircuitModel, phase_names
 from ..project import connection
+from ..project import line_geometry as geo
 from ..project.tables import number
 from ..schema import curated
 from ..schema import model as sm
 from . import icons, settings, theme
+from .line_boxes import LineBoxes
 from .node_page import NodePage
 from .property_grid import HINT, Cell, PropertyGrid
 from .table_dialog import Characteristic
@@ -39,8 +42,12 @@ TERM_NAME, TERM_PHASES, TERM_BUS = range(3)
 SIDE_BY_SIDE = 480                               # narrower than this, the connections go below the data
 MIN_VALUE, MIN_OTHER = 62, 50                    # width of a column of values; of Solved or Default
 _YES, _NO = ("yes", "true", "y", "t"), ("no", "false", "n", "f")
-_TYPED, _CHANGED = "#0033cc", "#c1121f"          # not in the circuit yet; operating, not as defined
+_CHANGED = "#c1121f"                             # operating, not as defined
 _NAME = "", None                                 # the name, among the typed values
+MADE = "geometry and cable"                      # what a line is made of (line_geometry.Choice), among them
+_MADE, _CODE = (MADE, None), ("linecode", None)
+_OWN = frozenset(p.lower() for p in geo.OWN)     # and what a line may say instead of it
+_ASKED = "bus1", "phases", "switch", "linecode"  # as in line_geometry.Line
 
 
 class Mixed(str):
@@ -50,15 +57,17 @@ class Mixed(str):
     seen: tuple[str, ...] = ()
 
 
+def mixed(values) -> Mixed:
+    m = Mixed()
+    m.seen = tuple(values)
+    return m
+
+
 def in_common(objects: list[dict]) -> dict:
     """The values of several objects of a class, in the form of one: a :class:`Mixed` where they differ."""
     def one(values) -> str:
         seen = tuple(dict.fromkeys(values))
-        if len(seen) == 1:
-            return seen[0]
-        m = Mixed()
-        m.seen = seen
-        return m
+        return seen[0] if len(seen) == 1 else mixed(seen)
 
     first = objects[0]
     out = {"names": first["names"], "values": [one(v) for v in zip(*(o["values"] for o in objects))]}
@@ -106,6 +115,8 @@ class PropertyPanel(QWidget):
     class_chosen = pyqtSignal(str)                            # the class of the group to show
     element_chosen = pyqtSignal(str, str)                     # class, name: one that is connected to the node
     help_requested = pyqtSignal(str)                          # about a class, or "node"
+    geometries_requested = pyqtSignal(str)                    # to make a geometry, or to change this one
+    cables_requested = pyqtSignal()                           # to choose another file of cables
     dock_requested = pyqtSignal()
     close_requested = pyqtSignal()                            # OK, Cancel or Esc in the floating window
     titled = pyqtSignal(str)
@@ -127,6 +138,9 @@ class PropertyPanel(QWidget):
         self._sent: dict[tuple[str, int | None], tuple[str, str]] = {}      # accepted, until the engine's values arrive
         self._waiting = self._closing = False
         self._ends: list[tuple[str, sm.PropertyInfo, int | None]] = []       # the rows of the connections
+        self._lines: dict[str, geo.Line] = {}                 # those that are shown, as the circuit has them
+        self._codes: list[str] = []                           # what the geometry and the cable that wait give to them
+        self.choices = geo.Choices({}, {}, {})
         self._refused: tuple | None = None                    # (cls, name, edits, error) to show again
         self._at_curve = False                                # the tab chosen for the objects that have a curve
         self.show_all = str(settings.store().value("properties/all", "false")).lower() == "true"
@@ -199,6 +213,20 @@ class PropertyPanel(QWidget):
         self.members.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.help = QPlainTextEdit(readOnly=True)
         self.help.setMinimumHeight(40)
+        self.made = QWidget()
+        self.made.hide()                                             # (the first size of the window does not count with it)
+        lay = QGridLayout(self.made)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setHorizontalSpacing(4)
+        lay.setVerticalSpacing(3)
+        lay.setColumnStretch(1, 1)
+        self.boxes = LineBoxes(self.made)
+        self.boxes.add_to(lay, 0)
+        self.boxes.chosen.connect(self.choose)
+        self.boxes.geometries_requested.connect(self.geometries_requested)
+        self.boxes.cables_requested.connect(self.cables_requested)
+        for box in self.boxes.boxes:
+            box.lineEdit().returnPressed.connect(self.ok)
         self.enabled = QCheckBox(self.tr("Enabled"))
         self.enabled.setToolTip(self.tr("Off: OpenDSS ignores this element"))
         self.enabled.clicked.connect(lambda on: self.set_value("enabled", "Yes" if on else "No"))
@@ -212,6 +240,7 @@ class PropertyPanel(QWidget):
         right.addLayout(group)
         right.addWidget(self.members, 1)
         right.addWidget(self.terminals)
+        right.addWidget(self.made)
         right.addSpacing(2)
         right.addWidget(QLabel(self.tr("Help")))
         right.addWidget(self.help, 1)
@@ -301,6 +330,12 @@ class PropertyPanel(QWidget):
         for t in (self.table, self.terminals):
             t.objects = objects
 
+    def set_choices(self, choices: geo.Choices) -> None:
+        """What a line can be made of."""
+        self.choices = choices
+        self.boxes.set_choices(choices)
+        self._show_made()
+
     def set_read_only(self, on: bool, why: str = "") -> None:
         self.read_only = on
         for t in (self.table, self.terminals):
@@ -333,14 +368,16 @@ class PropertyPanel(QWidget):
         """``written``: lower-case names of the properties the script sets for this object.
         ``fixed``: why it cannot have another name."""
         where = self.tr("Defined/edited at: ") + ", ".join(locations[:12]) + (" ..." if len(locations) > 12 else "")
-        self._show(ci, cls, name, defined, operating, written, where if locations else "", fixed)
+        self._show(ci, cls, name, defined, operating, written, where if locations else "", fixed,
+                   self._lines_of((name,), [defined]) if cls.lower() == "line" and defined else {})
         self._set_title(self.tr("Component: %s.%s") % (cls, name))
 
     def show_group(self, ci: sm.ClassInfo | None, cls: str, counts: dict[str, int], names: tuple[str, ...], objects: list[dict],
                    written=frozenset()) -> None:
         """What several elements of a class have in common; what is typed goes to all of them.
         ``counts``: how many of each class are selected."""
-        self._show(ci, cls, names, in_common(objects), None, written)
+        self._show(ci, cls, names, in_common(objects), None, written,
+                   lines=self._lines_of(names, objects) if cls.lower() == "line" else {})
         self.classes.clear()
         for c, n in counts.items():
             self.classes.addItem(f"{c} ({n})", c)
@@ -348,6 +385,12 @@ class PropertyPanel(QWidget):
         self.members.clear()
         self.members.addItems(names[:1000])
         self._set_title(self.tr("Group: %d elements") % sum(counts.values()))
+
+    @staticmethod
+    def _lines_of(names: tuple[str, ...], objects: list[dict]) -> dict[str, geo.Line]:
+        at = [n.lower() for n in objects[0]["names"]]
+        at = [at.index(p) for p in _ASKED]
+        return {name: geo.Line(*(o["values"][k] for k in at)) for name, o in zip(names, objects)}
 
     def show_table(self, table) -> None:
         """The answer to ``table_requested``."""
@@ -362,16 +405,17 @@ class PropertyPanel(QWidget):
     def _forget(self) -> None:
         self._leave()
         self.current = self._ci = self._defined = self._operating = self._pw = None
+        self._lines = {}
         self._where = self._fixed = ""
         self.windings = 0
 
     def _show(self, ci: sm.ClassInfo | None, cls: str, name, defined: dict | None, operating: dict | None, written,
-              where: str = "", fixed: str = "") -> None:
+              where: str = "", fixed: str = "", lines: dict[str, geo.Line] | None = None) -> None:
         same = self.current == (cls, name)
         if not same:
             self._leave()
             self.curve.show_table(None)
-        self.current, self._where, self._fixed = (cls, name), where, fixed
+        self.current, self._where, self._fixed, self._lines = (cls, name), where, fixed, lines or {}
         self._ci, self._defined, self._operating, self._written = ci, defined if ci else None, operating, frozenset(written)
         self._sent = {}
         self._pw = curated.per_winding().get(cls.lower()) if ci else None
@@ -451,6 +495,8 @@ class PropertyPanel(QWidget):
         info, w = self._of(prop, winding)
         key = info.name.lower(), w
         got = self._pending.get(key) or self._sent.get(key)
+        if got is None and key == _CODE and self._codes:             # the one that the geometry and the cable give
+            return self._codes[0] if len(self._codes) == 1 else mixed(self._codes)
         return got[1] if got else self._from(self._defined, info, w)
 
     def set_value(self, prop: str, value: str, winding: int | None = None) -> None:
@@ -462,10 +508,52 @@ class PropertyPanel(QWidget):
         if info.kind in (sm.K_INT, sm.K_FLOAT) and "," in value:
             value = number(value) or value                           # 0,38: OpenDSS would read 38
         self._pending.pop(key, None)                                 # typed again: the last one counts, and comes last
+        if key == _CODE or key[0] in _OWN:                           # it says the impedance, and only one of them can
+            self._pending.pop(_MADE, None)
+            self._codes = []
         if not same_value(info, value, self.value(prop, w)):
             self._pending[key] = info.name, value.strip()
         self.say("")
         self._update_cells()
+
+    def choose(self, choice: geo.Choice) -> None:
+        """Another geometry or cable for the lines, which waits here until OK, like a value.  An empty one: what they have."""
+        if not self._lines or self.read_only or self._waiting:
+            return
+        base = self.choices.common(line.code for line in self._lines.values())
+        choice = choice._replace(geometry=choice.geometry if choice.geometry != "" else base.geometry,
+                                 cable=choice.cable if choice.cable != "" else base.cable)
+        for key in [k for k in self._pending if k in (_CODE, _MADE) or k[0] in _OWN]:
+            del self._pending[key]
+        if choice != base or self._written & _OWN and all(choice[:2]):       # (its own impedance goes away)
+            self._pending[_MADE] = MADE, choice
+        self.say("")
+        self._update_cells()
+
+    def choose_geometry(self, name: str) -> None:
+        self.boxes.choose(geometry=name)
+
+    def _show_made(self) -> None:
+        """The geometry and the cable of the lines, or the ones that wait, with the LineCodes that they give."""
+        self.made.setVisible(bool(self._lines))
+        got = self._pending.get(_MADE) or self._sent.get(_MADE)
+        self._codes = []
+        if not self._lines:
+            return
+        typed = {p: v[1] for p in _ASKED if (v := self._pending.get((p, None)) or self._sent.get((p, None)))}
+        lines = {n: line._replace(**{f: typed[p] for f, p in zip(line._fields, _ASKED) if p in typed})
+                 for n, line in self._lines.items()} if typed else self._lines
+        base = self.choices.common(line.code for line in lines.values())
+        stays = []
+        if got:
+            for name, line in lines.items():
+                a = self.choices.of(line, got[1])
+                stays.append(geo.Stays(name if self.is_group else "", a)) if isinstance(a, geo.Why) else self._codes.append(a.name)
+        self._codes = list(dict.fromkeys(self._codes))
+        waits = _MADE in self._pending
+        self.boxes.show_choice(got[1] if got else base, base if waits else None)
+        self.boxes.tell(self._codes if waits else (), stays if waits else ())
+        self.made.setEnabled(not self.read_only and not self._waiting)
 
     def set_name(self, text: str) -> None:
         """Type another name: it waits here until OK, like a value."""
@@ -485,7 +573,7 @@ class PropertyPanel(QWidget):
         if w.text().strip() != text:                                 # (the same: the cursor stays where it is)
             w.setText(text)
         w.setReadOnly(bool(self._fixed) or self.read_only)
-        w.setStyleSheet(f"color: {_TYPED}; font-weight: bold" if typed else "")
+        w.setStyleSheet(f"color: {theme.TYPED}; font-weight: bold" if typed else "")
         tip = self.tr("It keeps this name: %s") % self._fixed if self._fixed else \
             self.tr("Another name goes to every place of the script that has this one")
         w.setToolTip("\n".join(filter(None, (self._where, tip))))
@@ -498,6 +586,7 @@ class PropertyPanel(QWidget):
         """Typed values that are not in the circuit, also in a cell still being edited."""
         for t in (self.table, self.terminals):
             t.commit_editor()
+        self.boxes.commit()
         return bool(self._pending) and not self._waiting
 
     def undo_typing(self) -> None:
@@ -528,6 +617,7 @@ class PropertyPanel(QWidget):
     def discard(self) -> None:
         for t in (self.table, self.terminals):
             t.commit_editor(keep=False)
+        self.boxes.commit(keep=False)
         if not self._waiting:
             self._pending = {}
             self.say("")
@@ -559,7 +649,7 @@ class PropertyPanel(QWidget):
             self.table_requested.emit(*self.current)
 
     def _set_busy(self, on: bool) -> None:
-        for w in (self.table, self.terminals, self.enabled, self.classes, self.name, self.node.name, self.ok_button):
+        for w in (self.table, self.terminals, self.made, self.enabled, self.classes, self.name, self.node.name, self.ok_button):
             w.setEnabled(not on)
 
     def finished(self, cls: str, name, edits: list, error: str, moved_on: bool) -> bool:
@@ -624,6 +714,7 @@ class PropertyPanel(QWidget):
         for w in (self.name_label, self.name):
             w.setVisible(not self.is_group)
         self._show_name()
+        self._show_made()
         if not cls:
             for w in (t, x):
                 w.set_columns([])
@@ -737,14 +828,17 @@ class PropertyPanel(QWidget):
         it.setText(text)
         it.setData(HINT, ", ".join(text.seen[:8]) + (" ..." if len(text.seen) > 8 else "") if mixed else None)
         it.setToolTip(self.tr("Not the same in all of them: %s") % it.data(HINT) if mixed else text if len(text) > 16 else info.help)
-        typed, bus = (info.name.lower(), w) in self._pending, "terminal" in info.roles
+        key = info.name.lower(), w
+        typed = key in self._pending or key == _CODE and _MADE in self._pending and bool(self._codes)
+        bus = "terminal" in info.roles
         not_default = (self.show_all and w is None and info.default_kind == sm.STATIC and not bus and not mixed
                        and not same_value(info, text, info.default))
         it.setFont(self._font(bold=typed or not_default))
-        it.setForeground(theme.brush(_TYPED if typed else theme.BUS_NAME if bus else theme.TEXT))
+        it.setForeground(theme.brush(theme.TYPED if typed else theme.BUS_NAME if bus else theme.TEXT))
 
     def _update_cells(self) -> None:
         """Show the typed values, in the same table: a cell may be open in it."""
+        self._show_made()
         for t in (self.table, self.terminals):
             for (r, c), cell in t.cells.items():
                 self._write(t.item(r, c), cell.info, cell.winding)

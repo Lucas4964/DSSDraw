@@ -14,7 +14,7 @@ import pytest
 
 from dssdraw.engine import Profile
 from dssdraw.engine.pool import EnginePool
-from dssdraw.project.planner import Create, Delete, PlanError, RawText, SetOption, SetProperty
+from dssdraw.project.planner import Create, Delete, NeedsConfirmation, PlanError, RawText, SetOption, SetProperty
 from dssdraw.project.session import ProjectSession
 from dssdraw.schema import model as sm
 from dssdraw.schema.infer import array_guard
@@ -121,6 +121,39 @@ def test_override_after_batchedit(open_session, tmp_path):
     assert s.property_value("Load", "a", "vminpu") == "0.9" and s.property_value("Load", "b", "vminpu") == "0.8"
     assert s.apply(SetProperty("Load", "a", "kW", "3")).ok                       # in place on the New line
     assert s.buffers[next(iter(s.buffers))].splitlines()[2] == b"new load.a bus1=x kw=3"
+
+
+def test_a_property_without_a_value(open_session, tmp_path):
+    """OpenDSS stops reading a statement at an empty value: what comes after it would be lost, without a message."""
+    master = tmp_path / "m.dss"
+    master.write_text("Clear\nNew Circuit.x basekv=13.8\nNew LoadShape.day npts=2 interval=1 mult=[1 0.5]\n"
+                      "New Load.d bus1=sourcebus daily=day kv=13.8 kw=100 kvar=20 conn=delta\n~ model=1 vminpu=0.8\n"
+                      "New Transformer.t phases=3 windings=2 wdg=1 bus=sourcebus kv=13.8 kva=500 wdg=2 bus=b conn=wye kv=0.38 kva=500 xhl=4\nSolve\n")
+    s = open_session(master)
+
+    def of(name: str, *props: str) -> list[str]:
+        return [s.property_value(*name.split("."), p).lower() for p in props]
+
+    r = s.apply(SetProperty("Load", "d", "daily", ""))
+    assert r.ok and not r.diagnostics and of("Load.d", "daily", "kv", "kw", "kvar", "conn", "vminpu") == ["", "13.8", "100", "20", "delta", "0.8"]
+    assert "bus1=sourcebus kv=13.8" in s.buffers[next(iter(s.buffers))].decode()
+    r = s.apply([SetProperty("Load", "d", "kvar", " "), SetProperty("Load", "d", "kw", "50"), SetProperty("Load", "d", "yearly", "")])
+    assert r.ok and not r.diagnostics and of("Load.d", "kw", "pf", "conn", "vminpu") == ["50", "0.88", "delta", "0.8"]
+    r = s.apply(SetProperty("Transformer", "t", "kVA", "", winding=2))
+    text = s.buffers[next(iter(s.buffers))].decode()
+    assert r.ok and "kv=0.38 xhl=4" in text and "kv=13.8 kva=500 wdg=2" in text
+    for _ in range(3):
+        assert s.undo()
+    assert s.buffers[next(iter(s.buffers))] == master.read_bytes()
+    master.write_text("Clear\nvar @p=100\nNew Circuit.x pu=1.02 basekv=13.8\nNew Load.d bus1=sourcebus kv=13.8 kw=@p kvar=(10 2 *) conn=delta\n")
+    s = open_session(master)
+    for prop in ("kw", "kvar"):                      # what gives the value would be lost
+        with pytest.raises(NeedsConfirmation):
+            s.apply(SetProperty("Load", "d", prop, ""))
+        assert s.apply(SetProperty("Load", "d", prop, "", force=True)).ok
+    assert s.buffers[next(iter(s.buffers))].rstrip().endswith(b"bus1=sourcebus kv=13.8 conn=delta")
+    assert s.apply(SetProperty("Vsource", "source", "pu", "")).ok and b"New Circuit.x basekv=13.8" in s.buffers[next(iter(s.buffers))]
+    assert [s.property_value("Vsource", "source", p) for p in ("pu", "basekv")] == ["1", "13.8"]
 
 
 def test_insertions_respect_continuation_lines(open_session, tmp_path):

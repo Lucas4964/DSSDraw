@@ -62,6 +62,8 @@ class Unset:
     cls: str
     name: str
     props: tuple[str, ...]
+    winding: int | None = None
+    force: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,7 +113,7 @@ class PlanError(ValueError):
 
 
 class NeedsConfirmation(PlanError):
-    """The value to replace is a variable or an expression: ``SetProperty(force=True)`` does it."""
+    """The value to replace, or to take out, is a variable or an expression: ``force=True`` does it."""
 
 
 @dataclass
@@ -120,6 +122,8 @@ class Plan:
     notes: list[str] = field(default_factory=list)
 
 
+_LISTS = (K_ARRAY_NUM, K_MATRIX)
+_NUMBERS = (K_INT, K_FLOAT, *_LISTS)
 # a list or matrix of numbers (or read from a file): parentheses around it are not RPN
 _PLAIN_LIST = re.compile(r"^[\s,|]*(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:[\s,|]+|$))*$|^\s*\w*file\s*=", re.I)
 _NAME_OK = re.compile(r"^[^\s.=,|\[\]()\"'{}!]+$")
@@ -239,14 +243,19 @@ class EditPlanner:
         last = max(ones | {(j, t) for j, t, _source in self.writers.likes.get(obj, [])}, default=(-1, 0))
         return (i, k) if i >= 0 and (last[0] < i or last[0] == i and (k < 0 or last[1] < k)) else None
 
-    def _replace_token(self, i: int, k: int, value: str, numeric: bool, force: bool, listed: bool = False) -> TextEdit:
+    def _plain(self, i: int, k: int, kind: str) -> None:
+        """NeedsConfirmation if token ``k`` of statement ``i`` is not a value but what gives it."""
+        self._writable(self._loc(i)[0])
+        tok = self.doc.tokens(self.doc.statements[i])[k]
+        if tok.value.startswith("@") or (tok.quote == "(" and kind in _NUMBERS and not (kind in _LISTS and _PLAIN_LIST.match(tok.value))):
+            raise NeedsConfirmation(f"{self.doc.location(self.doc.statements[i])}: the value is written as {tok.value!r}, "
+                                    f"a variable or an expression")
+
+    def replace_token(self, i: int, k: int, value: str) -> TextEdit:
+        """Another value for token ``k`` of statement ``i``, whatever it is."""
         sf, pl = self._loc(i)
         self._writable(sf)
         tok = sf.tokens(self.doc.statements[i].line)[k]
-        old = tok.value
-        if not force and (old.startswith("@") or (tok.quote == "(" and numeric and not (listed and _PLAIN_LIST.match(old)))):
-            raise NeedsConfirmation(f"{self.doc.location(self.doc.statements[i])}: the value is written as {old!r}, "
-                                    f"a variable or an expression")
         enc = self._enc(sf)
         bracketed = format_value(value) == value and engine_value(value) != value      # brings its own brackets
         if tok.quoted and tok.value_span[1] > tok.inner_span[1] and not bracketed:
@@ -256,10 +265,6 @@ class EditPlanner:
                 return TextEdit(str(sf.path), pl.start + s, pl.start + e, value.encode(enc))
         s, e = tok.value_span
         return TextEdit(str(sf.path), pl.start + s, pl.start + e, format_value(value).encode(enc))
-
-    def replace_token(self, i: int, k: int, value: str) -> TextEdit:
-        """Another value for token ``k`` of statement ``i``, whatever it is."""
-        return self._replace_token(i, k, value, False, True)
 
     def replace_name(self, i: int, k: int, name: str) -> TextEdit:
         """... and another name before its "=" (``Load.671.kW=100``)."""
@@ -357,13 +362,13 @@ class EditPlanner:
         value_text = f"{p.name}={format_value(it.value)}"
         if per_winding:
             value_text = f"wdg={w} {value_text}"
-        numeric = p.kind in (K_INT, K_FLOAT, K_ARRAY_NUM, K_MATRIX)
-        listed = p.kind in (K_ARRAY_NUM, K_MATRIX)
         last = self.writers.last(obj, pn, w)
         if it.anew and last is not None and last.kind in (TOKEN, LIKE):
             last = None
         if last is not None and last.kind == TOKEN and not self.prov.resolutions[last.stmt].opaque:
-            return Plan([self._replace_token(last.stmt, last.tok, it.value, numeric, it.force, listed)],
+            if not it.force:
+                self._plain(last.stmt, last.tok, p.kind)
+            return Plan([self.replace_token(last.stmt, last.tok, it.value)],
                         [f"replaced in {self.doc.location(self.doc.statements[last.stmt])}"])
         stmts = [i for i in self._obj_statements(obj) if not self.prov.resolutions[i].opaque]
         rule = self.before.get(ci.name.lower())
@@ -392,15 +397,18 @@ class EditPlanner:
 
     def _unset(self, it: Unset) -> Plan:
         ci = self._class(it.cls)
+        per_winding = self.pw.get(ci.name.lower(), {"names": ()})["names"]
         gone: dict[int, set[int]] = {}                 # statement -> its tokens that go
         for prop in it.props:
             p = ci.resolve(prop)
             if p is None:
                 raise PlanError(f"{ci.name} has no property {prop!r}")
-            for w in self.writers.writers(f"{ci.name}.{it.name}", p.name):
+            for w in self.writers.writers(f"{ci.name}.{it.name}", p.name, (it.winding or 1) if p.name.lower() in per_winding else 0):
                 if w.kind != TOKEN or self.prov.resolutions[w.stmt].opaque:
                     raise PlanError(f"{self.doc.location(self.doc.statements[w.stmt])} gives a {p.name} to {ci.name}.{it.name}, "
                                     f"and maybe not only to it")
+                if not it.force:
+                    self._plain(w.stmt, w.tok, p.kind)
                 gone.setdefault(w.stmt, set()).add(w.tok)
         self.gone |= {(i, k) for i, toks in gone.items() for k in toks}
         return Plan([e for i, toks in sorted(gone.items()) for e in self._cut(i, toks)],
@@ -568,7 +576,8 @@ class EditPlanner:
                     if k >= 1 and t.name and resolve_name(names, t.name) == idx:
                         last = (i, k)
         if last is not None:
-            return Plan([self._replace_token(last[0], last[1], it.value, False, False)],
+            self._plain(last[0], last[1], "")
+            return Plan([self.replace_token(last[0], last[1], it.value)],
                         [f"replaced in {self.doc.location(self.doc.statements[last[0]])}"])
         anchor = self._circuit_statement()
         if anchor is None:

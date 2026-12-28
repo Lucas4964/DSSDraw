@@ -44,7 +44,7 @@ from ..schema.infer import array_guard
 from ..schema.model import Schema
 from .document import Document
 from .edits import AppliedEdit, apply_edits, norm, replay_applied, undo_applied
-from .planner import EditPlanner, PlanError, RawText, SetProperty
+from .planner import EditPlanner, PlanError, RawText, SetProperty, Unset
 from .provenance import ProvenanceIndex, build_provenance
 from .renaming import Rename, RenameBus, Renaming, check
 from .sidecar import Sidecar, sidecar_path
@@ -332,9 +332,11 @@ class ProjectSession:
         ``layout`` maps buses and elements to positions as in the sidecar (None removes one); a
         layout-only transaction does not touch the engine.  ``merge`` folds the
         transaction into the previous undo entry (e.g. copy + repair).  New names come
-        after the other intents: all of them, or nothing.
+        after the other intents: all of them, or nothing.  A property without a value goes out of
+        the script: OpenDSS stops reading a statement at an empty one, and says nothing.
         """
-        intents = list(intents) if isinstance(intents, (list, tuple)) else [intents]
+        intents = [Unset(i.cls, i.name, (i.prop,), i.winding, i.force) if isinstance(i, SetProperty) and not i.value.strip() else i
+                   for i in (intents if isinstance(intents, (list, tuple)) else [intents])]
         label = label or ", ".join(type(i).__name__ for i in intents) or "Layout"
         layout = {k.lower(): v for k, v in (layout or {}).items()}
         if not intents:

@@ -41,7 +41,7 @@ from ..project.cables import CLASS as CABLES
 from ..project.cables import Cable, capitals
 from ..project.document import Document
 from ..project.operations import Operations
-from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
+from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty, Unset
 from ..project.provenance import ProvenanceIndex
 from ..project.renaming import why_fixed
 from ..project.session import ChangedOutside, ProjectSession, TxResult, Unsaved
@@ -469,7 +469,7 @@ class ProjectController(QObject):
             if not intents and not layout:
                 return TxResult(True, label), None, info           # it is all like that already
             if force:
-                intents = [replace(i, force=True) if isinstance(i, SetProperty) else i for i in intents]
+                intents = [replace(i, force=True) if isinstance(i, (SetProperty, Unset)) else i for i in intents]
             r = self._transact(s, intents, label, layout=layout)
             if r.ok and post is not None:
                 fixes = post(ops, info)

@@ -477,7 +477,7 @@ def test_the_drawing(qtbot, circuit):
     QApplication.sendEvent(v, QMouseEvent(QEvent.Type.MouseMove, to, v.mapToGlobal(to), Qt.MouseButton.NoButton, mouse.LEFT, mouse.NOMOD))
     QTest.mouseRelease(v, mouse.LEFT, pos=to.toPoint())
     assert v._view()[1].x() == pytest.approx(middle.x() - 50 / v._view()[0]) and d.view.currentIndex().row() == 3
-    assert d.pointer.text().startswith("X ")
+    assert v.pointer.text().startswith("X ")
     v.fit()
     assert v._view()[0] == pytest.approx(scale)
 

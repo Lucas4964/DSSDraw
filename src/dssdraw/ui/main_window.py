@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -13,7 +14,7 @@ from PyQt6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLab
                              QPushButton, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from ..model.circuit import SHUNT
-from ..project import cables, circuit, connection
+from ..project import cables, circuit, connection, line_geometry
 from ..project.operations import VARIANTS, attaches, terminal_count
 from ..project.planner import RawText, SetProperty
 from ..project.renaming import Rename, RenameBus
@@ -31,7 +32,9 @@ from .circuit_dialog import CircuitDialog
 from .connection_dialog import ConnectionDialog
 from .controller import LoadedProject, ProjectController
 from .editing import Editing
+from .line_boxes import why
 from .line_code_dialog import LineCodeDialog
+from .line_geometry_dialog import LineGeometryDialog
 from .map_window import MapView
 from .panels import ConsolePanel, MessagesPanel
 from .place_tool import PlaceTool
@@ -638,6 +641,49 @@ class MainWindow(QMainWindow):
 
         self.ctl.request_lines(show)
 
+    def line_geometries(self, name: str = "") -> None:
+        """The geometries of the circuit, all in one undoable edit; ``name``: the one to begin with."""
+        self.commit_typed()
+
+        def show() -> None:
+            if self.findChildren(LineGeometryDialog):
+                return                                  # clicked twice while OpenDSS was busy
+            p = self.project
+            made = Counter(m.geometry.lower() for code, *_ in p.codes.values() if (m := p.made_of(code)) is not None)
+            others = {n.lower() for n in p.objects.get(line_geometry.CLASS, ())} - p.geometries.keys()
+            d = LineGeometryDialog(p.geometries, made, others, self)
+
+            def submit() -> None:
+                edited = d.edited()
+                if not d.changed():
+                    d.finish(True)
+                    return
+                d.setEnabled(False)
+                self._apply_edits(self.tr("Line geometries"), lambda ops: line_geometry.changes(
+                    ops.s, edited, self.ctl.calculator.calculate), answer, self._tell_stays)
+
+            def answer(taken: bool, error: str) -> None:
+                d.setEnabled(True)
+                d.finish(taken, error or self.tr("OpenDSS did not take these geometries"))
+
+            d.submitted.connect(submit)
+            d.open()
+            if name:
+                d.show_name(name)
+
+        self.ctl.after_edits(show)
+
+    def _tell_stays(self, stays: list[line_geometry.Stays]) -> None:
+        """The lines and the LineCodes that an edit left as they were, and why."""
+        if not stays:
+            return
+        texts = [f"{x.name}: {why(x.why)}" for x in stays]
+        for text in texts:
+            self.ctl.message.emit("warning", text)
+        more = self.tr(", and %d more") % (len(texts) - 2) if len(texts) > 2 else ""
+        self.notice.show_text(self.tr("Not changed: %s.") % ("; ".join(texts[:2]) + more), self.tr("Messages"),
+                              lambda: self.messages_dock.open())
+
     def new_dialog(self) -> None:
         if not self._confirm_discard():
             return
@@ -861,9 +907,19 @@ class MainWindow(QMainWindow):
         """One undoable edit; the grid stays open if OpenDSS refuses it."""
         self._apply_edits(self.tr("Values of %s.%s") % (d.table.cls, d.table.name), edits, d.finish)
 
-    def _apply_edits(self, label: str, intents: list, answer) -> None:
-        """One undoable edit; ``answer(taken, error)`` when OpenDSS took or refused it."""
+    def _apply_edits(self, label: str, intents, answer, done=None) -> None:
+        """One undoable edit; ``answer(taken, error)`` when OpenDSS took or refused it.  ``intents`` can also be a function
+        for the thread of the session, ``build(ops) -> (intents, info)``: then ``done(info)`` comes before the answer."""
         taken, errors = [], []
+
+        def build(ops) -> tuple:
+            found, info = intents(ops) if callable(intents) else (intents, None)
+            return found, None, info
+
+        def accepted(info) -> None:
+            taken.append(True)
+            if done is not None:
+                done(info)
 
         def heard(level: str, text: str) -> None:
             if level == "error":
@@ -876,8 +932,7 @@ class MainWindow(QMainWindow):
 
         self._answering += 1
         self.ctl.message.connect(heard)
-        if self.ctl.edit(label, lambda _ops: (intents, None, None), on_done=lambda _info: taken.append(True),
-                         on_end=end) is None:
+        if self.ctl.edit(label, build, on_done=accepted, on_end=end) is None:
             end()
 
     def _commit_script(self, path: str, start: int, end: int, data: bytes) -> None:

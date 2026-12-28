@@ -35,8 +35,10 @@ from ..engine.pool import EnginePool
 from ..layout.coords import displayed, pinned_positions, same_topology
 from ..layout.elements import typical_unit
 from ..model.circuit import CircuitModel
+from ..project.cables import CLASS as CABLES
+from ..project.cables import capitals
 from ..project.document import Document
-from ..project import arrangement, circuit, connection
+from ..project import arrangement, circuit, connection, line_geometry
 from ..project.operations import Operations
 from ..project.planner import ConsoleStmt, Delete, NeedsConfirmation, PlanError, SetProperty
 from ..project.provenance import ProvenanceIndex
@@ -74,6 +76,11 @@ class LoadedProject:
     unit: float = 1.0                  # length scale of symbols and computed element positions
     renamed: dict[str, str] = field(default_factory=dict)     # by this change: bus or "class.name" -> new (small letters)
     codes: arrangement.Codes = field(default_factory=dict)    # the LineCodes that a line can have
+    geometries: line_geometry.Geometries = field(default_factory=dict)
+
+    def made_of(self, code: str) -> line_geometry.Made | None:
+        """The geometry and the cables that this LineCode was made of, if it was."""
+        return line_geometry.made_of(code, self.geometries, {n.lower(): capitals(n) for n in self.objects.get(CABLES, ())})
 
     def named(self, what: tuple | None) -> tuple | None:
         """How something of the previous revision is called now: (class, name), (class, names) or ("", bus)."""
@@ -170,7 +177,7 @@ class ProjectController(QObject):
         # read from; used on the session thread only (``project`` lags behind while
         # transactions are queued)
         self._session_model: tuple[tuple, CircuitModel] | None = None
-        self._session_codes: tuple[tuple, arrangement.Codes] | None = None
+        self._session_codes: tuple[tuple, arrangement.Codes, line_geometry.Geometries] | None = None
         self.recovery: RecoveryCopy | None = None
         self._recovery_timer = QTimer(self, singleShot=True, interval=1500)
         self._recovery_timer.timeout.connect(self._write_recovery)
@@ -284,9 +291,9 @@ class ProjectController(QObject):
         """Runs on the session thread: everything the UI needs after a change."""
         key = (s, s.model_revision)
         if self._session_codes is None or self._session_codes[0] != key:
-            self._session_codes = key, arrangement.line_codes(s)
+            self._session_codes = key, arrangement.line_codes(s), line_geometry.read_circuit(s)
         return LoadedProject(s.master, s.doc, self._model(s), s.objects, s, s.revision, dict(s.layout),
-                             s.model_revision, s.sidecar.unit, renamed or {}, self._session_codes[1])
+                             s.model_revision, s.sidecar.unit, renamed or {}, *self._session_codes[1:])
 
     def _transact(self, s: ProjectSession, intents, label: str, **kw) -> TxResult:
         """``session.apply`` that also keeps the drawing still: when the topology
@@ -456,6 +463,8 @@ class ProjectController(QObject):
         def job():
             ops = Operations(s)
             intents, layout, info = build(ops)
+            if not intents and not layout:
+                return TxResult(True, label), None, info           # it is all like that already
             if force:
                 intents = [replace(i, force=True) if isinstance(i, SetProperty) else i for i in intents]
             r = self._transact(s, intents, label, layout=layout)
@@ -481,6 +490,10 @@ class ProjectController(QObject):
             return True
 
         return self._run_edit(label, job, ok, lambda: on_end() if on_end and not again else None, on_error=failed)
+
+    def after_edits(self, then) -> Future:
+        """``then()`` once the window knows about every edit sent so far."""
+        return self._run(self.session_exec, "", lambda: None, lambda _v: then(), quiet=True)
 
     def read(self, label: str, job) -> Future | None:
         """``job(ops)`` on the session thread, after the edits sent before it.  It changes nothing."""

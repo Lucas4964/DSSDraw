@@ -115,21 +115,54 @@ class _Lists(QStyledItemDelegate):
 
 
 class CableView(GridView):
-    """The keys of the other tables, and the lists of the cables and of the phases."""
+    """The keys of the other tables, and the lists of the cables and of the phases.  ``places``: only which phase is
+    where, without the cables."""
 
-    def __init__(self, grid: CableGrid, parent=None):
+    def __init__(self, grid: CableGrid, parent=None, places: bool = False):
         super().__init__(grid, parent)
+        self.first = PHASE if places else CABLE
         self.names: list[str] = []                           # the cables to choose from
         self._many = False                                   # rows that the last choice changed
         self.lists = _Lists(self)
         for c in (CABLE, PHASE):
             self.setItemDelegateForColumn(c, self.lists)
         h = self.horizontalHeader()
-        for c, width in enumerate((0, 46, 58, 58, 72, 72, 48)):
+        for c, width in enumerate((0, 46, 0, 0, 0, 0, 0) if places else (0, 46, 58, 58, 72, 72, 48)):
+            self.setColumnHidden(c, places and c not in (PHASE, X, Y))
             if width:
                 h.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
                 h.resizeSection(c, width)
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(200 if places else 560)
+
+    def go(self, r: int, c: int) -> None:
+        super().go(r, max(c, self.first))
+
+    def words(self, p: arr.Problem) -> str:
+        """What is wrong with the rows, or with the name that they are going to have."""
+        text = {
+            "no cable": self.tr("choose the cable"),
+            "cable": self.tr("there is no cable %s, neither in the circuit nor in the file"),
+            "useless": self.tr("%s has no resistance or no diameter"),
+            "no phase": self.tr("choose the phase: A, B or C, or N for a neutral or a shield wire"),
+            "phase twice": self.tr("the same phase as in row %s"),
+            "no place": self.tr("fill in %s"),
+            "ground": self.tr("Y, the height, has to be above zero"),
+            "same place": self.tr("in the same place as row %s"),
+            "nothing": self.tr("Fill in X, from the middle of the pole, and Y, from the ground, in metres. A row without "
+                               "them does not count") if self.first == PHASE else
+                       self.tr("Choose a cable for each row: its phase, X from the pole and Y from the ground, in metres"),
+            "no phases": self.tr("There are only neutrals: a line has one phase at least"),
+            "neutrals": self.tr("Not reduced, there can be only one neutral"),
+            "no name": self.tr("Give it a name"),
+            "name": self.tr("OpenDSS does not take %s as a name: no . , = ( ) or quotes"),
+            "name twice": self.tr("There is another one with the name %s"),
+            "name still there": self.tr("The circuit still has another one with the name %s. Give it this name after OK"),
+            "other phases": self.tr("The circuit has one with this name and %s conductor(s): choose another name"),
+            "other unit": self.tr("The circuit has a LineCode with this name in another unit (%s), and the lengths of its "
+                                  "lines are in it: choose another name"),
+        }[p.what]
+        text = text % p.about if "%s" in text else text
+        return self.tr("Row %d: %s") % (p.row + 1, text) if p.row >= 0 else text
 
     def choose(self, index, text: str) -> None:
         """What was chosen goes to every row that is selected in the column."""
@@ -152,7 +185,7 @@ class CableView(GridView):
         i, a = super().moveCursor(action, modifiers), self.CursorAction
         if action in (a.MoveNext, a.MovePrevious) and self.grid.computed(i.column()):
             down = action == a.MoveNext
-            i = self.grid.index(min(i.row() + down, self.grid.rowCount() - 1), CABLE if down else Y)
+            i = self.grid.index(min(i.row() + down, self.grid.rowCount() - 1), self.first if down else Y)
         return i
 
     def open_list(self, index) -> None:
@@ -203,7 +236,7 @@ class CableView(GridView):
 
     def add_row(self) -> None:
         self.insert_row()
-        self.go(self.currentIndex().row(), CABLE)
+        self.go(self.currentIndex().row(), self.first)
 
     def copy_row(self) -> None:
         """Another one like the current row, below it, on the next phase that is free."""
@@ -233,10 +266,11 @@ class Drawing(QWidget):
     zooms, dragging moves the view, and a click on a cable goes to its row."""
 
     picked = pyqtSignal(int)                                 # the row of a cable
-    pointed = pyqtSignal(str)                                # where the pointer is
 
-    def __init__(self, parent=None):
+    def __init__(self, empty: str, parent=None):
+        """``empty``: what it says without cables."""
         super().__init__(parent)
+        self.empty, self.pointer = empty, QLabel()           # (where the pointer is)
         self.setMouseTracking(True)
         self.setMinimumSize(230, 240)
         self.cables: list[tuple[int, str, float, float]] = []    # row, phase, X, Y
@@ -247,6 +281,22 @@ class Drawing(QWidget):
     def show_cables(self, found: list[tuple[int, str, float, float]], row: int) -> None:
         self.cables, self.row = found, row
         self.update()
+
+    def with_buttons(self) -> QVBoxLayout:
+        """The drawing, and below it what zooms and where the pointer is."""
+        below = QHBoxLayout()
+        for icon, tip, action in (("zoom_in", self.tr("Zoom in"), lambda: self.zoom(1.25)),
+                                  ("zoom_out", self.tr("Zoom out"), lambda: self.zoom(1 / 1.25)),
+                                  ("fit", self.tr("All the cables and the ground"), self.fit)):
+            b = QToolButton(icon=icons.icon(icon), toolTip=tip)
+            b.clicked.connect(lambda _on, action=action: action())
+            below.addWidget(b)
+        below.addStretch(1)
+        below.addWidget(self.pointer)
+        lay = QVBoxLayout()
+        lay.addWidget(self, 1)
+        lay.addLayout(below)
+        return lay
 
     # ---------------------------------------------------------- the view
     def _view(self) -> tuple[float, QPointF]:
@@ -303,7 +353,7 @@ class Drawing(QWidget):
         else:
             self.setCursor(Qt.CursorShape.PointingHandCursor if self._at(event.position()) >= 0 else Qt.CursorShape.ArrowCursor)
         here = self._metres(event.position())
-        self.pointed.emit(f"X {here.x():.2f}   Y {here.y():.2f} m")
+        self.pointer.setText(f"X {here.x():.2f}   Y {here.y():.2f} m")
 
     def mouseReleaseEvent(self, event) -> None:
         moved, drag, self._drag = self.cursor().shape() == Qt.CursorShape.ClosedHandCursor, self._drag, None
@@ -312,7 +362,7 @@ class Drawing(QWidget):
             self.picked.emit(drag[2])
 
     def leaveEvent(self, _event) -> None:
-        self.pointed.emit("")
+        self.pointer.clear()
 
     # ------------------------------------------------------------ painting
     def paintEvent(self, _event) -> None:
@@ -354,7 +404,7 @@ class Drawing(QWidget):
         if not self.cables:
             p.setPen(QColor(theme.DISABLED))
             p.setFont(self.font())
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.tr("The cables appear here"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.empty)
 
 
 # --------------------------------------------------------------- the window
@@ -395,7 +445,7 @@ class LineCodeDialog(Dialog):
         self.grid = CableGrid(self)
         self.view = CableView(self.grid, self)
         self.view.message.connect(lambda text: self.status.setText(text))
-        self.drawing = Drawing()
+        self.drawing = Drawing(self.tr("The cables appear here"))
         self.drawing.picked.connect(lambda r: (self.view.go(r, CABLE), self.view.setFocus()))
         rows = QHBoxLayout()
         self.add, self.copy, self.remove, self.up, self.down = (self._button(text, action, rows) for text, action in (
@@ -452,24 +502,10 @@ class LineCodeDialog(Dialog):
             left.addLayout(part)
         left.addWidget(self.current)
         left.addWidget(self.status)
-        self.pointer = QLabel()
-        below = QHBoxLayout()
-        for icon, tip, action in (("zoom_in", self.tr("Zoom in"), lambda: self.drawing.zoom(1.25)),
-                                  ("zoom_out", self.tr("Zoom out"), lambda: self.drawing.zoom(1 / 1.25)),
-                                  ("fit", self.tr("All the cables and the ground"), self.drawing.fit)):
-            b = QToolButton(icon=icons.icon(icon), toolTip=tip)
-            b.clicked.connect(lambda _on, action=action: action())
-            below.addWidget(b)
-        below.addStretch(1)
-        below.addWidget(self.pointer)
-        self.drawing.pointed.connect(self.pointer.setText)
-        right = QVBoxLayout()
-        right.addWidget(self.drawing, 1)
-        right.addLayout(below)
         middle = QHBoxLayout()
         middle.setSpacing(8)
         middle.addLayout(left, 3)
-        middle.addLayout(right, 2)
+        middle.addLayout(self.drawing.with_buttons(), 2)
 
         self.load = self._button(self.tr("Import..."), self.import_file)
         self.load.setToolTip(self.tr("Cables and positions from a CSV file: name;cable;phase;x;y"))
@@ -603,28 +639,6 @@ class LineCodeDialog(Dialog):
                              self.tr("Current: unknown, because a cable does not say it"))
 
     # ------------------------------------------------------------- in words
-    def _words(self, p: arr.Problem) -> str:
-        text = {
-            "no cable": self.tr("choose the cable"),
-            "cable": self.tr("there is no cable %s, neither in the circuit nor in the file"),
-            "useless": self.tr("%s has no resistance or no diameter"),
-            "no phase": self.tr("choose the phase: A, B or C, or N for a neutral or a shield wire"),
-            "phase twice": self.tr("the same phase as in row %s"),
-            "no place": self.tr("fill in %s"),
-            "ground": self.tr("Y, the height, has to be above zero"),
-            "same place": self.tr("in the same place as row %s"),
-            "nothing": self.tr("Choose a cable for each row: its phase, X from the pole and Y from the ground, in metres"),
-            "no phases": self.tr("There are only neutrals: a line has one phase at least"),
-            "neutrals": self.tr("Not reduced, there can be only one neutral"),
-            "no name": self.tr("Give it a name"),
-            "name": self.tr("OpenDSS does not take %s as a name: no . , = ( ) or quotes"),
-            "other phases": self.tr("The circuit has one with this name and %s conductor(s): choose another name"),
-            "other unit": self.tr("The circuit has a LineCode with this name in another unit (%s), and the lengths of its "
-                                  "lines are in it: choose another name"),
-        }[p.what]
-        text = text % p.about if "%s" in text else text
-        return self.tr("Row %d: %s") % (p.row + 1, text) if p.row >= 0 else text
-
     def _problem(self) -> arr.Problem | str:
         """What is wrong or missing, "" if nothing."""
         a, rho, _earth = self._state()
@@ -643,7 +657,7 @@ class LineCodeDialog(Dialog):
             text = self.tr("There are no cables to choose from. Choose file... opens a CSV file that has them, the same of "
                            "File > Import cables")
         elif p:
-            text = p if isinstance(p, str) else self._words(p)
+            text = p if isinstance(p, str) else self.view.words(p)
         elif untouched and self._fits or not code and not geometry:
             text = ""
         elif untouched and not code:
@@ -757,7 +771,7 @@ class LineCodeDialog(Dialog):
             self.view.setFocus()
         else:
             self.name.setFocus()
-        return self._words(p)
+        return self.view.words(p)
 
     def _submit(self) -> None:
         self._submitting = False

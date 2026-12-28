@@ -76,8 +76,25 @@ def _topic(name: str) -> tuple[str, list[str]]:
                "file later does not change it."),
             tr("A cable that is already in the circuit stays as it is, unless you tick it: then the one of the file takes "
                "its place, and the lines that use it change."),
-            tr("For a line to use them, Tools > Line code from cables makes a LineCode from the cables and the place of "
-               "each one."),
+            tr("For a line to use them, choose its geometry and its cable in the window Component. Tools > Line geometries has "
+               "the places. Tools > Line code from cables makes a LineCode with another cable in each place."),
+        ]),
+        "line_geometries": (tr("Line geometries"), [
+            tr("A geometry tells where the phases and the neutral of a line are, without saying which cables. Write it once, "
+               "and each line only chooses a geometry and a cable."),
+            tr("X is the distance to the middle of the pole, or to any other vertical line, and Y is the height above the "
+               "ground: the mean one, if the cable sags. Both in metres. A decimal comma is fine."),
+            tr("A row without X and Y does not count: without the neutral, for example, leave its row empty. The empty row at "
+               "the end takes one more neutral, or a shield wire."),
+            tr("The phases of the line choose the places: a line with the phases B and C takes the places of B and C, and one "
+               "with only A takes the place of A. The neutral always counts."),
+            tr("OpenDSS keeps the order of the phases, and not which ones they are. A geometry with one phase, or two, is for "
+               "any line with as many, in the order A, B, C, and comes back with A, or with A and B."),
+            tr("OK puts the geometries in the circuit, in one step of Undo. The LineCodes made with one that changed are "
+               "made again, and the lines that have them change. With another name, its LineCodes get it too."),
+            tr("Delete does not take the LineCodes away: the lines stay as they are."),
+            tr("Export saves all the geometries in a CSV file, for any other circuit, and Import brings the ones of a file. One "
+               "with the same name takes the place of the one that is here. The columns are name, phase, x and y."),
         ]),
         "line_codes": (tr("Line code from cables"), [
             tr("A LineCode has the R, X and C of a kind of line. This window makes one from the cables of the line and "

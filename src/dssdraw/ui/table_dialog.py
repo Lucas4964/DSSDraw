@@ -29,14 +29,14 @@ def clipboard():
 _NUMBER = re.compile(r"-?(\d{1,3}(,\d{3})+|\d*)(\.\d*)?(e[+-]?\d+)?")
 
 
-def copy_cells(view: QAbstractItemView, titles: bool = False, rows: int | None = None) -> None:
+def copy_cells(view: QTableView, titles: bool = False, rows: int | None = None) -> None:
     """The selection as a spreadsheet expects it: tabs, and the decimal sign of the system.  ``titles``: with
     those of the columns.  ``rows``: how many have values, if not all."""
     model, point = view.model(), QLocale.system().decimalPoint()
     lines, cols = set(), set()
     for block in view.selectionModel().selection():
         lines.update(range(block.top(), block.bottom() + 1))
-        cols.update(range(block.left(), block.right() + 1))
+        cols.update(c for c in range(block.left(), block.right() + 1) if not view.isColumnHidden(c))
 
     def text(r: int, c: int) -> str:
         said = str(model.index(r, c).data() or "")
@@ -52,7 +52,7 @@ def copy_cells(view: QAbstractItemView, titles: bool = False, rows: int | None =
 class Copying(QObject):
     """Ctrl+C and the right button of a table that is only read."""
 
-    def __init__(self, view: QAbstractItemView):
+    def __init__(self, view: QTableView):
         super().__init__(view)
         self.view, self.menu = view, QMenu(view)
         self.menu.addAction(self.tr("Copy") + "\tCtrl+C", lambda: copy_cells(view))
@@ -170,6 +170,12 @@ class Grid(QAbstractTableModel):
         """All the values at once, as one step to undo."""
         self._remember()
         self._set(columns, self.step if step is None else step)
+
+    def load(self, columns: list[list[str]]) -> None:
+        """The values of something else: there is nothing to undo."""
+        self._undo.clear()
+        self._redo.clear()
+        self._set(columns, self.step)
 
     def _set(self, columns: list[list[str]], step: float) -> None:
         self.beginResetModel()
